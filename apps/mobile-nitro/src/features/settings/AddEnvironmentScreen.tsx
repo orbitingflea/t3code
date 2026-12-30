@@ -311,15 +311,8 @@ export function AddEnvironmentScreen() {
               label={m(msg({ context: "pairing code field" })`Code`)}
               placeholder={m(msg("Pairing code"))}
               defaultValue={code}
-<<<<<<< origin/main
               verbatim
-              onChange={(value) => {
-                setCode(value);
-                setError(null);
-              }}
-=======
               onChange={onCodeChange}
->>>>>>> upstream/main
             />
           </View>
           <Text

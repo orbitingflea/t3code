@@ -804,25 +804,7 @@ export function ServerSettingsScreen() {
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (
-<<<<<<< origin/main
-              <GroupedSection title={AUTO_HIDE_COPY.section}>
-                <ToggleRow
-                  title={AUTO_HIDE_COPY.merged}
-                  value={autoSettleRef.settings.sidebarAutoSettleOnMerge}
-                  disabled={disabledFor("sidebarAutoSettleOnMerge")}
-                  onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
-                />
-                <ToggleRow
-                  title={AUTO_HIDE_COPY.inactive}
-                  value={afterDays !== null}
-                  disabled={disabledFor("sidebarAutoSettleAfterDays")}
-                  onChange={(value) =>
-                    write({ sidebarAutoSettleAfterDays: value ? AUTO_SETTLE_DEFAULT_DAYS : null })
-                  }
-                />
-                {afterDays !== null ? (
-=======
-              <GroupedSection separated title={m(msg("Auto-settle"))}>
+              <GroupedSection separated title={AUTO_HIDE_COPY.section}>
                 {switchRow(
                   "sidebarAutoSettleOnMerge",
                   "arrow.triangle.merge",
@@ -847,7 +829,6 @@ export function ServerSettingsScreen() {
                   onChange={(on) => write({ sidebarAutoSettleAfterDays: on ? afterDays : null })}
                 />
                 {settlesInactive ? (
->>>>>>> upstream/main
                   <View
                     layout={{
                       flexDirection: "row",

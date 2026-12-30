@@ -202,12 +202,6 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 
-<<<<<<< origin/main
-// A label is plain text, escaped so markup shows as written; already-written Markdown is read with
-// `threadLinkLabelText`. Drive paths (`remarkKeepWindowsPaths`) and square brackets (which would
-// form TeX `\[…\]` display math) use character references instead of backslashes.
-export const escapeThreadLinkLabel = (label: string | undefined) =>
-=======
 /** A bare link has no Markdown delimiters to disambiguate punctuation in an ID. */
 export function bareThreadLinkHref(ref: ScopedThreadRef, hostedAppUrl?: string): string {
   if (hostedAppUrl !== undefined) return hostedThreadLink(ref, hostedAppUrl);
@@ -215,12 +209,10 @@ export function bareThreadLinkHref(ref: ScopedThreadRef, hostedAppUrl?: string):
   return href.startsWith(V2_PREFIX) && !WHOLE_CUSTOM_LINK.test(href) ? hostedThreadLink(ref) : href;
 }
 
-// A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
-// markup show as written. A label already written as Markdown is read with `threadLinkLabelText`.
-// Renderers keep escapes inside a drive path literally (`remarkKeepWindowsPaths`), so there
-// characters are written as character references instead.
-const linkLabel = (label: string | undefined) =>
->>>>>>> upstream/main
+// A label is plain text, escaped so markup shows as written; already-written Markdown is read with
+// `threadLinkLabelText`. Drive paths (`remarkKeepWindowsPaths`) and square brackets (which would
+// form TeX `\[…\]` display math) use character references instead of backslashes.
+export const escapeThreadLinkLabel = (label: string | undefined) =>
   label
     ?.replace(/\s+/g, " ")
     .trim()

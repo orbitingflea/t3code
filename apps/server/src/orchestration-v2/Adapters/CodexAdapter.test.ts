@@ -1871,8 +1871,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-<<<<<<< origin/main
-=======
   it.effect(
     "reloads a changed MCP command on the same Codex thread once background work ends",
     () =>
@@ -1991,8 +1989,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.equal(startParams?.config?.["features.mcp_tool_list_changed"], true);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
-
->>>>>>> upstream/main
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       let interruptSent = false;

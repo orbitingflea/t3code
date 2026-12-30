@@ -26,7 +26,6 @@ import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
-import { AUTO_HIDE_COPY } from "~/fork/forkCopy";
 import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 import { useNotificationMode } from "./useNotificationMode";
@@ -104,36 +103,6 @@ function LabsNotice() {
   );
 }
 
-<<<<<<< origin/main
-function BoringSidebarRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      {...searchableSetting("boring-sidebar")}
-      devicePreference
-      description={AUTO_HIDE_COPY.boringSidebarDescription}
-      control={
-        <Switch
-          checked={settings.boringSidebarEnabled}
-          onCheckedChange={(checked) => updateSettings({ boringSidebarEnabled: Boolean(checked) })}
-          aria-label={gt`Boring sidebar (group by project)`}
-        />
-      }
-    >
-      {settings.boringSidebarEnabled ? (
-        <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
-          <BoringSidebarMultilineRow />
-        </div>
-      ) : null}
-    </SettingsRow>
-  );
-}
-
-=======
->>>>>>> upstream/main
 function ThreadGroupsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();

@@ -182,6 +182,7 @@ export function isAllowedOnSealedThread(
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
     case "thread.pull-request.sync":
+    case "thread.pull-request.merge-settlement":
     case "thread.issue.link":
     case "thread.issue.unlink":
     case "thread.runtime-mode.set":

@@ -2118,7 +2118,6 @@ export const makeClaudeQueryRunner = (
           ...(sdkOptions.disallowedTools ?? []),
         ],
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
-<<<<<<< origin/main
         env: applyLaunchHookClaudeEnvironment(
           {
             ...(sdkOptions.env ?? hostEnvironment),
@@ -2132,6 +2131,7 @@ export const makeClaudeQueryRunner = (
                 }
               : {}),
             [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+            [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
             CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
             // Claude keys task lists by session, so /clear would start an empty one.
             CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
@@ -2141,26 +2141,6 @@ export const makeClaudeQueryRunner = (
           },
           launchHookSession,
         ),
-=======
-        env: {
-          ...(sdkOptions.env ?? hostEnvironment),
-          // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
-          ...(input.resume && !endsOnFailedRequest
-            ? {
-                CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1",
-                CLAUDE_CODE_RESUME_REASON: "user_resume",
-              }
-            : {}),
-          [PortScanner.AGENT_THREAD_ENV]: input.threadId,
-          [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
-          CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
-          // Claude keys task lists by session, so /clear would start an empty one.
-          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
-            sdkOptions.env ?? hostEnvironment,
-            input.threadId,
-          ),
-        },
->>>>>>> upstream/main
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
       const binaryPath = queryOptions.pathToClaudeCodeExecutable;
@@ -7767,8 +7747,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
   };
 
-  const claudeProjectsDirFor = Effect.fnUntraced(function* (cwd: string | null) {
-    const configuredDir = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
+  const claudeProjectsDirFor = Effect.fnUntraced(function* (
+    cwd: string | null,
+    environment: NodeJS.ProcessEnv = adapterOptions.environment,
+  ) {
+    const configuredDir = environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
     return path.join(
       configuredDir.length > 0
         ? path.resolve(cwd ?? "", configuredDir)
@@ -7780,9 +7763,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const locateClaudeTranscriptFor = Effect.fnUntraced(function* (
     cwd: string | null,
     nativeThreadId: string,
-    options?: { readonly skipEmpty?: boolean },
+    options?: { readonly skipEmpty?: boolean; readonly environment?: NodeJS.ProcessEnv },
   ) {
-    const projectsDir = yield* claudeProjectsDirFor(cwd);
+    const projectsDir = yield* claudeProjectsDirFor(cwd, options?.environment);
     let newest: { readonly path: string; readonly mtime: number } | undefined;
     const candidates = yield* Effect.forEach(
       directoryCandidateNames(yield* fileSystem.readDirectoryEntries(projectsDir)),
@@ -17080,45 +17063,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return false;
         });
 
-<<<<<<< origin/main
-        const claudeProjectsDir = Effect.gen(function* () {
-          const configuredDir = hostEnvironmentForReads.CLAUDE_CONFIG_DIR?.trim() ?? "";
-          return path.join(
-            configuredDir.length > 0
-              ? path.resolve(session.cwd, configuredDir)
-              : path.join(yield* HostProcess.HomeDirectory, ".claude"),
-            "projects",
-          );
-        });
-
-        const locateClaudeTranscript = Effect.fnUntraced(function* (nativeThreadId: string) {
-          const projectsDir = yield* claudeProjectsDir;
-          let newest: { readonly path: string; readonly mtime: number } | undefined;
-          const candidates = yield* Effect.forEach(
-            directoryCandidateNames(yield* fileSystem.readDirectoryEntries(projectsDir)),
-            (project) => {
-              const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
-              return fileSystem.stat(candidate).pipe(
-                Effect.option,
-                Effect.map((info) => ({ candidate, info })),
-              );
-            },
-            { concurrency: CLAUDE_PROJECT_SCAN_CONCURRENCY },
-          );
-          for (const { candidate, info } of candidates) {
-            if (Option.isNone(info) || info.value.type !== "File") continue;
-            const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
-            if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
-          }
-          return newest?.path;
-        });
-=======
-        const claudeProjectsDir = claudeProjectsDirFor(session.cwd);
+        const claudeProjectsDir = claudeProjectsDirFor(session.cwd, hostEnvironmentForReads);
         const locateClaudeTranscript = (
           nativeThreadId: string,
           options?: { readonly skipEmpty?: boolean },
-        ) => locateClaudeTranscriptFor(session.cwd, nativeThreadId, options);
->>>>>>> upstream/main
+        ) =>
+          locateClaudeTranscriptFor(session.cwd, nativeThreadId, {
+            ...options,
+            environment: hostEnvironmentForReads,
+          });
 
         // Auto-memory lives outside the workspace and is read by every later session, so the
         // notes removed turns wrote would outlive the rewind; undo the ones nobody changed since.
@@ -19251,7 +19204,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const forked = yield* queryRunner
             .forkSession({
               ...fork,
-              environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: home },
+              environment: { ...hostEnvironmentForReads, CLAUDE_CONFIG_DIR: home },
               timeout: CLAUDE_SESSION_COPY_TIMEOUT,
               providerSessionId: input.providerSessionId,
             })
@@ -19448,42 +19401,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (cutPoint === undefined) return null;
             const scope = yield* Effect.scope;
             const prepared = yield* Effect.gen(function* () {
-<<<<<<< origin/main
-              // The SDK reports a copy's id only once it is written, too late for a worker that is
-              // stopped. In a Claude home of its own, whatever the worker wrote can be found.
-              // Windows refuses makeTempDirectory in a long project folder.
-              const home = path.join(projectDir, `t3-copy-${yield* random.uuidV4()}`);
-              yield* Effect.acquireRelease(fileSystem.makeDirectory(home, { mode: 0o700 }), () =>
-                fileSystem.remove(home, { recursive: true, force: true }).pipe(
-                  // Windows refuses while another program holds a file.
-                  Effect.retry({ times: 1, schedule: Schedule.spaced("1 second") }),
-                  Effect.ignore({ log: "Warn" }),
-                ),
-              );
-              const copyDir = path.join(home, "projects", "c");
-              yield* fileSystem.makeDirectory(copyDir, { recursive: true });
-              const linkedSource = path.join(copyDir, path.basename(source.path));
-              // Windows allows symbolic links only to some users.
-              yield* fileSystem
-                .symlink(source.path, linkedSource)
-                .pipe(Effect.catch(() => fileSystem.link(source.path, linkedSource)));
-              const { sessionId } = yield* queryRunner
-                .forkSession({
-                  sessionId: sourceNativeThreadId,
-                  options: {
-                    upToMessageId: cutPoint,
-                    title: CLAUDE_COMPACTION_TITLE,
-                    readHead: false,
-                  },
-                  environment: { ...hostEnvironmentForReads, CLAUDE_CONFIG_DIR: home },
-                  timeout: CLAUDE_BACKGROUND_COMPACTION_TIMEOUT,
-                  threadId,
-                  providerSessionId: input.providerSessionId,
-                })
-                .pipe(Effect.forkScoped, Effect.flatMap(Fiber.join), scopedInSession);
-              const copyName = `${sessionId}.jsonl`;
-              // Unlike a rename, a link never replaces a file that is already there.
-=======
               const { sessionId, keep } = yield* forkInOwnHome(source.path, {
                 sessionId: sourceNativeThreadId,
                 options: {
@@ -19493,7 +19410,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 },
                 threadId,
               });
->>>>>>> upstream/main
               return yield* Effect.acquireRelease(
                 keep.pipe(Effect.as({ nativeThreadId: sessionId, sourceNativeThreadId, cutPoint })),
                 (copy, exit) =>
@@ -20582,10 +20498,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const fork = {
                 sessionId: sourceNativeThreadId,
                 options: forkOptions,
-<<<<<<< origin/main
-                environment: hostEnvironmentForReads,
-=======
->>>>>>> upstream/main
                 threadId: forkInput.targetThreadId,
               };
               // The caller can still cancel while the inner scope removes the temporary home.
@@ -20595,7 +20507,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ? // Nothing to copy; the SDK reports the missing session.
                     yield* queryRunner.forkSession({
                       ...fork,
-                      environment: adapterOptions.environment,
+                      environment: hostEnvironmentForReads,
                       providerSessionId: input.providerSessionId,
                     })
                   : yield* forkInOwnHome(sourcePath, fork).pipe(

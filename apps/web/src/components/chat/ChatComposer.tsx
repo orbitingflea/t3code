@@ -1502,13 +1502,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
-<<<<<<< origin/main
-  const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
-  const isMobileViewport = useMediaQuery("max-sm") && !isWhiteboardBuild;
-=======
   const [modelPickerOpen] = useState(() => createStore(() => false));
-  const isMobileViewport = useMediaQuery("max-sm");
->>>>>>> upstream/main
+  const isMobileViewport = useMediaQuery("max-sm") && !isWhiteboardBuild;
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const [isComposerFocused, setIsComposerFocused] = useState(false);

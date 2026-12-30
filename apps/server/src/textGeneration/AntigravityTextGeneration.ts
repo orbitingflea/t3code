@@ -1,10 +1,7 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
-<<<<<<< origin/main
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-=======
 import type { ServerProviderModel } from "@t3tools/contracts/server";
->>>>>>> upstream/main
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -69,11 +66,8 @@ export interface AntigravityTextGenerationOptions {
   /** Where the running runtime keeps its state; the managed profile when absent. */
   readonly runtimeState?: Effect.Effect<AntigravityRuntimeState>;
   readonly defaultModel?: Effect.Effect<string | undefined>;
-<<<<<<< origin/main
   readonly environment?: NodeJS.ProcessEnv | undefined;
-=======
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
->>>>>>> upstream/main
   readonly makeRuntime: (
     cwd: string,
   ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;

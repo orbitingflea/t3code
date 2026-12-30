@@ -3,13 +3,9 @@ import { type M, msg, mSource, part, plural } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldUpdateIds,
-<<<<<<< origin/main
-=======
   turnItemFoldReplyEntry,
   wakeFoldTargets,
->>>>>>> upstream/main
   type TurnFoldReplyEntry,
-  turnItemFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
   worktreeSetupAgentStarted,

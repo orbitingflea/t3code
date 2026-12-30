@@ -504,15 +504,12 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
             msg({ context: "settings search keyword" })`auto-settle`,
-<<<<<<< origin/main
             AUTO_HIDE_COPY.section,
-=======
             msg({ context: "settings search keyword" })`default model`,
             msg({ context: "settings search keyword" })`fallback model`,
             msg({ context: "settings search keyword" })`thread titles`,
             msg({ context: "settings search keyword" })`new projects`,
             msg("Base folder"),
->>>>>>> upstream/main
           ],
           open: serverPage("threads"),
         },
@@ -719,9 +716,6 @@ export function SettingsScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const m = useMessages();
   const [query, setQuery] = useState("");
-<<<<<<< origin/main
-  const overflowTabs = overflowNavigationTabs(preferences);
-=======
   const searchField = useSearchField();
   const search = (text: string) => {
     if (!isHiddenSettingsPhrase(text)) return setQuery(text);
@@ -731,11 +725,7 @@ export function SettingsScreen() {
     void savePreferences({ hiddenSettingsUnlocked: true });
     openPage("Labs")(navigation, splitRole);
   };
-  const overflowTabs = overflowNavigationTabs(
-    preferences.navigationTabOrder,
-    preferences.hiddenNavigationTabs,
-  );
->>>>>>> upstream/main
+  const overflowTabs = overflowNavigationTabs(preferences);
   const accountLabel = !accountLoaded
     ? m(msg("Checking"))
     : account === null

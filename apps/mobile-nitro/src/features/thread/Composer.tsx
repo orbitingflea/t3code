@@ -15,16 +15,12 @@ import {
   resolveProviderSkillsForCwd,
   skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
-<<<<<<< origin/main
-import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { resolveComposerAudioSupport } from "@t3tools/client-runtime/fork/composer-voice-mode";
-=======
 import {
   atomCommandFailureMessage,
   executeAtomQuery,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
->>>>>>> upstream/main
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -1558,18 +1554,16 @@ export const Composer = memo(function Composer(props: {
       if (failure === undefined) return;
       if (failure === null) {
         release();
-<<<<<<< origin/main
-        if (latestDraftKey.current !== null && latestDraftKey.current !== draftKey) {
-          setHandingOff(false);
-          return false;
-=======
         if (
           sendingReviewCommentIds.size === 0 &&
           appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))?.connection
             .phase === "connected"
         ) {
           refreshReloadedSkills(text);
->>>>>>> upstream/main
+        }
+        if (latestDraftKey.current !== null && latestDraftKey.current !== draftKey) {
+          setHandingOff(false);
+          return false;
         }
         return true;
       }

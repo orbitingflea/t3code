@@ -1,11 +1,7 @@
-<<<<<<< origin/main
 import { SYSTEM_MONITOR_LABEL } from "@t3tools/client-runtime/fork/copy";
 import { PROCESS_TREE_TITLE } from "@t3tools/client-runtime/fork/host-monitor-view";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-=======
 import { TEXT_SETTINGS } from "@t3tools/client-runtime/settings-text";
 import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
->>>>>>> upstream/main
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
 import { Platform } from "nitro-ui-core";

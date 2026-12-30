@@ -1,4 +1,3 @@
-import { AUTO_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
@@ -79,42 +78,8 @@ export function LabsScreen() {
   return (
     <SettingsPage>
       {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
-<<<<<<< origin/main
-      <GroupedSection
-        key="sidebar"
-        title={m(msg("Sidebar"))}
-        footer={AUTO_HIDE_COPY.boringSidebarDescription}
-      >
-        <ToggleRow
-          title={m(msg("Boring sidebar (group by project)"))}
-          value={boringSidebarEnabled}
-          onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
-        />
-        <ToggleRow
-          title={m(msg("Group color background"))}
-          value={groupTint}
-          onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
-        />
-      </GroupedSection>
-      <GroupedSection
-        key="chat"
-        title={m(msg("Chat"))}
-        footer={m(
-          msg(
-            "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
-          ),
-        )}
-      >
-        <ToggleRow
-          title={m(msg("Fold background updates"))}
-          value={foldBackgroundUpdates}
-          onChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
-        />
-      </GroupedSection>
-=======
       {/* First, so opening Labs with the search phrase shows it without scrolling. */}
       <HiddenSettingsSection key="hidden" />
->>>>>>> upstream/main
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"

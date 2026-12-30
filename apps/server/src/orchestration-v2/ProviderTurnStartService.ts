@@ -1166,11 +1166,8 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
       sharedPaths: ReadonlySet<string> | undefined,
-<<<<<<< origin/main
       expiredVoice: ExpiredVoiceAttempts,
-=======
       nativeFork: Effect.Success<ReturnType<typeof makeNativeFork>>,
->>>>>>> upstream/main
     ) {
       const { runId, threadId } = input;
       let projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -4249,13 +4246,7 @@ export const layer: Layer.Layer<
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
-<<<<<<< origin/main
-=======
         loadOpenStreamedSteps: runControls.loadOpenStreamedSteps,
-        ...(prompt.steers.length === 0
-          ? {}
-          : { onPromptAccepted: settleJoinedSteers(run, prompt.steers) }),
->>>>>>> upstream/main
         message: {
           messageId: message.id,
           text: userText,
@@ -4352,11 +4343,8 @@ export const layer: Layer.Layer<
           }
           const admissionValid = admission?.valid;
           let policyPaths: ReadonlyArray<string> = [];
-<<<<<<< origin/main
           const expiredVoice: ExpiredVoiceAttempts = new Map();
-=======
           const nativeFork = yield* makeNativeFork(providerSessions.holdForTurnStart);
->>>>>>> upstream/main
           const withLease = Effect.gen(function* () {
             const project =
               thread.worktreePath === null
@@ -4371,11 +4359,8 @@ export const layer: Layer.Layer<
               captureStartingRun,
               admissionValid,
               shared?.paths,
-<<<<<<< origin/main
               expiredVoice,
-=======
               nativeFork,
->>>>>>> upstream/main
             );
             // These outcomes change what a start reads, so it starts again. Each repeat settles a
             // stopped turn, follows an earlier turn's reported end or uses up a prepared
@@ -4400,30 +4385,22 @@ export const layer: Layer.Layer<
           let providerTurn = yield* withLease;
           while (
             providerTurn === RETRY_ADMISSION ||
-<<<<<<< origin/main
+            providerTurn === NATIVE_FORK_PENDING ||
             (providerTurn &&
               ("retryCheckout" in providerTurn ||
                 "worktreeSetup" in providerTurn ||
                 "waitForVoice" in providerTurn))
-=======
-            providerTurn === NATIVE_FORK_PENDING ||
-            (providerTurn && ("retryCheckout" in providerTurn || "worktreeSetup" in providerTurn))
->>>>>>> upstream/main
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
               yield* admission.retry;
-<<<<<<< origin/main
+            } else if (providerTurn === NATIVE_FORK_PENDING) {
+              yield* nativeFork.settled;
+              thread = (yield* projectionStore.getThreadRecords(input.threadId, [])).thread;
             } else if (
               "retryCheckout" in providerTurn &&
               providerTurn.retryCheckout !== undefined
             ) {
-=======
-            } else if (providerTurn === NATIVE_FORK_PENDING) {
-              yield* nativeFork.settled;
-              thread = (yield* projectionStore.getThreadRecords(input.threadId, [])).thread;
-            } else if (providerTurn.retryCheckout !== undefined) {
->>>>>>> upstream/main
               thread = providerTurn.retryCheckout.thread;
               // A policy override can name a cwd outside the project. Lease it on retry, but
               // resolve grants again under the new leases in case a folder was removed.

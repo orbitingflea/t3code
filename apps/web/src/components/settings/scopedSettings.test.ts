@@ -25,11 +25,7 @@ import {
   planScopedSettingsClear,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
-<<<<<<< origin/main
   scopedIdleCompaction,
-  scopedSettingsAreMixed,
-=======
->>>>>>> upstream/main
   scopedSettingsSource,
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";

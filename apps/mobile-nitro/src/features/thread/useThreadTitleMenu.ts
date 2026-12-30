@@ -39,7 +39,7 @@ export function useThreadTitleMenu(
   };
   const settle = {
     id: "settleThread",
-    title: m(msg({ context: "verb, thread action" })`Settle`),
+    title: SIDEBAR_HIDDEN_COPY.hideAction,
   };
   const primary = {
     id: menu.primary,
@@ -47,13 +47,8 @@ export function useThreadTitleMenu(
       menu.primary === "unsnoozeThread"
         ? m(msg("Wake thread"))
         : menu.primary === "unsettleThread"
-<<<<<<< origin/main
           ? SIDEBAR_HIDDEN_COPY.unhideAction
-          : SIDEBAR_HIDDEN_COPY.hideAction,
-=======
-          ? m(msg({ context: "verb, thread action" })`Un-settle`)
           : settle.title,
->>>>>>> upstream/main
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
   const items = [

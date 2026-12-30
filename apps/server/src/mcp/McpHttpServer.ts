@@ -633,7 +633,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
-<<<<<<< origin/main
     const pendingListing =
       mcpSessions !== undefined && admitted.thread !== undefined && request.method === "POST"
         ? { sawBashOrProxy: false }
@@ -641,10 +640,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (pendingListing !== undefined) {
       pendingBashListings.set(admitted, pendingListing);
     }
-=======
     const requestScope = yield* Effect.scope;
     const pending = new Set<McpSchema.RequestId>();
->>>>>>> upstream/main
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...admitted,

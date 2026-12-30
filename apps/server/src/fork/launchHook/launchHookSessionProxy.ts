@@ -1905,6 +1905,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       },
       backgroundTasksEndWithProcess: supported.backgroundTasksEndWithProcess,
       reportsSteerAcceptance: supported.reportsSteerAcceptance,
+      reportsLaunchNoticeReads: supported.reportsLaunchNoticeReads,
       closeSessionOnStop: supported.closeSessionOnStop,
       holdsTurnForBackgroundWait: supported.holdsTurnForBackgroundWait,
       prefersMessageReferences: supported.prefersMessageReferences,
@@ -1958,6 +1959,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         ),
       isThreadArchived: (providerThread) =>
         currentRuntime()?.isThreadArchived?.(resolveProviderThread(providerThread)) ?? false,
+      listenerLoadId: (providerThread) =>
+        currentRuntime()?.listenerLoadId?.(resolveProviderThread(providerThread)),
       onTurnItemDelivered: (item) => currentRuntime()?.onTurnItemDelivered?.(item),
       endRestartLoad: (input) =>
         Effect.suspend(

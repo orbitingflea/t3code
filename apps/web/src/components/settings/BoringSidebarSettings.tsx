@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 
+import { AUTO_HIDE_COPY } from "~/fork/forkCopy";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -14,7 +15,7 @@ export function BoringSidebarRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar")}
       devicePreference
-      description={gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+      description={AUTO_HIDE_COPY.boringSidebarDescription}
       control={
         <Switch
           checked={settings.boringSidebarEnabled}

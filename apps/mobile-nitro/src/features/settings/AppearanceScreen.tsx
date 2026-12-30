@@ -44,12 +44,8 @@ import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
-<<<<<<< origin/main
 import { OfficialResetsToggle } from "../../fork/quotaForecast/QuotaForecast.tsx";
-import { ChoiceRow, Note, ToggleRow } from "./controls.tsx";
-=======
 import { ChoiceMenuRow, Note, ToggleRow } from "./controls.tsx";
->>>>>>> upstream/main
 
 const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
   { id: "auto", label: msg({ context: "appearance follows the system" })`System` },

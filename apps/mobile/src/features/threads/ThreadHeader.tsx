@@ -122,7 +122,7 @@ export function ThreadHeader(props: {
       });
     }
     const id = menu.primary;
-    const settle = { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
+    const settle = { title: SIDEBAR_HIDDEN_COPY.hideAction, icon: "checkmark" };
     const action =
       id === "unsnoozeThread"
         ? { title: gt`Wake thread`, icon: "clock" }
@@ -131,11 +131,7 @@ export function ThreadHeader(props: {
               title: SIDEBAR_HIDDEN_COPY.unhideAction,
               icon: "arrow.uturn.backward",
             }
-<<<<<<< origin/main
-          : { title: SIDEBAR_HIDDEN_COPY.hideAction, icon: "checkmark" };
-=======
           : settle;
->>>>>>> upstream/main
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
     if (menu.settleSnoozed) {
       titleMenu.push({

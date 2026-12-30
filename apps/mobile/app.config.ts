@@ -492,11 +492,8 @@ const config: ExpoConfig = {
     "./plugins/withAndroidBaselineProfile.cjs",
     "./plugins/withAndroidOptionalHardwareFeatures.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
-<<<<<<< origin/main
     "./plugins/withAndroidOwnPackages.cjs",
-=======
     "./plugins/withAndroidEdgeToEdgeBars.cjs",
->>>>>>> upstream/main
     "./plugins/withAndroidInputBackground.cjs",
     "./plugins/withAndroidLayoutDirection.cjs",
     "./plugins/withAndroidModernPopupMenu.cjs",

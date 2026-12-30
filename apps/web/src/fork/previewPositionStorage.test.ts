@@ -468,12 +468,24 @@ describe("previewPositionStorage", () => {
 
   it("decodes both stored code shapes, matching a handled reveal only to a restored tab", () => {
     const { deserialize } = previewPositionPersistence.code;
-    expect(deserialize(200)).toEqual({ scrollTop: 200, handledRevealKey: null });
+    expect(deserialize(200)).toEqual({
+      position: { line: null, offset: 200 },
+      handledRevealKey: null,
+    });
     expect(deserialize({ scrollTop: 200, handledRevealKey: "12:40" })).toEqual({
-      scrollTop: 200,
+      position: { line: null, offset: 200 },
+      handledRevealKey: "0:40",
+    });
+    expect(deserialize({ line: 42, offset: 8 })).toEqual({
+      position: { line: 42, offset: 8 },
+      handledRevealKey: null,
+    });
+    expect(deserialize({ position: { line: 42, offset: 8 }, handledRevealKey: "12:40" })).toEqual({
+      position: { line: 42, offset: 8 },
       handledRevealKey: "0:40",
     });
     expect(deserialize({ scrollTop: -1, handledRevealKey: "12:40" })).toBeUndefined();
+    expect(deserialize({ line: null, offset: -1 })).toBeUndefined();
   });
 
   it("keeps a table's handled reveal in memory only", () => {

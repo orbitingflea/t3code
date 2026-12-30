@@ -125,7 +125,13 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { restoreCodeScroll, saveCodeScroll, trackCodeScroll } from "~/fork/previewPositionStorage";
+import {
+  consumeDeferredCodeRestore,
+  deferCodeRestore,
+  restoreCodeScroll,
+  saveCodeScroll,
+  trackCodeScroll,
+} from "~/fork/previewPositionStorage";
 import { markdownPieces } from "./markdownPieces";
 import { PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import {
@@ -798,14 +804,6 @@ interface FileRevealState {
   revealedScrollTop: number | null;
 }
 
-<<<<<<< origin/main
-=======
-const codeScrollPositions = createPositionMemory<{
-  position: ReadingPosition | null;
-  handledRequestId: number | null;
-}>();
-
->>>>>>> upstream/main
 function useFileLineReveal(
   relativePath: string | null,
   positionKey: string | null,
@@ -822,13 +820,7 @@ function useFileLineReveal(
     const state: FileRevealState = existingState ?? {
       frameId: null,
       cancelGuard: null,
-<<<<<<< origin/main
       ...restoreCodeScroll(positionKey, revealLine, revealRequestId),
-=======
-      handledRequestId: saved?.handledRequestId ?? null,
-      latestRequestId: saved?.handledRequestId ?? null,
-      position: saved?.position ?? null,
->>>>>>> upstream/main
       scrollContainer: null,
       cancelRestore: null,
       revealedScrollTop: null,
@@ -851,16 +843,7 @@ function useFileLineReveal(
       // A view torn down before its restore finished never showed the saved position, so keep it.
       const restorePending = state.cancelRestore !== null;
       cancelPendingReveal();
-<<<<<<< origin/main
-      const previousScrollTop = state.scrollTop;
-      if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-      // A rebuilt view estimates its line heights again, so a saved offset no longer points at
-      // the line. Starting the worker pool rebuilds the viewer right after its first render.
-      if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
-        state.handledRequestId = null;
-      }
-      saveCodeScroll(positionKey, state, revealLine, revealRequestId, previousScrollTop);
-=======
+      const previousPosition = state.position;
       // A rebuilt view estimates its wrapped line heights again, so save the line, not the offset.
       if (scrollContainer && !restorePending) {
         state.position = readingPosition(fileContainer, scrollContainer);
@@ -872,11 +855,14 @@ function useFileLineReveal(
       ) {
         state.handledRequestId = null;
       }
-      codeScrollPositions.set(positionKey, {
-        position: state.position,
-        handledRequestId: state.handledRequestId,
-      });
->>>>>>> upstream/main
+      saveCodeScroll(
+        positionKey,
+        state,
+        revealLine,
+        revealRequestId,
+        previousPosition,
+        scrollContainer?.scrollTop,
+      );
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;
@@ -894,7 +880,11 @@ function useFileLineReveal(
       state.handledRequestId = null;
     }
 
-    if (scrollContainer && state.scrollContainer !== scrollContainer) {
+    if (
+      scrollContainer &&
+      (state.scrollContainer !== scrollContainer ||
+        consumeDeferredCodeRestore(state, scrollContainer, revealLine, revealRequestId))
+    ) {
       state.scrollContainer = scrollContainer;
       const { position } = state;
       // A pending line reveal owns the scroll position.
@@ -971,6 +961,9 @@ function useFileLineReveal(
                     resolveRevealLine(instance.file?.contents, line, complete) !== null);
             if (!fits && attempt < REVEAL_MAX_ATTEMPTS) {
               restoreScroll(attempt + 1);
+            } else if (!fits && complete === false) {
+              finishRestore();
+              deferCodeRestore(state, position);
             } else if (line === null) {
               scrollContainer.scrollTop = offset;
               finishRestore();
@@ -991,7 +984,9 @@ function useFileLineReveal(
         restoreScroll(0);
       }
     }
-    trackCodeScroll(positionKey, state, revealLine, revealRequestId, complete);
+    trackCodeScroll(positionKey, state, revealLine, revealRequestId, (scrollerElement) =>
+      readingPosition(fileContainer, scrollerElement),
+    );
 
     if (revealLine === null) {
       fileContainer.style.minHeight = "";

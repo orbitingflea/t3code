@@ -1,3 +1,4 @@
+import { AUTO_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
@@ -147,7 +148,6 @@ export function GeneralScreen() {
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
       </GroupedSection>
-<<<<<<< origin/main
       {(targets.length > 1 || preferences.defaultEnvironmentId !== null) && (
         <GroupedSection title={m(msg("Default environment"))}>
           <ChoiceRow
@@ -167,21 +167,13 @@ export function GeneralScreen() {
           ))}
         </GroupedSection>
       )}
-=======
-      <GroupedSection
-        footer={m(
-          msg(
-            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-          ),
-        )}
-      >
+      <GroupedSection footer={AUTO_HIDE_COPY.boringSidebarDescription}>
         <ToggleRow
           title={m(msg("Boring sidebar (group by project)"))}
           value={preferences.boringSidebarEnabled}
           onChange={(boringSidebarEnabled) => void savePreferences({ boringSidebarEnabled })}
         />
       </GroupedSection>
->>>>>>> upstream/main
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow
           title={m(msg("Use last project"))}

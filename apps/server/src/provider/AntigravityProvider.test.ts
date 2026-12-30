@@ -156,11 +156,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly shouldProbeUsage?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
-<<<<<<< origin/main
     readonly beforeStampIdentity?: Effect.Effect<void>;
-=======
     readonly rememberedMetadata?: ServerProvider;
->>>>>>> upstream/main
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);

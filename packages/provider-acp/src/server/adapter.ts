@@ -2278,11 +2278,9 @@ interface ActiveAcpTurn {
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
   /** Prompt-steers waiting for the model step that reads them. */
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
-<<<<<<< origin/main
   /** A steer that got its place before this time may have something below it. */
   transcriptGrewAt: number;
   readonly steerReceipts: Array<AcpSteerReceipt>;
-=======
   /**
    * Step completed by `steerBoundary` while deferred steers are pending, with its assistant reply
    * when it wrote one; a tool-only step has none.
@@ -2290,7 +2288,6 @@ interface ActiveAcpTurn {
   completedPreSteerStep: { readonly reply: ActiveTextSegment | null } | null;
   /** Steers the server resends if unread, each with its read check until the read is reported. */
   readonly launchNotices: Map<MessageId, Effect.Effect<boolean> | "read">;
->>>>>>> upstream/main
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -4333,8 +4330,27 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }),
           );
           yield* terminalizeCarryoverSubagents(previousCarryover, "failed");
-<<<<<<< origin/main
-          yield* clearStoppedBackgroundThreads(setIdle);
+          for (const thread of (yield* Ref.get(providerThreadByNativeSessionId)).values()) {
+            const lostTasks = thread.pendingBackgroundTasks ?? [];
+            if (
+              thread.ownerNodeId !== null ||
+              thread.appThreadId === null ||
+              lostTasks.length === 0
+            )
+              continue;
+            yield* emitProviderEvent({
+              type: "background_work.lost",
+              driver,
+              threadId: thread.appThreadId,
+              providerThreadId: thread.id,
+              tasks: lostTasks,
+            });
+          }
+          // A settled turn's snapshot is still cached as active; only an open turn still runs.
+          const active = yield* Ref.get(activeTurn);
+          yield* clearStoppedBackgroundThreads(
+            setIdle || active === null || active.finalized ? undefined : active.nativeThreadId,
+          );
         });
         const clearTerminatedRuntimeWork = Effect.fnUntraced(function* (setIdle = false) {
           idlePinTracker.reset();
@@ -4357,29 +4373,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }
           yield* clearTerminatedBackgroundWork(setIdle);
-=======
-          for (const thread of (yield* Ref.get(providerThreadByNativeSessionId)).values()) {
-            const lostTasks = thread.pendingBackgroundTasks ?? [];
-            if (
-              thread.ownerNodeId !== null ||
-              thread.appThreadId === null ||
-              lostTasks.length === 0
-            )
-              continue;
-            yield* emitProviderEvent({
-              type: "background_work.lost",
-              driver,
-              threadId: thread.appThreadId,
-              providerThreadId: thread.id,
-              tasks: lostTasks,
-            });
-          }
-          // A settled turn's snapshot is still cached as active; only an open turn still runs.
-          const active = yield* Ref.get(activeTurn);
-          yield* clearStoppedBackgroundThreads(
-            active === null || active.finalized ? undefined : active.nativeThreadId,
-          );
->>>>>>> upstream/main
         });
         const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
           runRuntimeCallbackAtGeneration(
@@ -13589,13 +13582,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
-<<<<<<< origin/main
               transcriptGrewAt: 0,
               steerReceipts: [],
-=======
               completedPreSteerStep: null,
               launchNotices: new Map(),
->>>>>>> upstream/main
             };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
             let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
@@ -14577,13 +14567,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }),
               }
             : {}),
-<<<<<<< origin/main
           ...(steersWithPrompt && flavor.promptSteerBoundary !== undefined
             ? { reportsSteerAcceptance: true }
             : {}),
-=======
           reportsLaunchNoticeReads: steersWithPrompt && flavor.steerWasRead !== undefined,
->>>>>>> upstream/main
           steerTurn: Effect.fn("AcpAdapter.steerTurn")(
             function* (turnInput) {
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);

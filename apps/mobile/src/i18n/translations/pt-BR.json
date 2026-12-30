@@ -205,13 +205,6 @@
   "fd54c0a96a65b06e": "Não foi possível fechar esta aba do navegador",
   "bb53479ab88146fa": "Não foi possível alterar o viewport",
   "3b7695a8c8d2065b": "Opções da aba do navegador",
-  "990bf87c57dceaf0": ["Aguardando você em ", ["browser"], ": ", ["reason"]],
-  "b2aac709fba8e183": ["Usando ", ["browser"]],
-  "b0a959d075326d75": "Usar a prévia integrada",
-  "77d16d33aab9e180": "O navegador usado por esta conversa está offline.",
-  "b0cd94f0883e79c6": ["O agente quer abrir ", ["origin"], " em ", ["browser"], "."],
-  "9bf24d5402b462ce": "Permitir",
-  "3fb87663d8f8e876": "Negar",
   "3551bb2834c95a71": "o ambiente",
   "b55a46e7bc8068f6": [["environment"], " não compartilha seu localhost"],
   "82bcca755b3375da": "O túnel de pré-visualização está desativado lá, então seus servidores locais só abrem no navegador transmitido.",
@@ -490,6 +483,7 @@
   "b824dc7196e552ef": ["Arquivar ", ["title"]],
   "9a51a5f0242574c1": "Despertar",
   "15261d0bfcaedaa1": ["Despertar ", ["title"], " agora"],
+  "a3f19ba5f71bb931": "Reabrir",
   "ab1555e69ea98628": "Nova thread no branch",
   "646a8bc95b317f8c": "Copiar thread",
   "90b4f7b247511d54": "Copiar ID da thread",
@@ -1539,7 +1533,6 @@
   "6274c9c302ffafc6": "Barra lateral",
   "b7b0662e634f2b0f": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da lista quando precisam de você. Enquanto isso estiver ativado, as threads ativas são ordenadas por tempo e não podem ser movidas.",
   "557a6e22489fb58d": "Seção Trabalhando",
-  "47b092ed6a1c487b": "Ambiente padrão",
   "bd96d1be6b0a3e4e": "Novas threads",
   "9b342b6e545956b2": "Usar o último projeto",
   "79f104850584367f": "Inicia novas threads no último projeto que você usou neste dispositivo.",
@@ -1755,12 +1748,6 @@
   "7f82a2bdd249e4f9": "Usar padrões",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "cc274ca68179cb42": "Acesso dos agentes ao navegador",
-<<<<<<< origin/main
-  "f10b70ce3d236ea6": "Permite que os agentes usem o navegador de pré-visualização do app.",
-  "1ad25441a030d246": "Preferir seu próprio navegador",
-  "8c100161d174cd74": "Os agentes abrem páginas em um navegador que você pareou em vez da prévia integrada, sempre que houver um conectado.",
-=======
->>>>>>> upstream/main
   "053874d81eaeaa89": "Limites de uso",
   "c3f360650bc87130": "Concluir automaticamente",
   "0aa9a814847ee5cd": "Dias inativos",
@@ -2049,9 +2036,6 @@
   "3d73d849ff490318": "Ativar ditado",
   "f524249a7d244eac": "Transcrever em",
   "d794ec1b0592d85a": "Este dispositivo",
-  "ccd2d88e2ac218aa": "Voz das respostas",
-  "711d4c7d02450111": ["Usar ", ["provider"], " para as respostas?"],
-  "e7a12afd4c5cd9c7": ["O ambiente para o qual você liga envia o texto das respostas faladas para ", ["provider"], " usando a própria conta."],
   "b9ae8ebd3b9b0fa2": "O áudio fica neste dispositivo e é transcrito aqui.",
   "c632156df451dfc8": "Ambiente selecionado anteriormente",
   "cf7b299d62d7e728": "Não está mais pareado",
@@ -2084,12 +2068,6 @@
   "ac651a03d06afa23": "Não foi possível atualizar a chave de API",
   "90ecdfedb06bde94": "Verifique a conexão com o ambiente e suas permissões nas configurações.",
   "6584426816280685": "Ambiente não conectado",
-  "1c3bdd30237fb964": "Não foi possível carregar as vozes",
-  "9b985ab8b84cf9c6": "Voz",
-  "068cbcc98951153d": "Velocidade da fala",
-  "8ad0cf5c2c5841ed": "Chamada de voz",
-  "31a0c69342a8935b": "Pausar o microfone durante as respostas",
-  "a394f0dbe6e6ca21": "Ative se o agente ouvir a própria voz.",
   "70db8b135e278033": "Não foi possível carregar as chaves · Tentar novamente",
   "6c91097864a2f81e": "Verificando chaves de API…",
   "f48e45a740513248": ["O áudio é enviado por ", ["environment"], " usando a chave de API dele."],
@@ -2710,27 +2688,6 @@
   "1072a927e7f1d2be": ["↻ +", ["percent"], "% Renova em instantes"],
   "1375fbce39327151": ["↻ +", ["percent"], "% em ", ["duration"]],
   "acceb71163899fef": "Rascunho",
-  "6ba1e62fd81951e5": "Parar de falar",
-  "2d0019105202a2ef": "Ativar microfone",
-  "02de5fe382a52dae": "Silenciar",
-  "d6967a4f1b7c2297": "O modelo atual não aceita áudio",
-  "2ffd957ad1840f43": "Indisponível no momento",
-  "d7c2500eea49518d": "Entrada de voz",
-  "58c504154e01cd87": "Gravar uma mensagem",
-  "11ca147c32d60cdb": "Voz ao vivo",
-  "270c85643c56ce8c": "Conversa com mãos livres, respostas em texto",
-  "07ebfb077efe1aed": "Conversa com mãos livres, respostas faladas",
-  "9a4423ba06c983dd": "Permita o acesso ao microfone nos Ajustes para conversar com mãos livres.",
-  "d761897c156e5ee3": "Ouvindo sua voz",
-  "9b1e309276b40ec7": "O microfone parou. Inicie novamente para continuar falando.",
-  "bb0a480d990e85d0": "Esta conversa não está pronta para enviar mensagens de voz.",
-  "f445534726ea70fb": "O assistente está falando",
-  "a8abed5dbe61197a": "Preparando resposta…",
-  "82116d8106a0f414": "Preparando chamada de voz…",
-  "aceb4d3d48163688": "Preparando voz ao vivo…",
-  "e5b6e1caa2b9b1c1": "Ouvindo",
-  "b45ce8e3566c9edf": "Ouvindo você",
-  "5bd51ef3b0ec2e60": "Verificando a pausa…",
   "3c3a60f7ed588826": "Não foi possível ler esta gravação. Tente gravar novamente.",
   "392ddd7038b5cc2b": "Preparando",
   "b40f317a248dc666": "Gravando",
@@ -3709,12 +3666,6 @@
   "65dacd78e64ee408": "Este navegador não consegue decodificar o stream deste dispositivo (WebCodecs indisponível).",
   "d3136d981487784d": "Seu DNS ou firewall pode estar bloqueando o T3 Connect. Tente outra rede, como outro Wi-Fi ou dados móveis.",
   "6fe2a1d2cdd2b639": "Ele pode estar sobrecarregado, em repouso ou fora da rede.",
-  "23b31ad724242aba": "Falha no processamento do microfone.",
-  "3182dbc2c72aced2": "A mensagem de voz ao vivo não foi confirmada a tempo.",
-  "b9c4a61c74fe8aee": "Não foi possível iniciar a voz ao vivo.",
-  "c9ec30b5bfb61340": "Não foi possível salvar a gravação de voz no rascunho.",
-  "c73c0e4912474bf2": "Não foi possível enviar a mensagem de voz ao vivo.",
-  "80bb2e12626ab76f": "A gravação foi salva como anexo do rascunho.",
   "94bf1f38fc8b649e": [["host"], " não confirmou a mensagem em 60 segundos."],
   "43f8b64a91308514": "URL do Git",
   "6e7f53f8debf9323": "URL",
@@ -3842,7 +3793,6 @@
   "0c2ec130fcde3ee4": [["host"], " enviou uma configuração de servidor incompatível."],
   "e64a058cde21bcdc": "Atualize o cliente e o servidor para versões compatíveis.",
   "2682ac8c9cb59733": "Falha no envio. Toque para tentar novamente.",
-  "7fe7519ff2e6ca4a": "O upload atingiu o tempo limite",
   "e8e07f50232cd188": "0 bytes",
   "355422b3b11276a5": [["size"], " KB"],
   "afdd4f7405c2b82b": [["size"], " MB"],
@@ -6459,34 +6409,6 @@
   "ed16b7112186fcee": "Encontrados nos seus agentes",
   "4d1ac47e59ac5c68": "Usa SSE, que o T3 Code não oferece suporte.",
   "613fe02481d0de04": "Remover servidor",
-<<<<<<< origin/main
-  "4b615738deb70c94": "Atualizar tudo",
-  "6979c1e59fade2f9": "Fontes de uso",
-  "0eedad2dfa1dc01a": "Nenhuma fonte de uso ainda",
-  "288a5def787413ae": "Editar fonte de uso",
-  "200b118f02777c45": "Adicionar",
-  "cb36fd455e309749": "Serviço",
-  "7d8ffe2859155d11": "Personalizado",
-  "8061c2e4e7350182": "Tipo",
-  "a19bf0ca862f0ccf": "Lê um endpoint que o ambiente consegue acessar.",
-  "09e179492ae4a838": "Mostra todas as contas que o hub agrupa.",
-  "29a6a6d521123af2": "Hub do CLIProxyAPI",
-  "2a942f0bc16dcc63": "Fonte de cotas HTTP",
-  "3682b2421290743a": "Opcional",
-  "bc6f486ec0d07be1": "Token Bearer (opcional)",
-  "31effb8eda96d61c": "Chave de gerenciamento",
-  "cfff90c9d36d1c76": "Fica armazenado no ambiente e nunca é devolvido ao aplicativo.",
-  "3dcf57e3fcd00594": ["Remover ", ["label"], "?"],
-  "b1e72850707db6d1": ["Isso exclui a chave de API em ", ["environments"], ". O que ele escreve volta para o modelo de geração de texto."],
-  "2440f2872d96a896": "Este gerador de texto não existe mais.",
-  "d9aad1f3554fdba3": ["A conexão salva e suas credenciais são removidas de ", ["environments"], "."],
-  "0c99a61a1bb526cd": "Esta fonte de uso não existe mais.",
-  "4032b1d29a09a634": "Remover fonte de uso",
-  "bfe26ebd9eb97d4f": "Padrão",
-  "f0d321812ac7d718": "Removendo…",
-  "51de7858c12b0b21": "Conecte um ambiente com este gerador de texto ativado.",
-=======
->>>>>>> upstream/main
   "8459848bb2b3b3ec": "Verificando seus servidores MCP…",
   "01d3bf21b276a7dc": "Não foi possível verificar seus servidores MCP",
   "ab2634e4754978dc": "Nenhum servidor MCP",
@@ -6544,11 +6466,6 @@
   "1c86fec6cd534e04": ["Mover ", ["item"], " para depois"],
   "7a9aecbb0df4bf6b": ["Mover ", ["item"], " para ", ["line"]],
   "2c1b72057929c0eb": ["Remover ", ["item"]],
-<<<<<<< origin/main
-  "c8c52fccfab3ed12": "Dias inativos",
-=======
-  "bd1801b4c1402c9f": "Os padrões de conclusão automática diferem",
->>>>>>> upstream/main
   "a39859173ceced06": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da lista quando precisam de você. Enquanto isso estiver ativado, as threads ativas são ordenadas por tempo e não podem ser movidas.",
   "3a260203f2c67208": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "dd96626316161779": ["Baixar ", ["model"], "?"],
@@ -6803,8 +6720,10 @@
   "4ae5ac137a95b084": "Não foi possível atualizar a meta",
   "8464aaadfb90bbfd": "Parar trabalho em segundo plano",
   "21e816caa15266ba": "Adiada",
+  "26eefc67379c4b39": "Concluída",
   "a94e98bb5f6ae323": "Despertada após o adiamento",
   "4a837115df4980bb": "Despertando...",
+  "6f1c7414253a4eeb": "Reabrindo...",
   "172c38e93cdcebc6": "Dispensando...",
   "f65f3bee24798a3c": "Não está respondendo a Parar",
   "5274e0fdc6fa45c5": "Parando…",
@@ -6958,9 +6877,6 @@
   "f7f2709e6c390635": "Não foi possível trocar de máquina",
   "432b9348e3be0d06": "O servidor não conseguiu preparar a triagem.",
   "d709f5b9ca38b7d9": "Enviando…",
-  "f1ca0209752d88b7": "Silenciado",
-  "2b97c3f95b4f0392": "Erro na chamada de voz",
-  "3c856a7a12746c4b": "Erro na voz ao vivo",
   "55122b5dbc32e6d1": "A descoberta de provedores falhou.",
   "346e42415ac6d374": "Saída anterior não mostrada",
   "fcbb0fb807f28ffe": "Mostrar conta do provedor",
@@ -7095,9 +7011,6 @@
   "af3f008d527296eb": "Parar a entrada de voz",
   "90a904efa41ed1d8": "Abrir configurações do microfone",
   "7b24d6356be51736": "Iniciar ditado",
-  "91270555d37e30f5": "Iniciar chamada de voz",
-  "5479be0be707a237": "Iniciar voz ao vivo",
-  "085b1f21602d0c62": "Desligar",
   "6cd19936ba9f9f89": "Tentar o ditado novamente",
   "136e886dfbe5951a": "O gravador de voz não está pronto. Tente novamente.",
   "8aa3e3ac3bbc5255": "Atualize o T3 Code para transcrever em um ambiente.",
@@ -7230,11 +7143,6 @@
   "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
   "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
-<<<<<<< origin/main
-  "76d55f86413808ad": "Fundo com a cor do grupo",
-=======
-  "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
->>>>>>> upstream/main
   "36cb362e5532a52c": "Desativar a barra lateral sem graça",
   "2538540e3b2f58ed": "Ativar a barra lateral sem graça",
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
@@ -7549,100 +7457,6 @@
   "0bbbf11cb77ddc50": [
     ["status", "select", { "completed": "Pesquisou ferramentas do T3", "declined": "Recusou-se a pesquisar ferramentas do T3", "failed": "Falha ao pesquisar ferramentas do T3", "inProgress": "Pesquisando ferramentas do T3", "other": "Pesquisando ferramentas do T3", "stopped": "Parou de pesquisar ferramentas do T3" }]
   ],
-  "9b7e541a53e21785": [["status", "select", { "completed": "Leu um pull request", "declined": "Recusou-se a ler um pull request", "failed": "Falha ao ler um pull request", "inProgress": "Lendo um pull request", "other": "Lendo um pull request", "stopped": "Parou de ler um pull request" }]],
-  "4cabceacf2d85167": [["status", "select", { "completed": "Listou pull requests", "declined": "Recusou-se a listar pull requests", "failed": "Falha ao listar pull requests", "inProgress": "Listando pull requests", "other": "Listando pull requests", "stopped": "Parou de listar pull requests" }]],
-  "02eb7667dcb3668d": [["status", "select", { "completed": "Abriu um pull request", "declined": "Recusou-se a abrir um pull request", "failed": "Falha ao abrir um pull request", "inProgress": "Abrindo um pull request", "other": "Abrindo um pull request", "stopped": "Parou de abrir um pull request" }]],
-  "420a16c86b9de959": [
-    ["status", "select", { "completed": "Atualizou um pull request", "declined": "Recusou-se a atualizar um pull request", "failed": "Falha ao atualizar um pull request", "inProgress": "Atualizando um pull request", "other": "Atualizando um pull request", "stopped": "Parou de atualizar um pull request" }]
-  ],
-  "f5399cd769457a72": [
-    [
-      "status",
-      "select",
-      { "completed": "Respondeu em um pull request", "declined": "Recusou-se a responder em um pull request", "failed": "Falha ao responder em um pull request", "inProgress": "Respondendo em um pull request", "other": "Respondendo em um pull request", "stopped": "Parou de responder em um pull request" }
-    ]
-  ],
-  "2476ab7e3e2ff862": [["status", "select", { "completed": "Revisou um pull request", "declined": "Recusou-se a revisar um pull request", "failed": "Falha ao revisar um pull request", "inProgress": "Revisando um pull request", "other": "Revisando um pull request", "stopped": "Parou de revisar um pull request" }]],
-  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Leu logs de CI", "declined": "Recusou-se a ler logs de CI", "failed": "Falha ao ler logs de CI", "inProgress": "Lendo logs de CI", "other": "Lendo logs de CI", "stopped": "Parou de ler logs de CI" }]],
-  "40527fc0b6dd4500": [["status", "select", { "completed": "Executou a CI novamente", "declined": "Recusou-se a executar a CI novamente", "failed": "Falha ao executar a CI novamente", "inProgress": "Executando a CI novamente", "other": "Executando a CI novamente", "stopped": "Parou de executar a CI novamente" }]],
-  "fe96da435ad76e35": [["status", "select", { "completed": "Mesclou um pull request", "declined": "Recusou-se a mesclar um pull request", "failed": "Falha ao mesclar um pull request", "inProgress": "Mesclando um pull request", "other": "Mesclando um pull request", "stopped": "Parou de mesclar um pull request" }]],
-  "d0e07449e1c50984": [
-    ["status", "select", { "completed": "Usou execuções de workflow", "declined": "Recusou-se a usar execuções de workflow", "failed": "Falha ao usar execuções de workflow", "inProgress": "Usando execuções de workflow", "other": "Usando execuções de workflow", "stopped": "Parou de usar execuções de workflow" }]
-  ],
-  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Enviou o resultado", "declined": "Recusou-se a enviar o resultado", "failed": "Falha ao enviar o resultado", "inProgress": "Enviando o resultado", "other": "Enviando o resultado", "stopped": "Parou de enviar o resultado" }]],
-  "6651a8d80c5a4f60": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Pediu para mover esta thread para outro ambiente",
-        "declined": "Recusou-se a pedir para mover esta thread para outro ambiente",
-        "failed": "Falha ao pedir para mover esta thread para outro ambiente",
-        "inProgress": "Pedindo para mover esta thread para outro ambiente",
-        "other": "Pedindo para mover esta thread para outro ambiente",
-        "stopped": "Parou de pedir para mover esta thread para outro ambiente"
-      }
-    ]
-  ],
-  "34200d88f3904691": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Definiu um widget da Tela de Início",
-        "declined": "Recusou-se a definir um widget da Tela de Início",
-        "failed": "Falha ao definir um widget da Tela de Início",
-        "inProgress": "Definindo um widget da Tela de Início",
-        "other": "Definindo um widget da Tela de Início",
-        "stopped": "Parou de definir um widget da Tela de Início"
-      }
-    ]
-  ],
-  "d9942401035785f8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listou widgets da Tela de Início",
-        "declined": "Recusou-se a listar widgets da Tela de Início",
-        "failed": "Falha ao listar widgets da Tela de Início",
-        "inProgress": "Listando widgets da Tela de Início",
-        "other": "Listando widgets da Tela de Início",
-        "stopped": "Parou de listar widgets da Tela de Início"
-      }
-    ]
-  ],
-  "7d81e12c573ee3cc": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Excluiu um widget da Tela de Início",
-        "declined": "Recusou-se a excluir um widget da Tela de Início",
-        "failed": "Falha ao excluir um widget da Tela de Início",
-        "inProgress": "Excluindo um widget da Tela de Início",
-        "other": "Excluindo um widget da Tela de Início",
-        "stopped": "Parou de excluir um widget da Tela de Início"
-      }
-    ]
-  ],
-  "6355539608a0cfee": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Importou uma thread de outro ambiente",
-        "declined": "Recusou-se a importar uma thread de outro ambiente",
-        "failed": "Falha ao importar uma thread de outro ambiente",
-        "inProgress": "Importando uma thread de outro ambiente",
-        "other": "Importando uma thread de outro ambiente",
-        "stopped": "Parou de importar uma thread de outro ambiente"
-      }
-    ]
-  ],
-  "2869d245c9a96df1": [["status", "select", { "completed": "Falou em voz alta", "declined": "Recusou-se a falar em voz alta", "failed": "Falha ao falar em voz alta", "inProgress": "Falando em voz alta", "other": "Falando em voz alta", "stopped": "Parou de falar em voz alta" }]],
-  "b56819de748cab4f": [["status", "select", { "completed": "Leu o Painel", "declined": "Recusou-se a ler o Painel", "failed": "Falha ao ler o Painel", "inProgress": "Lendo o Painel", "other": "Lendo o Painel", "stopped": "Parou de ler o Painel" }]],
-  "061e95b96fbb3548": [["status", "select", { "completed": "Atualizou o Painel", "declined": "Recusou-se a atualizar o Painel", "failed": "Falha ao atualizar o Painel", "inProgress": "Atualizando o Painel", "other": "Atualizando o Painel", "stopped": "Parou de atualizar o Painel" }]],
   "5743338afcf5b9ca": "Peça a um agente no T3 Code para criar um widget",
   "16c8e9fab922a117": "Este widget foi excluído",
   "78ec8705c8d14b46": "Atualizado {time}",
@@ -8446,11 +8260,6 @@
   "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
   "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
-<<<<<<< origin/main
-  "a3f19ba5f71bb931": "Reabrir",
-  "26eefc67379c4b39": "Concluída",
-  "6f1c7414253a4eeb": "Reabrindo..."
-=======
   "9d9d95c2f7fd242d": "O modelo alternativo é usado quando o provedor do modelo atinge o limite de uso.",
   "c190142bc3ddfe92": "Modelo alternativo",
   "08757251d5865381": "Cada prompt sugerido consome uma requisição extra do seu plano.",
@@ -8625,6 +8434,153 @@
   "9ccddfede1724878": "espaços em branco",
   "e3b04ad131fd5924": "recolher arquivos",
   "427c3fd406560dff": "daltonismo",
-  "3e97b85dbe7cd3ff": "revisão"
->>>>>>> upstream/main
+  "3e97b85dbe7cd3ff": "revisão",
+  "990bf87c57dceaf0": ["Aguardando você em ", ["browser"], ": ", ["reason"]],
+  "b2aac709fba8e183": ["Usando ", ["browser"]],
+  "b0a959d075326d75": "Usar a prévia integrada",
+  "77d16d33aab9e180": "O navegador usado por esta conversa está offline.",
+  "b0cd94f0883e79c6": ["O agente quer abrir ", ["origin"], " em ", ["browser"], "."],
+  "9bf24d5402b462ce": "Permitir",
+  "3fb87663d8f8e876": "Negar",
+  "47b092ed6a1c487b": "Ambiente padrão",
+  "1ad25441a030d246": "Preferir seu próprio navegador",
+  "8c100161d174cd74": "Os agentes abrem páginas em um navegador que você pareou em vez da prévia integrada, sempre que houver um conectado.",
+  "ccd2d88e2ac218aa": "Voz das respostas",
+  "711d4c7d02450111": ["Usar ", ["provider"], " para as respostas?"],
+  "e7a12afd4c5cd9c7": ["O ambiente para o qual você liga envia o texto das respostas faladas para ", ["provider"], " usando a própria conta."],
+  "1c3bdd30237fb964": "Não foi possível carregar as vozes",
+  "9b985ab8b84cf9c6": "Voz",
+  "068cbcc98951153d": "Velocidade da fala",
+  "8ad0cf5c2c5841ed": "Chamada de voz",
+  "31a0c69342a8935b": "Pausar o microfone durante as respostas",
+  "a394f0dbe6e6ca21": "Ative se o agente ouvir a própria voz.",
+  "6ba1e62fd81951e5": "Parar de falar",
+  "2d0019105202a2ef": "Ativar microfone",
+  "02de5fe382a52dae": "Silenciar",
+  "d6967a4f1b7c2297": "O modelo atual não aceita áudio",
+  "2ffd957ad1840f43": "Indisponível no momento",
+  "d7c2500eea49518d": "Entrada de voz",
+  "58c504154e01cd87": "Gravar uma mensagem",
+  "11ca147c32d60cdb": "Voz ao vivo",
+  "270c85643c56ce8c": "Conversa com mãos livres, respostas em texto",
+  "07ebfb077efe1aed": "Conversa com mãos livres, respostas faladas",
+  "9a4423ba06c983dd": "Permita o acesso ao microfone nos Ajustes para conversar com mãos livres.",
+  "d761897c156e5ee3": "Ouvindo sua voz",
+  "9b1e309276b40ec7": "O microfone parou. Inicie novamente para continuar falando.",
+  "bb0a480d990e85d0": "Esta conversa não está pronta para enviar mensagens de voz.",
+  "f445534726ea70fb": "O assistente está falando",
+  "a8abed5dbe61197a": "Preparando resposta…",
+  "82116d8106a0f414": "Preparando chamada de voz…",
+  "aceb4d3d48163688": "Preparando voz ao vivo…",
+  "e5b6e1caa2b9b1c1": "Ouvindo",
+  "b45ce8e3566c9edf": "Ouvindo você",
+  "5bd51ef3b0ec2e60": "Verificando a pausa…",
+  "23b31ad724242aba": "Falha no processamento do microfone.",
+  "3182dbc2c72aced2": "A mensagem de voz ao vivo não foi confirmada a tempo.",
+  "b9c4a61c74fe8aee": "Não foi possível iniciar a voz ao vivo.",
+  "c9ec30b5bfb61340": "Não foi possível salvar a gravação de voz no rascunho.",
+  "c73c0e4912474bf2": "Não foi possível enviar a mensagem de voz ao vivo.",
+  "80bb2e12626ab76f": "A gravação foi salva como anexo do rascunho.",
+  "7fe7519ff2e6ca4a": "O upload atingiu o tempo limite",
+  "bfe26ebd9eb97d4f": "Padrão",
+  "f1ca0209752d88b7": "Silenciado",
+  "2b97c3f95b4f0392": "Erro na chamada de voz",
+  "3c856a7a12746c4b": "Erro na voz ao vivo",
+  "91270555d37e30f5": "Iniciar chamada de voz",
+  "5479be0be707a237": "Iniciar voz ao vivo",
+  "085b1f21602d0c62": "Desligar",
+  "9b7e541a53e21785": [["status", "select", { "completed": "Leu um pull request", "declined": "Recusou-se a ler um pull request", "failed": "Falha ao ler um pull request", "inProgress": "Lendo um pull request", "other": "Lendo um pull request", "stopped": "Parou de ler um pull request" }]],
+  "4cabceacf2d85167": [["status", "select", { "completed": "Listou pull requests", "declined": "Recusou-se a listar pull requests", "failed": "Falha ao listar pull requests", "inProgress": "Listando pull requests", "other": "Listando pull requests", "stopped": "Parou de listar pull requests" }]],
+  "02eb7667dcb3668d": [["status", "select", { "completed": "Abriu um pull request", "declined": "Recusou-se a abrir um pull request", "failed": "Falha ao abrir um pull request", "inProgress": "Abrindo um pull request", "other": "Abrindo um pull request", "stopped": "Parou de abrir um pull request" }]],
+  "420a16c86b9de959": [
+    ["status", "select", { "completed": "Atualizou um pull request", "declined": "Recusou-se a atualizar um pull request", "failed": "Falha ao atualizar um pull request", "inProgress": "Atualizando um pull request", "other": "Atualizando um pull request", "stopped": "Parou de atualizar um pull request" }]
+  ],
+  "f5399cd769457a72": [
+    [
+      "status",
+      "select",
+      { "completed": "Respondeu em um pull request", "declined": "Recusou-se a responder em um pull request", "failed": "Falha ao responder em um pull request", "inProgress": "Respondendo em um pull request", "other": "Respondendo em um pull request", "stopped": "Parou de responder em um pull request" }
+    ]
+  ],
+  "2476ab7e3e2ff862": [["status", "select", { "completed": "Revisou um pull request", "declined": "Recusou-se a revisar um pull request", "failed": "Falha ao revisar um pull request", "inProgress": "Revisando um pull request", "other": "Revisando um pull request", "stopped": "Parou de revisar um pull request" }]],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Leu logs de CI", "declined": "Recusou-se a ler logs de CI", "failed": "Falha ao ler logs de CI", "inProgress": "Lendo logs de CI", "other": "Lendo logs de CI", "stopped": "Parou de ler logs de CI" }]],
+  "40527fc0b6dd4500": [["status", "select", { "completed": "Executou a CI novamente", "declined": "Recusou-se a executar a CI novamente", "failed": "Falha ao executar a CI novamente", "inProgress": "Executando a CI novamente", "other": "Executando a CI novamente", "stopped": "Parou de executar a CI novamente" }]],
+  "fe96da435ad76e35": [["status", "select", { "completed": "Mesclou um pull request", "declined": "Recusou-se a mesclar um pull request", "failed": "Falha ao mesclar um pull request", "inProgress": "Mesclando um pull request", "other": "Mesclando um pull request", "stopped": "Parou de mesclar um pull request" }]],
+  "d0e07449e1c50984": [
+    ["status", "select", { "completed": "Usou execuções de workflow", "declined": "Recusou-se a usar execuções de workflow", "failed": "Falha ao usar execuções de workflow", "inProgress": "Usando execuções de workflow", "other": "Usando execuções de workflow", "stopped": "Parou de usar execuções de workflow" }]
+  ],
+  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Enviou o resultado", "declined": "Recusou-se a enviar o resultado", "failed": "Falha ao enviar o resultado", "inProgress": "Enviando o resultado", "other": "Enviando o resultado", "stopped": "Parou de enviar o resultado" }]],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pediu para mover esta thread para outro ambiente",
+        "declined": "Recusou-se a pedir para mover esta thread para outro ambiente",
+        "failed": "Falha ao pedir para mover esta thread para outro ambiente",
+        "inProgress": "Pedindo para mover esta thread para outro ambiente",
+        "other": "Pedindo para mover esta thread para outro ambiente",
+        "stopped": "Parou de pedir para mover esta thread para outro ambiente"
+      }
+    ]
+  ],
+  "34200d88f3904691": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Definiu um widget da Tela de Início",
+        "declined": "Recusou-se a definir um widget da Tela de Início",
+        "failed": "Falha ao definir um widget da Tela de Início",
+        "inProgress": "Definindo um widget da Tela de Início",
+        "other": "Definindo um widget da Tela de Início",
+        "stopped": "Parou de definir um widget da Tela de Início"
+      }
+    ]
+  ],
+  "d9942401035785f8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listou widgets da Tela de Início",
+        "declined": "Recusou-se a listar widgets da Tela de Início",
+        "failed": "Falha ao listar widgets da Tela de Início",
+        "inProgress": "Listando widgets da Tela de Início",
+        "other": "Listando widgets da Tela de Início",
+        "stopped": "Parou de listar widgets da Tela de Início"
+      }
+    ]
+  ],
+  "7d81e12c573ee3cc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Excluiu um widget da Tela de Início",
+        "declined": "Recusou-se a excluir um widget da Tela de Início",
+        "failed": "Falha ao excluir um widget da Tela de Início",
+        "inProgress": "Excluindo um widget da Tela de Início",
+        "other": "Excluindo um widget da Tela de Início",
+        "stopped": "Parou de excluir um widget da Tela de Início"
+      }
+    ]
+  ],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Importou uma thread de outro ambiente",
+        "declined": "Recusou-se a importar uma thread de outro ambiente",
+        "failed": "Falha ao importar uma thread de outro ambiente",
+        "inProgress": "Importando uma thread de outro ambiente",
+        "other": "Importando uma thread de outro ambiente",
+        "stopped": "Parou de importar uma thread de outro ambiente"
+      }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "Falou em voz alta", "declined": "Recusou-se a falar em voz alta", "failed": "Falha ao falar em voz alta", "inProgress": "Falando em voz alta", "other": "Falando em voz alta", "stopped": "Parou de falar em voz alta" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "Leu o Painel", "declined": "Recusou-se a ler o Painel", "failed": "Falha ao ler o Painel", "inProgress": "Lendo o Painel", "other": "Lendo o Painel", "stopped": "Parou de ler o Painel" }]],
+  "061e95b96fbb3548": [["status", "select", { "completed": "Atualizou o Painel", "declined": "Recusou-se a atualizar o Painel", "failed": "Falha ao atualizar o Painel", "inProgress": "Atualizando o Painel", "other": "Atualizando o Painel", "stopped": "Parou de atualizar o Painel" }]]
 }

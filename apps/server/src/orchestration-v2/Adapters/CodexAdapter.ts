@@ -3149,12 +3149,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             servers: ReadonlySet<string>;
             backgroundCompaction: boolean;
             hasT3Mcp: boolean;
-<<<<<<< origin/main
             shell: LoadedShell;
-=======
             toolsFingerprint: string;
             loadId: string;
->>>>>>> upstream/main
           }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
@@ -3178,13 +3175,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           id: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
-<<<<<<< origin/main
-          hasT3Mcp: boolean,
-          shell: LoadedShell,
-=======
           mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
+          shell: LoadedShell,
           loadId: string,
->>>>>>> upstream/main
         ) => {
           beginMcpStartupLoad(id);
           const previous = loadedConfig.get(id);
@@ -9639,13 +9632,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                   mcpServerNames,
                   Object.hasOwn(params.config, "features.async_compaction"),
-<<<<<<< origin/main
-                  Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
-                  params.config["features.shell_tool"] === false ? "checking" : "native",
-=======
                   mcpSession,
+                  params.config["features.shell_tool"] === false ? "checking" : "native",
                   loadId,
->>>>>>> upstream/main
                 );
               }),
             ),
@@ -9745,10 +9734,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
-<<<<<<< origin/main
             const wantsBash = usesBash(mcpSession, turnInput.runtimePolicy);
-            // Unloading kills running native commands, so a move to T3 Bash or a compaction change
-            // waits until they end. A removed server cannot wait: Codex can refuse every turn.
+            // Unloading kills running native commands, so a move to T3 Bash, tool reload, or a
+            // compaction change waits until they end. A removed server cannot wait: Codex can refuse every turn.
             const nativeWorkRuns =
               pinned !== undefined &&
               (yield* (
@@ -9763,7 +9751,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return yield* toProtocolError(
                 "Cannot switch shells without the Codex MCP configuration. Retry the turn.",
               );
-=======
             let reloadTools = false;
             if (
               pinned?.hasT3Mcp &&
@@ -9774,7 +9761,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               !turnContinuations.has(threadId) &&
               // Unloading ends commands and subagents that still run between turns, and new
               // gateway routes drop the MCP sessions they hold.
-              !(yield* runtime.hasPendingBackgroundWorkForThread!(turnInput.providerThread))
+              !nativeWorkRuns
             ) {
               if (mcpSession.refreshGatewayTools) {
                 mcpSession = yield* mcpSession.refreshGatewayTools(turnInput.appThread);
@@ -9783,20 +9770,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 mcpSession !== undefined &&
                 pinned.toolsFingerprint !== (mcpSession.tools?.fingerprint ?? "");
             }
->>>>>>> upstream/main
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
-<<<<<<< origin/main
               (switchesShell ||
                 (pinned.backgroundCompaction !== asyncCompaction && !nativeWorkRuns) ||
-                [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
-=======
-              (pinned.backgroundCompaction !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)) ||
                 reloadTools)
->>>>>>> upstream/main
             ) {
               // Only a fresh load replaces the pinned MCP routes or changes async compaction.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
@@ -10527,45 +10508,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompactionEnabled,
                 ]),
               ),
-<<<<<<< origin/main
               Effect.flatMap(([[mcpSession, mcpServerNames], models, backgroundCompaction]) =>
                 Effect.gen(function* () {
+                  const loadId = String(++loadSequence);
                   const response = yield* client.request("thread/start", {
-                    ...codexThreadRuntimeParams({
-                      backgroundCompaction,
-                      lateBackgroundCompaction: supportsCompactionThreshold,
-                      mcpToolRefresh: supportsMcpToolRefresh,
-                      threadId: threadInput.threadId,
-                      mcpSession,
-                      mcpServerNames,
-                      modelSelection: threadInput.modelSelection,
-                      runtimePolicy: threadInput.runtimePolicy,
-                      reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                    }),
-                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? "subagent"
-                      : "user",
-                  });
-                  const bash = usesBash(mcpSession, threadInput.runtimePolicy);
-                  if (bash)
-                    yield* requireBash(response.thread.id).pipe(
-                      Effect.tapError(() => unsubscribeNativeThread(response.thread.id)),
-                    );
-                  recordLoad(
-                    response.thread.id,
-                    mcpServerNames,
-                    backgroundCompaction,
-                    mcpSession !== undefined,
-                    bash ? "bash" : "native",
-                  );
-                  return response;
-                }),
-              ),
-=======
-              Effect.flatMap(([[mcpSession, mcpServerNames], models, backgroundCompaction]) => {
-                const loadId = String(++loadSequence);
-                return client
-                  .request("thread/start", {
                     ...withListenerOwner(
                       codexThreadRuntimeParams({
                         backgroundCompaction,
@@ -10583,22 +10529,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
                       ? "subagent"
                       : "user",
-                  })
-                  .pipe(
-                    Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(
-                          response.thread.id,
-                          mcpServerNames,
-                          backgroundCompaction,
-                          mcpSession,
-                          loadId,
-                        );
-                      }),
-                    ),
+                  });
+                  const bash = usesBash(mcpSession, threadInput.runtimePolicy);
+                  if (bash)
+                    yield* requireBash(response.thread.id).pipe(
+                      Effect.tapError(() => unsubscribeNativeThread(response.thread.id)),
+                    );
+                  recordLoad(
+                    response.thread.id,
+                    mcpServerNames,
+                    backgroundCompaction,
+                    mcpSession,
+                    bash ? "bash" : "native",
+                    loadId,
                   );
-              }),
->>>>>>> upstream/main
+                  return response;
+                }),
+              ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase().pipe(
@@ -12149,13 +12096,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 response.thread.id,
                 mcpServerNames,
                 forkBackgroundCompaction,
-<<<<<<< origin/main
-                mcpSession !== undefined,
-                usesBash(mcpSession, threadInput.runtimePolicy) ? "checking" : "native",
-=======
                 mcpSession,
+                usesBash(mcpSession, threadInput.runtimePolicy) ? "checking" : "native",
                 loadId,
->>>>>>> upstream/main
               );
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {

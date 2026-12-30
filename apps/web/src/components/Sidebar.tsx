@@ -2133,16 +2133,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (projectFolders !== null && dragState?.activeSection !== "pinned") ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
-<<<<<<< origin/main
   const showsHiddenDrag = isBoringHiddenDrag(projectFolders !== null, dragState);
-  const dragTargetSection =
-    isContextDrag && !showsHiddenDrag ? null : (dragState?.targetSection ?? null);
-=======
   // Over a folder that takes the thread, the lifted row goes home so it does not cover the folder.
   // The section labels stay, or the folder would move away from the pointer.
-  const rowsAtRest = isContextDrag || dragState?.overFolder === true;
+  const rowsAtRest = (isContextDrag && !showsHiddenDrag) || dragState?.overFolder === true;
   const dragTargetSection = rowsAtRest ? null : (dragState?.targetSection ?? null);
->>>>>>> upstream/main
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
@@ -2245,7 +2240,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
-    const folderMove = contextDrag ? null : resolveFolderMove(point);
+    const folderMove = contextDrag ? null : hiddenDrag.move(point, resolveFolderMove(point));
     const overFolder = folderMove !== null;
     const scroll = dragScrollRef.current;
     const updateDragState = () =>
@@ -2258,10 +2253,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // The list regains the labels' room before the scroll back, or a short list clamps it.
     if (!contextDrag && scroll?.outside) flushSync(updateDragState);
     else updateDragState();
-<<<<<<< origin/main
-    const folderMove = contextDrag ? null : hiddenDrag.move(point, resolveFolderMove(point));
-=======
->>>>>>> upstream/main
     showFolderMoveTarget(folderMove?.row ?? null);
     if (!contextDrag) {
       if (scroll?.outside) {
@@ -2859,7 +2850,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           activationY: dragActivationY ?? null,
         });
   const handleThreadDragEnd = (event: DragEndEvent) => {
-<<<<<<< origin/main
     if (projectFolders !== null) {
       return hiddenDrag.drop({
         pin: attemptPin,
@@ -2869,8 +2859,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         wake: attemptUnsnooze,
       });
     }
-=======
->>>>>>> upstream/main
     // dnd-kit publishes `over` in an effect, one commit behind the measured collisions.
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
     const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
@@ -4548,11 +4536,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 gt({ context: "sidebar section" })`Settled`
                               }
                               count={settledCount}
-<<<<<<< origin/main
-                              dragging={from !== null || showsHiddenDrag}
-=======
-                              dragging={from !== null && projectFolders === null}
->>>>>>> upstream/main
+                              dragging={
+                                (from !== null && projectFolders === null) || showsHiddenDrag
+                              }
                               isDropTarget={dragTargetSection === "settled"}
                               toggle={{
                                 expanded: settledShelfExpanded,
@@ -4571,12 +4557,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 gt({ context: "sidebar section" })`Settled`
                               }
                               showHint={
-<<<<<<< origin/main
-                                (from !== null || showsHiddenDrag) &&
-=======
-                                from !== null &&
-                                projectFolders === null &&
->>>>>>> upstream/main
+                                ((from !== null && projectFolders === null) || showsHiddenDrag) &&
                                 (renderedSettledThreads.length === 0 ||
                                   (from === "settled" &&
                                     renderedSettledThreads.length === 1 &&

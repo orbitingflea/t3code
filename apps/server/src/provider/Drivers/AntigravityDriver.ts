@@ -523,22 +523,16 @@ export const AntigravityDriver: ProviderDriver<
     const cachedStatusMatches =
       cachedStatus?.instanceId === instanceId &&
       cachedStatus.driver === DRIVER &&
-<<<<<<< origin/main
       cachedStatus.auth.type === expectedAuthType;
     const rememberedMetadata = cachedStatusMatches
-      ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+      ? {
+          version: cachedStatus.version,
+          slashCommands: cachedStatus.slashCommands,
+          models: cachedStatus.models,
+        }
       : undefined;
     const hasCachedModels =
       cachedStatusMatches && cachedStatus.models.some((model) => !model.isCustom);
-=======
-      cachedStatus.auth.type === auth.authMethod
-        ? {
-            version: cachedStatus.version,
-            slashCommands: cachedStatus.slashCommands,
-            models: cachedStatus.models,
-          }
-        : undefined;
->>>>>>> upstream/main
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -870,11 +864,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
-<<<<<<< origin/main
-      trackAccount = false,
-=======
-      options?: { readonly shareProcess: boolean },
->>>>>>> upstream/main
+      options?: { readonly trackAccount?: boolean; readonly shareProcess?: boolean },
     ): Effect.fn.Return<
       Effect.Success<ReturnType<AntigravityAdapterOptions["makeRuntime"]>>,
       AcpErrors.AcpError | ProviderSetupError,
@@ -893,22 +883,20 @@ export const AntigravityDriver: ProviderDriver<
         spawnBaseEnv,
         profileMcpLogFile,
       );
-<<<<<<< origin/main
       const prepared = yield* prepareForkSpawn({
         executable,
         spawn,
         baseEnv: spawnBaseEnv,
         cwd: runtimeInput.cwd,
-        trackAccount,
+        trackAccount: options?.trackAccount === true,
       });
-      const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
-=======
       const { makeAntigravityAcpRuntime, spawnAcpAgent } = yield* loadAcpSupport;
       let sharedLogFile: string | undefined;
       const mcpServers = (runtimeInput.httpMcpServers ?? []).filter(
         (server) => !profileMcpNames.includes(String(server.name)),
       );
       const shared =
+        !launchHookEnabled &&
         options?.shareProcess === true &&
         antigravitySharesProcess({
           platform: hostPlatform,
@@ -917,18 +905,14 @@ export const AntigravityDriver: ProviderDriver<
           environment: processEnvironment,
           mcpServers,
         })
-          ? splitSessionEnvironment(spawn.env ?? {}, processEnvironment)
+          ? splitSessionEnvironment(prepared.spawn.env ?? {}, processEnvironment)
           : undefined;
->>>>>>> upstream/main
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
         spawn: prepared.spawn,
         profileMcpNames,
-<<<<<<< origin/main
-      }).pipe(Effect.map(prepared.bind));
-=======
         ...(shared === undefined
           ? {}
           : {
@@ -939,7 +923,7 @@ export const AntigravityDriver: ProviderDriver<
                   start: startSharedProcess(
                     spawnAcpAgent,
                     // The process outlives this thread, so it must not hold on to its worktree.
-                    { ...spawn, cwd: profileDirectory, env: shared.process },
+                    { ...prepared.spawn, cwd: profileDirectory, env: shared.process },
                     profileMcpLogFile,
                   ),
                   onSession: ({ shell }, sessionId) =>
@@ -958,8 +942,7 @@ export const AntigravityDriver: ProviderDriver<
                   }),
                 ),
             }),
-      });
->>>>>>> upstream/main
+      }).pipe(Effect.map(prepared.bind));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
@@ -1431,11 +1414,7 @@ export const AntigravityDriver: ProviderDriver<
           instanceId,
           selfInvocation,
           environment: processEnvironment,
-<<<<<<< origin/main
-          makeRuntime: (input) => makeRuntime(input, true),
-=======
-          makeRuntime: (input) => makeRuntime(input, { shareProcess: true }),
->>>>>>> upstream/main
+          makeRuntime: (input) => makeRuntime(input, { trackAccount: true, shareProcess: true }),
           withProcess: authFlow.withProcess,
           defaultModel,
           models,
@@ -1472,11 +1451,8 @@ export const AntigravityDriver: ProviderDriver<
             profileDirectory,
             runtimeState,
             defaultModel,
-<<<<<<< origin/main
             environment: processEnvironment,
-=======
             models,
->>>>>>> upstream/main
             withProcess: authFlow.withProcess,
             makeRuntime: (cwd) =>
               makeRuntime({

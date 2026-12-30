@@ -557,10 +557,9 @@ const excludedByRange = new WeakMap<
   readonly { readonly element: HTMLElement; readonly isMath: boolean }[]
 >();
 
-<<<<<<< origin/main
 // Formulas take a wrapper tint instead of ::highlight, which paints over SVG glyphs;
 // skipped file-link prefixes are excluded so cross-chip highlights do not paint them.
-export function splitHighlightRange(range: Range) {
+export function splitMathRange(range: Range) {
   const excluded = excludedByRange.get(range);
   if (!excluded) return { text: [range], math: [] as readonly HTMLElement[] };
   const math = excluded.filter((entry) => entry.isMath).map((entry) => entry.element);
@@ -570,13 +569,6 @@ export function splitHighlightRange(range: Range) {
     range.startContainer === range.endContainer &&
     range.endOffset - range.startOffset === 1
   ) {
-=======
-// Formulas take a wrapper tint instead of ::highlight, which paints over SVG glyphs.
-export function splitMathRange(range: Range) {
-  const math = mathByRange.get(range);
-  if (!math) return { text: [range], math: [] as readonly HTMLElement[] };
-  if (range.startContainer === range.endContainer && range.endOffset - range.startOffset === 1) {
->>>>>>> upstream/main
     return { text: [] as Range[], math };
   }
   const text: Range[] = [];
@@ -598,7 +590,7 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
   const zoned = new Set<Range>();
   const windows = new Map<Element, Set<Range>>();
   const rangesByRow = new Map<string, Range[]>();
-  const inactiveParts = new Map<Range, ReturnType<typeof splitHighlightRange>>();
+  const inactiveParts = new Map<Range, ReturnType<typeof splitMathRange>>();
   const mathCounts = new Map<HTMLElement, number>();
   const activeMath = new Set<HTMLElement>();
   let selected: Range | null = null;
@@ -615,7 +607,7 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     const parts = on
       ? inactiveParts.has(range)
         ? null
-        : splitHighlightRange(range)
+        : splitMathRange(range)
       : inactiveParts.get(range);
     if (!parts) return;
     if (on) inactiveParts.set(range, parts);
@@ -697,7 +689,7 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
       selection.onActiveRange(null);
     } else {
       if (next) {
-        const parts = splitHighlightRange(next);
+        const parts = splitMathRange(next);
         for (const part of parts.text) active.add(part);
         for (const element of parts.math) {
           activeMath.add(element);

@@ -11,10 +11,6 @@ import {
   ProjectId,
   ProviderSessionId,
   ThreadId,
-<<<<<<< origin/main
-=======
-  ProviderSessionId,
->>>>>>> upstream/main
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -4492,7 +4488,6 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
 );
 
 it.effect(
-<<<<<<< origin/main
   "ProviderSessionManagerV2 closes scope before unblocking reopen when release is interrupted",
   () =>
     Effect.gen(function* () {
@@ -4509,24 +4504,10 @@ it.effect(
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("thread-provider-session-manager-interrupted-release");
-=======
-  "ProviderSessionManagerV2 records work in both the roster and a turn item once on runtime_error",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const now = yield* DateTime.now;
-        const threadId = ThreadId.make("thread-release-work-note");
->>>>>>> upstream/main
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
           threadId,
         });
-<<<<<<< origin/main
         yield* eventSink.write({
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
         });
@@ -4590,7 +4571,25 @@ it.effect(
         ),
         Effect.scoped,
       );
-=======
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 records work in both the roster and a turn item once on runtime_error",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-release-work-note");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
         const providerThread = {
           ...makeProviderThread({
             idAllocator,
@@ -4727,6 +4726,5 @@ it.effect(
           { kind: "shell", label: "node verify.mjs", id: itemId, awaited: true, runId },
         ]);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })), Effect.scoped);
->>>>>>> upstream/main
     }),
 );

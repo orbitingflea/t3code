@@ -2255,7 +2255,7 @@ function threadRowMenu(input: {
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   const settle: RowMenuAction = {
     id: "settle",
-    title: m(msg({ context: "verb, thread action" })`Settle`),
+    title: SIDEBAR_HIDDEN_COPY.hideAction,
     image: "checkmark",
   };
   if (input.snoozed) {
@@ -2313,20 +2313,7 @@ function threadRowMenu(input: {
     : [];
   const entries = layout({
     ...shared,
-<<<<<<< origin/main
-    direct: [
-      {
-        id: "settle",
-        title: SIDEBAR_HIDDEN_COPY.hideAction,
-        image: "checkmark",
-      },
-      ...snooze,
-      ...pin,
-      ...quickTail,
-    ],
-=======
     direct: [settle, ...snooze, ...pin, ...quickTail],
->>>>>>> upstream/main
     organize: [...organizeBase, ...reorder],
     trailing: trailingWithArchive,
   });

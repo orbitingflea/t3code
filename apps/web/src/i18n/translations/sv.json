@@ -3942,7 +3942,6 @@
   "81f473568aa60ee9": ["Mikrofon ", ["number"]],
   "a4f79a86f16abbaf": "Rösttranskribering är inte förberedd.",
   "23b31ad724242aba": "Mikrofonbearbetningen misslyckades.",
-  "3182dbc2c72aced2": "Liveröstmeddelandet bekräftades inte i tid.",
   "f6bc8f8c0e17ca35": "Mikrofonen kopplades från.",
   "3e1df3d43cf21feb": "Mikrofoninspelningen stoppades inte.",
   "2189dabefce2613a": "Rösttranskriberingen misslyckades. Kontrollera målet i Inställningar → Röst.",
@@ -4310,7 +4309,6 @@
   "5df4ae7aee07f400": "Nästa fråga",
   "3e6dabf84db3ba18": "Skicka svar",
   "2e34de0062311a6e": "Skicka svar",
-  "085b1f21602d0c62": "Lägg på",
   "3f3fb47cac945d51": "Stoppar",
   "e7bc4bcbd3a22324": "Stoppa generering",
   "5274e0fdc6fa45c5": "Stoppar…",
@@ -5038,14 +5036,6 @@
   "9f7c800f44d9f94c": "Fortsätt utan projekt",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "7ac4455553fe632a": "Fortsätt",
-  "5444d4af687e160f": "inaktiv",
-  "dd5dfdad45d73f51": "väntande",
-  "62625c0df1304a8b": "körs",
-  "23a8cc97be0c2c5f": "väntar",
-  "cda72de39020e4a4": "slutförd",
-  "18145b62b0505c4d": "misslyckad",
-  "178e8383d754810f": "avbruten",
-  "c10a7b05f139fbdc": "avbruten",
   "2eb5dc55455e0d27": "(tomt svar)",
   "afe99176d9110617": "Forka från det här svaret",
   "11fc20f20336b19a": "Svara på det här svaret",
@@ -8945,8 +8935,6 @@
   "367731ba52fe87d8": "Ingen",
   "c79388eb51b3174d": "Reservmodellen sparades inte",
   "bd96d1be6b0a3e4e": "Nya trådar",
-  "339d5522c98f585c": "Använd helst den här datorn för nya trådar när den är tillgänglig.",
-  "47b092ed6a1c487b": "Standardmiljö",
   "557c56510769a334": "Behörigheter för nya trådar i det här projektet.",
   "68ed8b9e3bc92b69": "Standardbehörigheter för nya trådar. Projekt kan åsidosätta dem.",
   "bd34acae7e784884": "Återställ standardbehörigheter till standard",
@@ -12269,71 +12257,6 @@
   "7691b8f075264bbf": [["count", "plural", { "one": ["Sökte bland T3-verktyg ", ["count"], " gång"], "other": ["Sökte bland T3-verktyg ", ["count"], " gånger"] }]],
   "8da6d26f2524bdc3": [["count", "plural", { "one": ["Försökte söka bland T3-verktyg ", ["count"], " gång"], "other": ["Försökte söka bland T3-verktyg ", ["count"], " gånger"] }]],
   "0bbbf11cb77ddc50": [["status", "select", { "completed": "Sökte bland T3-verktyg", "declined": "Avböjde att söka bland T3-verktyg", "failed": "Kunde inte söka bland T3-verktyg", "inProgress": "Söker bland T3-verktyg", "other": "Söker bland T3-verktyg", "stopped": "Slutade söka bland T3-verktyg" }]],
-  "9b7e541a53e21785": [["status", "select", { "completed": "Läste en pull request", "declined": "Avböjde att läsa en pull request", "failed": "Kunde inte läsa en pull request", "inProgress": "Läser en pull request", "other": "Läser en pull request", "stopped": "Slutade läsa en pull request" }]],
-  "4cabceacf2d85167": [["status", "select", { "completed": "Listade pull requests", "declined": "Avböjde att lista pull requests", "failed": "Kunde inte lista pull requests", "inProgress": "Listar pull requests", "other": "Listar pull requests", "stopped": "Slutade lista pull requests" }]],
-  "02eb7667dcb3668d": [["status", "select", { "completed": "Öppnade en pull request", "declined": "Avböjde att öppna en pull request", "failed": "Kunde inte öppna en pull request", "inProgress": "Öppnar en pull request", "other": "Öppnar en pull request", "stopped": "Slutade öppna en pull request" }]],
-  "420a16c86b9de959": [
-    ["status", "select", { "completed": "Uppdaterade en pull request", "declined": "Avböjde att uppdatera en pull request", "failed": "Kunde inte uppdatera en pull request", "inProgress": "Uppdaterar en pull request", "other": "Uppdaterar en pull request", "stopped": "Slutade uppdatera en pull request" }]
-  ],
-  "f5399cd769457a72": [
-    ["status", "select", { "completed": "Svarade på en pull request", "declined": "Avböjde att svara på en pull request", "failed": "Kunde inte svara på en pull request", "inProgress": "Svarar på en pull request", "other": "Svarar på en pull request", "stopped": "Slutade svara på en pull request" }]
-  ],
-  "2476ab7e3e2ff862": [["status", "select", { "completed": "Granskade en pull request", "declined": "Avböjde att granska en pull request", "failed": "Kunde inte granska en pull request", "inProgress": "Granskar en pull request", "other": "Granskar en pull request", "stopped": "Slutade granska en pull request" }]],
-  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Läste CI-loggar", "declined": "Avböjde att läsa CI-loggar", "failed": "Kunde inte läsa CI-loggar", "inProgress": "Läser CI-loggar", "other": "Läser CI-loggar", "stopped": "Slutade läsa CI-loggar" }]],
-  "40527fc0b6dd4500": [["status", "select", { "completed": "Körde om CI", "declined": "Avböjde att köra om CI", "failed": "Kunde inte köra om CI", "inProgress": "Kör om CI", "other": "Kör om CI", "stopped": "Slutade köra om CI" }]],
-  "fe96da435ad76e35": [["status", "select", { "completed": "Slog ihop en pull request", "declined": "Avböjde att slå ihop en pull request", "failed": "Kunde inte slå ihop en pull request", "inProgress": "Slår ihop en pull request", "other": "Slår ihop en pull request", "stopped": "Slutade slå ihop en pull request" }]],
-  "d0e07449e1c50984": [
-    [
-      "status",
-      "select",
-      { "completed": "Använde arbetsflödeskörningar", "declined": "Avböjde att använda arbetsflödeskörningar", "failed": "Kunde inte använda arbetsflödeskörningar", "inProgress": "Använder arbetsflödeskörningar", "other": "Använder arbetsflödeskörningar", "stopped": "Slutade använda arbetsflödeskörningar" }
-    ]
-  ],
-  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Skickade in resultatet", "declined": "Avböjde att skicka in resultatet", "failed": "Kunde inte skicka in resultatet", "inProgress": "Skickar in resultatet", "other": "Skickar in resultatet", "stopped": "Slutade skicka in resultatet" }]],
-  "6651a8d80c5a4f60": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Frågade om att flytta denna tråd till en annan miljö",
-        "declined": "Avböjde att fråga om att flytta denna tråd till en annan miljö",
-        "failed": "Kunde inte fråga om att flytta denna tråd till en annan miljö",
-        "inProgress": "Frågar om att flytta denna tråd till en annan miljö",
-        "other": "Frågar om att flytta denna tråd till en annan miljö",
-        "stopped": "Slutade fråga om att flytta denna tråd till en annan miljö"
-      }
-    ]
-  ],
-  "34200d88f3904691": [
-    [
-      "status",
-      "select",
-      { "completed": "Ställde in en hemskärmswidget", "declined": "Avböjde att ställa in en hemskärmswidget", "failed": "Kunde inte ställa in en hemskärmswidget", "inProgress": "Ställer in en hemskärmswidget", "other": "Ställer in en hemskärmswidget", "stopped": "Slutade ställa in en hemskärmswidget" }
-    ]
-  ],
-  "d9942401035785f8": [["status", "select", { "completed": "Listade hemskärmswidgetar", "declined": "Avböjde att lista hemskärmswidgetar", "failed": "Kunde inte lista hemskärmswidgetar", "inProgress": "Listar hemskärmswidgetar", "other": "Listar hemskärmswidgetar", "stopped": "Slutade lista hemskärmswidgetar" }]],
-  "7d81e12c573ee3cc": [
-    ["status", "select", { "completed": "Tog bort en hemskärmswidget", "declined": "Avböjde att ta bort en hemskärmswidget", "failed": "Kunde inte ta bort en hemskärmswidget", "inProgress": "Tar bort en hemskärmswidget", "other": "Tar bort en hemskärmswidget", "stopped": "Slutade ta bort en hemskärmswidget" }]
-  ],
-  "6355539608a0cfee": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Importerade en tråd från en annan miljö",
-        "declined": "Avböjde att importera en tråd från en annan miljö",
-        "failed": "Kunde inte importera en tråd från en annan miljö",
-        "inProgress": "Importerar en tråd från en annan miljö",
-        "other": "Importerar en tråd från en annan miljö",
-        "stopped": "Slutade importera en tråd från en annan miljö"
-      }
-    ]
-  ],
-  "2869d245c9a96df1": [["status", "select", { "completed": "Läste upp", "declined": "Avböjde att läsa upp", "failed": "Kunde inte läsa upp", "inProgress": "Läser upp", "other": "Läser upp", "stopped": "Slutade läsa upp" }]],
-  "b56819de748cab4f": [["status", "select", { "completed": "Läste instrumentpanelen", "declined": "Avböjde att läsa instrumentpanelen", "failed": "Kunde inte läsa instrumentpanelen", "inProgress": "Läser instrumentpanelen", "other": "Läser instrumentpanelen", "stopped": "Slutade läsa instrumentpanelen" }]],
-  "061e95b96fbb3548": [
-    ["status", "select", { "completed": "Uppdaterade instrumentpanelen", "declined": "Avböjde att uppdatera instrumentpanelen", "failed": "Kunde inte uppdatera instrumentpanelen", "inProgress": "Uppdaterar instrumentpanelen", "other": "Uppdaterar instrumentpanelen", "stopped": "Slutade uppdatera instrumentpanelen" }]
-  ],
   "b4ed5e8267765416": [["count", "plural", { "one": ["Ställde in en hemskärmswidget ", ["count"], " gång"], "other": ["Ställde in hemskärmswidgetar ", ["count"], " gånger"] }]],
   "47aa325158f38dbc": [["count", "plural", { "one": ["Försökte ställa in en hemskärmswidget ", ["count"], " gång"], "other": ["Försökte ställa in hemskärmswidgetar ", ["count"], " gånger"] }]],
   "b987a78de71290c0": [["count", "plural", { "one": ["Listade hemskärmswidgetar ", ["count"], " gång"], "other": ["Listade hemskärmswidgetar ", ["count"], " gånger"] }]],
@@ -13019,7 +12942,118 @@
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
   "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
-<<<<<<< origin/main
+  "679d363a6d7ea46a": "Basmapp",
+  "eff7084a512aa140": ["Lägg till projekt börjar i den här mappen. Lämna tomt för att använda ", ["path"], "."],
+  "f40146e8bbf3761e": "Inga",
+  "3eb70b43b74b6b09": "Anpassade",
+  "20a81e67862a0c7b": "Titelinstruktioner",
+  "3a8efe91af5691da": "Inkluderar ignorerade filer, utom node_modules.",
+  "1076a32182269155": "Behåller redigeringar och ospårade filer. Tar bort ignorerade filer, inklusive .env.",
+  "57b6da999c6ba69d": "Tar bort ospårade och ignorerade filer, inklusive .env.",
+  "9a3b1725b04145eb": "Av",
+  "5558452323257b22": "Direkt",
+  "69753ecd20aba656": [["count", "plural", { "one": ["Efter ", ["count"], " dag"], "other": ["Efter ", ["count"], " dagar"] }]],
+  "e7431ee50141e23a": "Välj Alla projekt för att ändra",
+  "9b0330fdb23be18a": ["Modellen är inte tillgänglig på ", ["environments"], "."],
+  "9c8ace2d70d93be6": [["variable"], " är satt på servern och åsidosätter det här valet."],
+  "db250ece72d9837f": ["Den valda inloggningen är utloggad, så den aktiva ", ["cli"], "-inloggningen används."],
+  "0e943684150dec45": "Kommer snart",
+  "693ea2b78c273b2a": "Installerad",
+  "0b0f57c90ecf9e63": "Autentiseringsuppgiften avvisades",
+  "a61bfb1d0cb752e3": ["Ansluten som ", ["account"]],
+  "8a5d555e3af13dd3": ["Blandat · ansluten på ", ["environment"]],
+  "2e62b451b5a37d4a": ["Blandat · inte ansluten på ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Blandat · autentiseringsuppgift avvisad på ", ["environment"]],
+  "0dcc336eb6d2a321": "Kunde inte verifiera",
+  "69a884e0636c4ba8": ["Inloggad som ", ["account"]],
+  "29e7d3a9c617a433": ["Blandat · inloggad på ", ["environment"]],
+  "946cb715a86c34dd": ["Blandat · inte inloggad på ", ["environment"]],
+  "abdb9c15ec34be59": ["Blandat · avstängt på ", ["environment"]],
+  "1c65d18c199f142a": ["Blandat · kunde inte verifiera ", ["environment"]],
+  "7a6e8954f57e1303": ["Blandat · inte tillgängligt på ", ["environment"]],
+  "49d1d39add4e2ca7": ["Kontrollerar ", ["environment"], "…"],
+  "57cdf8a072906efa": ["Blandat · kunde inte kontrollera ", ["environment"]],
+  "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
+  "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
+  "e093287cf174e3bb": "Ingen behörighet att ändra",
+  "2b2a670d42a82cb0": "Avstängd",
+  "3182dbc2c72aced2": "Liveröstmeddelandet bekräftades inte i tid.",
+  "085b1f21602d0c62": "Lägg på",
+  "5444d4af687e160f": "inaktiv",
+  "dd5dfdad45d73f51": "väntande",
+  "62625c0df1304a8b": "körs",
+  "23a8cc97be0c2c5f": "väntar",
+  "cda72de39020e4a4": "slutförd",
+  "18145b62b0505c4d": "misslyckad",
+  "178e8383d754810f": "avbruten",
+  "c10a7b05f139fbdc": "avbruten",
+  "339d5522c98f585c": "Använd helst den här datorn för nya trådar när den är tillgänglig.",
+  "47b092ed6a1c487b": "Standardmiljö",
+  "9b7e541a53e21785": [["status", "select", { "completed": "Läste en pull request", "declined": "Avböjde att läsa en pull request", "failed": "Kunde inte läsa en pull request", "inProgress": "Läser en pull request", "other": "Läser en pull request", "stopped": "Slutade läsa en pull request" }]],
+  "4cabceacf2d85167": [["status", "select", { "completed": "Listade pull requests", "declined": "Avböjde att lista pull requests", "failed": "Kunde inte lista pull requests", "inProgress": "Listar pull requests", "other": "Listar pull requests", "stopped": "Slutade lista pull requests" }]],
+  "02eb7667dcb3668d": [["status", "select", { "completed": "Öppnade en pull request", "declined": "Avböjde att öppna en pull request", "failed": "Kunde inte öppna en pull request", "inProgress": "Öppnar en pull request", "other": "Öppnar en pull request", "stopped": "Slutade öppna en pull request" }]],
+  "420a16c86b9de959": [
+    ["status", "select", { "completed": "Uppdaterade en pull request", "declined": "Avböjde att uppdatera en pull request", "failed": "Kunde inte uppdatera en pull request", "inProgress": "Uppdaterar en pull request", "other": "Uppdaterar en pull request", "stopped": "Slutade uppdatera en pull request" }]
+  ],
+  "f5399cd769457a72": [
+    ["status", "select", { "completed": "Svarade på en pull request", "declined": "Avböjde att svara på en pull request", "failed": "Kunde inte svara på en pull request", "inProgress": "Svarar på en pull request", "other": "Svarar på en pull request", "stopped": "Slutade svara på en pull request" }]
+  ],
+  "2476ab7e3e2ff862": [["status", "select", { "completed": "Granskade en pull request", "declined": "Avböjde att granska en pull request", "failed": "Kunde inte granska en pull request", "inProgress": "Granskar en pull request", "other": "Granskar en pull request", "stopped": "Slutade granska en pull request" }]],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Läste CI-loggar", "declined": "Avböjde att läsa CI-loggar", "failed": "Kunde inte läsa CI-loggar", "inProgress": "Läser CI-loggar", "other": "Läser CI-loggar", "stopped": "Slutade läsa CI-loggar" }]],
+  "40527fc0b6dd4500": [["status", "select", { "completed": "Körde om CI", "declined": "Avböjde att köra om CI", "failed": "Kunde inte köra om CI", "inProgress": "Kör om CI", "other": "Kör om CI", "stopped": "Slutade köra om CI" }]],
+  "fe96da435ad76e35": [["status", "select", { "completed": "Slog ihop en pull request", "declined": "Avböjde att slå ihop en pull request", "failed": "Kunde inte slå ihop en pull request", "inProgress": "Slår ihop en pull request", "other": "Slår ihop en pull request", "stopped": "Slutade slå ihop en pull request" }]],
+  "d0e07449e1c50984": [
+    [
+      "status",
+      "select",
+      { "completed": "Använde arbetsflödeskörningar", "declined": "Avböjde att använda arbetsflödeskörningar", "failed": "Kunde inte använda arbetsflödeskörningar", "inProgress": "Använder arbetsflödeskörningar", "other": "Använder arbetsflödeskörningar", "stopped": "Slutade använda arbetsflödeskörningar" }
+    ]
+  ],
+  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Skickade in resultatet", "declined": "Avböjde att skicka in resultatet", "failed": "Kunde inte skicka in resultatet", "inProgress": "Skickar in resultatet", "other": "Skickar in resultatet", "stopped": "Slutade skicka in resultatet" }]],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Frågade om att flytta denna tråd till en annan miljö",
+        "declined": "Avböjde att fråga om att flytta denna tråd till en annan miljö",
+        "failed": "Kunde inte fråga om att flytta denna tråd till en annan miljö",
+        "inProgress": "Frågar om att flytta denna tråd till en annan miljö",
+        "other": "Frågar om att flytta denna tråd till en annan miljö",
+        "stopped": "Slutade fråga om att flytta denna tråd till en annan miljö"
+      }
+    ]
+  ],
+  "34200d88f3904691": [
+    [
+      "status",
+      "select",
+      { "completed": "Ställde in en hemskärmswidget", "declined": "Avböjde att ställa in en hemskärmswidget", "failed": "Kunde inte ställa in en hemskärmswidget", "inProgress": "Ställer in en hemskärmswidget", "other": "Ställer in en hemskärmswidget", "stopped": "Slutade ställa in en hemskärmswidget" }
+    ]
+  ],
+  "d9942401035785f8": [["status", "select", { "completed": "Listade hemskärmswidgetar", "declined": "Avböjde att lista hemskärmswidgetar", "failed": "Kunde inte lista hemskärmswidgetar", "inProgress": "Listar hemskärmswidgetar", "other": "Listar hemskärmswidgetar", "stopped": "Slutade lista hemskärmswidgetar" }]],
+  "7d81e12c573ee3cc": [
+    ["status", "select", { "completed": "Tog bort en hemskärmswidget", "declined": "Avböjde att ta bort en hemskärmswidget", "failed": "Kunde inte ta bort en hemskärmswidget", "inProgress": "Tar bort en hemskärmswidget", "other": "Tar bort en hemskärmswidget", "stopped": "Slutade ta bort en hemskärmswidget" }]
+  ],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Importerade en tråd från en annan miljö",
+        "declined": "Avböjde att importera en tråd från en annan miljö",
+        "failed": "Kunde inte importera en tråd från en annan miljö",
+        "inProgress": "Importerar en tråd från en annan miljö",
+        "other": "Importerar en tråd från en annan miljö",
+        "stopped": "Slutade importera en tråd från en annan miljö"
+      }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "Läste upp", "declined": "Avböjde att läsa upp", "failed": "Kunde inte läsa upp", "inProgress": "Läser upp", "other": "Läser upp", "stopped": "Slutade läsa upp" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "Läste instrumentpanelen", "declined": "Avböjde att läsa instrumentpanelen", "failed": "Kunde inte läsa instrumentpanelen", "inProgress": "Läser instrumentpanelen", "other": "Läser instrumentpanelen", "stopped": "Slutade läsa instrumentpanelen" }]],
+  "061e95b96fbb3548": [
+    ["status", "select", { "completed": "Uppdaterade instrumentpanelen", "declined": "Avböjde att uppdatera instrumentpanelen", "failed": "Kunde inte uppdatera instrumentpanelen", "inProgress": "Uppdaterar instrumentpanelen", "other": "Uppdaterar instrumentpanelen", "stopped": "Slutade uppdatera instrumentpanelen" }]
+  ],
   "6127c5f251cf2f79": "Inspelningen avbröts",
   "b9c4a61c74fe8aee": "Det gick inte att starta liveröst.",
   "c9ec30b5bfb61340": "Det gick inte att spara röstinspelningen i utkastet.",
@@ -13105,41 +13139,4 @@
   "1aeab1d5a9d82800": "Ingen miljö matchar.",
   "263994226044747d": "Öppna Safari > Inställningar > Tillägg och slå på T3 Code. Om det inte finns i listan avslutar du T3 Code och öppnar det igen en gång.",
   "682120668092bfe6": "Webbläsartillägg"
-=======
-  "679d363a6d7ea46a": "Basmapp",
-  "eff7084a512aa140": ["Lägg till projekt börjar i den här mappen. Lämna tomt för att använda ", ["path"], "."],
-  "f40146e8bbf3761e": "Inga",
-  "3eb70b43b74b6b09": "Anpassade",
-  "20a81e67862a0c7b": "Titelinstruktioner",
-  "3a8efe91af5691da": "Inkluderar ignorerade filer, utom node_modules.",
-  "1076a32182269155": "Behåller redigeringar och ospårade filer. Tar bort ignorerade filer, inklusive .env.",
-  "57b6da999c6ba69d": "Tar bort ospårade och ignorerade filer, inklusive .env.",
-  "9a3b1725b04145eb": "Av",
-  "5558452323257b22": "Direkt",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Efter ", ["count"], " dag"], "other": ["Efter ", ["count"], " dagar"] }]],
-  "e7431ee50141e23a": "Välj Alla projekt för att ändra",
-  "9b0330fdb23be18a": ["Modellen är inte tillgänglig på ", ["environments"], "."],
-  "9c8ace2d70d93be6": [["variable"], " är satt på servern och åsidosätter det här valet."],
-  "db250ece72d9837f": ["Den valda inloggningen är utloggad, så den aktiva ", ["cli"], "-inloggningen används."],
-  "0e943684150dec45": "Kommer snart",
-  "693ea2b78c273b2a": "Installerad",
-  "0b0f57c90ecf9e63": "Autentiseringsuppgiften avvisades",
-  "a61bfb1d0cb752e3": ["Ansluten som ", ["account"]],
-  "8a5d555e3af13dd3": ["Blandat · ansluten på ", ["environment"]],
-  "2e62b451b5a37d4a": ["Blandat · inte ansluten på ", ["environment"]],
-  "29da9c9ab2dbdeee": ["Blandat · autentiseringsuppgift avvisad på ", ["environment"]],
-  "0dcc336eb6d2a321": "Kunde inte verifiera",
-  "69a884e0636c4ba8": ["Inloggad som ", ["account"]],
-  "29e7d3a9c617a433": ["Blandat · inloggad på ", ["environment"]],
-  "946cb715a86c34dd": ["Blandat · inte inloggad på ", ["environment"]],
-  "abdb9c15ec34be59": ["Blandat · avstängt på ", ["environment"]],
-  "1c65d18c199f142a": ["Blandat · kunde inte verifiera ", ["environment"]],
-  "7a6e8954f57e1303": ["Blandat · inte tillgängligt på ", ["environment"]],
-  "49d1d39add4e2ca7": ["Kontrollerar ", ["environment"], "…"],
-  "57cdf8a072906efa": ["Blandat · kunde inte kontrollera ", ["environment"]],
-  "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
-  "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
-  "e093287cf174e3bb": "Ingen behörighet att ändra",
-  "2b2a670d42a82cb0": "Avstängd"
->>>>>>> upstream/main
 }

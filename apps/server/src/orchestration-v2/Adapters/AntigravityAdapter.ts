@@ -65,15 +65,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-<<<<<<< origin/main
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
-=======
-import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
 import {
   antigravitySteerWasRead,
   watchAntigravityPromptOutcome,
 } from "../../provider/acp/AntigravityTurnOutcome.ts";
->>>>>>> upstream/main
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -234,14 +229,10 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
-<<<<<<< origin/main
       const launchHookSession = yield* (
         options.launchHookSessions?.current ?? LaunchHookSessionContext
       );
-      const profileMcpLogFile =
-=======
       const newLogFile =
->>>>>>> upstream/main
         profileDirectory === undefined
           ? undefined
           : options.path.join(
@@ -257,26 +248,16 @@ export function makeAntigravityAcpAdapterFlavor(
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
-<<<<<<< origin/main
           options
             .makeRuntime({
               ...input,
               ...bashRuntime?.environment,
-              ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
+              ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
               clientFileReads: true,
               sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
               eagerMcpServers: ["t3-code"],
             })
             .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession)),
-=======
-          options.makeRuntime({
-            ...input,
-            ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
-            clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-            eagerMcpServers: ["t3-code"],
-          }),
->>>>>>> upstream/main
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
       const profileMcpLogFile = runtime.profileMcpLogFile ?? newLogFile;
@@ -611,7 +592,6 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
-<<<<<<< origin/main
           watchPromptOutcome: (sessionId, turnStart, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (state) =>
               watchAntigravityPromptOutcome(state, sessionId, turnStart),
@@ -620,11 +600,7 @@ export function makeAntigravityAcpAdapterFlavor(
             Effect.flatMap(resolveLiveState(runtime), (state) =>
               readAntigravityPromptHistoryEpoch(state, sessionId, mode),
             ),
-=======
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
           steerWasRead: antigravitySteerWasRead,
->>>>>>> upstream/main
           subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
             function* ({
               sessionId,

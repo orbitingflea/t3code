@@ -193,17 +193,12 @@ describe("trustSystemCertificates", () => {
       });
       yield* versionViaBuiltinFetch();
       expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
-<<<<<<< origin/main
-      if (fallback) expect(version).toBe("1.1");
-
       const dispatcher = makeGrpcDispatcher();
       yield* Effect.addFinalizer(() => Effect.promise(() => dispatcher.destroy()));
       const grpcVersion = yield* Effect.promise(async () =>
         (await Undici.request(origin, { dispatcher })).body.text(),
       );
       expect(grpcVersion).toBe("2.0");
-=======
->>>>>>> upstream/main
     }).pipe(Effect.scoped),
   );
 });

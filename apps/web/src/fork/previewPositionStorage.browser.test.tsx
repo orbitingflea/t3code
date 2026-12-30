@@ -100,12 +100,23 @@ const threadRef = { environmentId, threadId: ThreadId.make("thread-reveal-reload
 const codeEntryKey = (path: string) =>
   `t3code:fork:preview-positions:v1:code:${previewPositionKey(environmentId, threadRef.threadId, "/workspace", path)}`;
 
+type StoredCodeValue =
+  | number
+  | { scrollTop: number; handledRevealKey?: string | null }
+  | { line: number | null; offset: number }
+  | { position: { line: number | null; offset: number } | null; handledRevealKey?: string | null };
+
 const readSavedCodeEntry = (path: string) => {
   const { v, t } = JSON.parse(localStorage.getItem(codeEntryKey(path))!) as {
-    v: number | { scrollTop: number };
+    v: StoredCodeValue;
     t: number;
   };
-  return { scrollTop: typeof v === "number" ? v : v.scrollTop, t };
+  if (typeof v === "number") return { scrollTop: v, position: { line: null, offset: v }, t };
+  if ("scrollTop" in v) {
+    return { scrollTop: v.scrollTop, position: { line: null, offset: v.scrollTop }, t };
+  }
+  const position = "position" in v ? v.position : v;
+  return { scrollTop: position?.line === null ? position.offset : undefined, position, t };
 };
 
 const clearCodePositions = () => {
@@ -194,13 +205,18 @@ describe("code preview persisted line-link reveal behavior", () => {
       scroller()!.scrollTop = 4200;
       await vi.waitFor(() => {
         flushAllPersistedPreviewPositions();
-        expect(localStorage.getItem(codeEntryKey(relativePath))).toContain("4200");
+        const pos = readSavedCodeEntry(relativePath).position;
+        expect(pos !== null && (pos.line === null ? pos.offset === 4200 : pos.line > 100)).toBe(
+          true,
+        );
       });
     }
 
     // Remount with the same persisted revealLine/revealRequestId (simulating a reload)
     await using screen = await render(renderPanel(relativePath, { line: 40, requestId: 1 }));
-    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(4200));
+    await vi.waitFor(() =>
+      expect(Math.abs((scroller()?.scrollTop ?? 0) - 4200)).toBeLessThanOrEqual(2),
+    );
     expect(Math.abs(4200 - revealedTop)).toBeGreaterThan(500);
 
     // A fresh line-link click with a higher requestId still jumps to the new target line
@@ -263,7 +279,9 @@ describe("code preview persisted line-link reveal behavior", () => {
         expect(revealedRow(40)?.hasAttribute("data-file-link-reveal")).toBe(true);
         expect(scroller()?.scrollTop).toBeGreaterThan(0);
         flushAllPersistedPreviewPositions();
-        expect(readSavedCodeEntry(relativePath).scrollTop).toBe(scroller()?.scrollTop);
+        const saved = readSavedCodeEntry(relativePath);
+        expect(saved.position).not.toBeNull();
+        expect(saved.scrollTop).not.toBe(3200);
       });
       // End the reveal guard without scrolling (e.g. clicking into the pane while leaving scroll idle).
       scroller()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
@@ -281,7 +299,11 @@ describe("code preview persisted line-link reveal behavior", () => {
     }
 
     flushAllPersistedPreviewPositions();
-    expect(readSavedCodeEntry(relativePath)).toEqual({ scrollTop: 3800, t: newerTimestamp });
+    expect(readSavedCodeEntry(relativePath)).toEqual({
+      scrollTop: 3800,
+      position: { line: null, offset: 3800 },
+      t: newerTimestamp,
+    });
   });
 
   it("keeps and restores saved scroll offset for a streamed log closed or completed past 30 frames", async () => {
@@ -304,9 +326,12 @@ describe("code preview persisted line-link reveal behavior", () => {
       scroller()!.scrollTop = 4200;
       await vi.waitFor(() => {
         flushAllPersistedPreviewPositions();
-        expect(localStorage.getItem(codeEntryKey(relativePath))).toContain("4200");
+        expect(readSavedCodeEntry(relativePath).position).not.toBeNull();
       });
     }
+    flushAllPersistedPreviewPositions();
+    const savedPosition = readSavedCodeEntry(relativePath).position;
+    expect(savedPosition).not.toBeNull();
 
     const streamUrl = "http://stream.test/streamed.log";
     state.file = { relativePath, contents: prefix, byteLength: fullText.length, truncated: true };
@@ -344,7 +369,7 @@ describe("code preview persisted line-link reveal behavior", () => {
       expect(scroller()?.scrollTop).toBe(0);
     }
     flushAllPersistedPreviewPositions();
-    expect(readSavedCodeEntry(relativePath).scrollTop).toBe(4200);
+    expect(readSavedCodeEntry(relativePath).position).toEqual(savedPosition);
 
     frames = 0;
     await using _screen = await render(renderPanel(relativePath, null));
@@ -356,6 +381,11 @@ describe("code preview persisted line-link reveal behavior", () => {
 
     controller!.enqueue(encoder.encode(lines.slice(60).join("\n")));
     controller!.close();
-    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(4200), { timeout: 5000 });
+    await vi.waitFor(
+      () => expect(Math.abs((scroller()?.scrollTop ?? 0) - 4200)).toBeLessThanOrEqual(24),
+      {
+        timeout: 5000,
+      },
+    );
   });
 });

@@ -6,13 +6,7 @@ import {
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_MARGIN = 8;
-<<<<<<< origin/main
-
 export type SelectionPoint = { x: number; y: number };
-=======
-// Where the cursor sits across the toolbar: over its first action, past the border and padding.
-const RELEASE_INSET = 16;
->>>>>>> upstream/main
 
 type SelectionToolbarSpace = {
   bounds: SelectionRect;
@@ -26,38 +20,10 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 }
 
 /**
-<<<<<<< origin/main
  * Places a selection toolbar clear of both the visible selected text and the pointer release point.
  */
 export function resolveSelectionToolbarPosition(options: SelectionToolbarPositionInput) {
   return resolveNonOverlappingSelectionToolbarPosition(options);
-=======
- * Places a selection toolbar below the selection so it never covers the selected text. It lines up
- * with `releaseX`, where a mouse drag let go, or else with `anchorLeft`. Without room below inside
- * `bounds` and the window it goes above. Only a selection that leaves no room on either side is
- * overlapped, at its bottom edge.
- */
-export function resolveSelectionToolbarPosition(
-  options: SelectionToolbarSpace & {
-    selection: { top: number; bottom: number };
-    anchorLeft: number;
-    releaseX?: number | null;
-    size: { width: number; height: number };
-  },
-) {
-  const { bounds, selection, anchorLeft, releaseX, size, viewport } = options;
-  const minLeft = Math.max(bounds.left, 0) + SELECTION_TOOLBAR_MARGIN;
-  const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;
-  const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
-  const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
-  const left = releaseX == null ? anchorLeft : releaseX - RELEASE_INSET;
-  const below = Math.max(selection.bottom + SELECTION_TOOLBAR_GAP, minTop);
-  const above = Math.min(selection.top - SELECTION_TOOLBAR_GAP - size.height, maxTop);
-  return {
-    x: Math.max(minLeft, Math.min(left, maxLeft)),
-    y: below <= maxTop ? below : above >= minTop ? above : Math.max(minTop, maxTop),
-  };
->>>>>>> upstream/main
 }
 
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
@@ -119,8 +85,8 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-  /** `releaseX` is where a single-click mouse or pen drag let go; null for every other selection. */
-  onSelection: (releaseX: number | null) => void;
+  /** `release` is where a mouse or pen selection let go; null for every other selection. */
+  onSelection: (release: SelectionPoint | null) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
@@ -130,7 +96,7 @@ export function observeSelectionActions({
   let dismissed = false;
   let restorable = false;
   let restoreOnFocus = false;
-  let releaseX: number | null = null;
+  let release: SelectionPoint | null = null;
   let timer: number | null = null;
   let frame: number | null = null;
   let touch = false;
@@ -157,15 +123,15 @@ export function observeSelectionActions({
     cancel();
     onDismiss("interaction");
   };
-  const schedule = (delay: number, x: number | null = null) => {
+  const schedule = (delay: number, point: SelectionPoint | null = null) => {
     restorable = true;
-    releaseX = x;
+    release = point;
     cancelPending();
     timer = view.setTimeout(() => {
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection(x);
+        onSelection(point);
       });
     }, delay);
   };
@@ -205,11 +171,7 @@ export function observeSelectionActions({
     if (event.detail >= 2) {
       schedule(immediateMultiClick ? 0 : SELECTION_MULTI_CLICK_INTERVAL_MS, releasePoint);
     } else {
-<<<<<<< origin/main
       schedule(0, releasePoint);
-=======
-      schedule(0, touch ? null : event.clientX);
->>>>>>> upstream/main
     }
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -241,7 +203,7 @@ export function observeSelectionActions({
   const onFocus = () => {
     if (!restoreOnFocus) return;
     restoreOnFocus = dismissed = false;
-    schedule(0, releaseX);
+    schedule(0, release);
   };
   const scrollMovesSelection = (scroller: Node) => {
     const selection = document.getSelection();
@@ -260,7 +222,7 @@ export function observeSelectionActions({
   const onScroll = (event: Event) => {
     if (!scrollMovesSelection(event.target as Node)) return;
     cancelPending();
-    releaseX = null;
+    release = null;
     // Autoscroll during a drag must not cancel that gesture's eventual release.
     if (!pointerDown) {
       if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);

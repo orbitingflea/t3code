@@ -2,7 +2,6 @@ const STORAGE_KEY_PREFIX = "t3code:fork:preview-positions:v1:";
 const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_DEBOUNCE_MS = 300;
 const DEFAULT_LIMIT = 100;
-const RESTORE_MAX_ATTEMPTS = 30;
 
 interface PositionMemory<T> {
   readonly get: (key: string | null) => T | undefined;
@@ -21,8 +20,13 @@ interface PersistedPositionOptions<T> {
   readonly debounceMs?: number;
 }
 
+interface CodeReadingPosition {
+  readonly line: number | null;
+  readonly offset: number;
+}
+
 interface CodePersistedPosition {
-  readonly scrollTop: number;
+  readonly position: CodeReadingPosition | null;
   readonly handledRevealKey: string | null;
 }
 
@@ -33,9 +37,9 @@ interface StoredEntry {
 }
 
 interface CodeScrollState {
-  scrollTop: number;
+  position: CodeReadingPosition | null;
   readonly scrollContainer: HTMLElement | null;
-  restoreFrameId: number | null;
+  readonly cancelRestore: (() => void) | null;
   readonly handledRequestId: number | null;
   readonly revealedScrollTop: number | null;
 }
@@ -307,16 +311,34 @@ export const previewPositionPersistence = {
   },
   code: {
     storageName: "code",
-    serialize: ({ scrollTop, handledRevealKey }: CodePersistedPosition) =>
-      handledRevealKey === null ? scrollTop : { scrollTop, handledRevealKey },
+    serialize: ({ position, handledRevealKey }: CodePersistedPosition) =>
+      handledRevealKey === null ? position : { position, handledRevealKey },
     deserialize: (raw: unknown): CodePersistedPosition | undefined => {
-      if (isNonNegNum(raw)) return { scrollTop: raw, handledRevealKey: null };
-      if (isRecord(raw) && isNonNegNum(raw.scrollTop) && typeof raw.handledRevealKey === "string") {
-        return {
-          scrollTop: raw.scrollTop,
-          // Only a tab restored from storage has request 0; a line click never does.
-          handledRevealKey: raw.handledRevealKey.replace(/^\d+/, "0"),
-        };
+      const parsePosition = (v: unknown): CodeReadingPosition | null | undefined => {
+        if (v === null) return null;
+        if (
+          isRecord(v) &&
+          ((v.line === null && isNonNegNum(v.offset)) ||
+            (isNonNegInt(v.line) && isFiniteNum(v.offset)))
+        ) {
+          return { line: v.line, offset: v.offset };
+        }
+        return undefined;
+      };
+      if (isNonNegNum(raw))
+        return { position: { line: null, offset: raw }, handledRevealKey: null };
+      const direct = parsePosition(raw);
+      if (direct !== undefined) return { position: direct, handledRevealKey: null };
+      if (isRecord(raw)) {
+        const reveal =
+          typeof raw.handledRevealKey === "string"
+            ? raw.handledRevealKey.replace(/^\d+/, "0")
+            : null;
+        if (isNonNegNum(raw.scrollTop)) {
+          return { position: { line: null, offset: raw.scrollTop }, handledRevealKey: reveal };
+        }
+        const pos = parsePosition(raw.position);
+        if (pos !== undefined) return { position: pos, handledRevealKey: reveal };
       }
       return undefined;
     },
@@ -378,7 +400,10 @@ const codeScrollPositions = createPersistedPositionMemory<CodePersistedPosition>
 const codeRevealKey = (revealLine: number | null, revealRequestId: number) =>
   revealLine === null ? null : `${revealRequestId}:${revealLine}`;
 
-/** Starts a code view at its saved offset, without repeating a line reveal the reader already left. */
+const sameCodePosition = (a: CodeReadingPosition | null, b: CodeReadingPosition | null): boolean =>
+  a === b || (a !== null && b !== null && a.line === b.line && a.offset === b.offset);
+
+/** Starts a code view at its saved position, without repeating a line reveal the reader already left. */
 export function restoreCodeScroll(
   positionKey: string | null,
   revealLine: number | null,
@@ -391,87 +416,78 @@ export function restoreCodeScroll(
   return {
     handledRequestId: requestId,
     latestRequestId: requestId,
-    scrollTop: saved?.scrollTop ?? 0,
+    position: saved?.position ?? null,
   };
 }
 
-const pendingCodeRestores = new WeakMap<CodeScrollState, number>();
+const pendingCodeRestores = new WeakMap<CodeScrollState, CodeReadingPosition>();
 
-/** Saves the code view's current offset on unmount before a pending scroll event fires. */
+/** Keeps a streamed code view's saved position pending until more content arrives. */
+export function deferCodeRestore(state: CodeScrollState, position: CodeReadingPosition): void {
+  pendingCodeRestores.set(state, position);
+}
+
+/** Claims a deferred streamed restore once the viewer renders again without user scrolling. */
+export function consumeDeferredCodeRestore(
+  state: CodeScrollState,
+  scrollContainer: HTMLElement,
+  revealLine: number | null,
+  revealRequestId: number,
+): boolean {
+  const pending = pendingCodeRestores.get(state);
+  if (pending === undefined) return false;
+  pendingCodeRestores.delete(state);
+  const revealPending = revealLine !== null && state.handledRequestId !== revealRequestId;
+  if (revealPending || scrollContainer.scrollTop !== 0) return false;
+  state.position = pending;
+  return true;
+}
+
+/** Saves the code view's current reading position on unmount before a pending scroll event fires. */
 export function saveCodeScroll(
   positionKey: string | null,
   state: CodeScrollState,
   revealLine: number | null,
   revealRequestId: number,
-  previousScrollTop: number,
+  previousPosition: CodeReadingPosition | null,
+  scrollTop: number | undefined,
 ): void {
-  const pendingScrollTop = pendingCodeRestores.get(state);
+  const pending = pendingCodeRestores.get(state);
   pendingCodeRestores.delete(state);
-  if (pendingScrollTop !== undefined && state.scrollTop === 0) {
-    state.scrollTop = pendingScrollTop;
+  if (pending !== undefined && (scrollTop === undefined || scrollTop === 0)) {
+    state.position = pending;
     return;
   }
-  if (state.scrollTop === previousScrollTop) return;
+  if (sameCodePosition(state.position, previousPosition)) return;
   codeScrollPositions.set(positionKey, {
-    scrollTop: state.scrollTop,
+    position: state.position,
     handledRevealKey:
-      state.handledRequestId === revealRequestId && state.revealedScrollTop !== state.scrollTop
+      state.handledRequestId === revealRequestId && state.revealedScrollTop !== scrollTop
         ? codeRevealKey(revealLine, revealRequestId)
         : null,
   });
 }
 
-/** Saves the mounted code view's offset on scroll and retries streamed restores until content fits. */
+/** Saves the mounted code view's reading position on scroll. */
 export function trackCodeScroll(
   positionKey: string | null,
   state: CodeScrollState,
   revealLine: number | null,
   revealRequestId: number,
-  complete?: boolean,
+  readPosition: (scrollContainer: HTMLElement) => CodeReadingPosition | null,
 ): void {
   const container = state.scrollContainer;
   if (!container) return;
 
-  if (state.restoreFrameId !== null) {
-    cancelAnimationFrame(state.restoreFrameId);
-    state.restoreFrameId = null;
-    pendingCodeRestores.set(state, state.scrollTop);
-  }
-
-  const savedScrollTop = pendingCodeRestores.get(state);
-  if (savedScrollTop !== undefined) {
-    const revealPending = revealLine !== null && state.handledRequestId !== revealRequestId;
-    if (revealPending || container.scrollTop !== 0) {
-      pendingCodeRestores.delete(state);
-    } else {
-      state.scrollTop = savedScrollTop;
-      const restoreScroll = (attempt: number) => {
-        state.restoreFrameId = requestAnimationFrame(() => {
-          state.restoreFrameId = null;
-          if (!container.isConnected || state.scrollContainer !== container) return;
-          if (container.scrollTop !== 0) return void pendingCodeRestores.delete(state);
-          const fits = container.scrollHeight - container.clientHeight >= savedScrollTop;
-          if (fits || (complete !== false && attempt >= RESTORE_MAX_ATTEMPTS)) {
-            pendingCodeRestores.delete(state);
-            container.scrollTop = savedScrollTop;
-            state.scrollTop = container.scrollTop;
-          } else if (attempt < RESTORE_MAX_ATTEMPTS) {
-            restoreScroll(attempt + 1);
-          }
-        });
-      };
-      restoreScroll(0);
-    }
-  }
-
   container.onscroll = () => {
-    const { scrollTop } = container;
-    if (state.scrollContainer !== container || state.restoreFrameId !== null) return;
+    if (state.scrollContainer !== container || state.cancelRestore !== null) return;
     pendingCodeRestores.delete(state);
-    if (scrollTop === state.scrollTop) return;
-    state.scrollTop = scrollTop;
+    const position = readPosition(container);
+    if (sameCodePosition(position, state.position)) return;
+    state.position = position;
+    const { scrollTop } = container;
     codeScrollPositions.set(positionKey, {
-      scrollTop,
+      position,
       // CodeView reports where a reveal settled only after its last scroll event.
       get handledRevealKey() {
         return state.handledRequestId === revealRequestId && state.revealedScrollTop !== scrollTop

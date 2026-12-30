@@ -94,6 +94,7 @@ const spawnExtendsEnv = (spawn: AcpSpawnInput): boolean =>
 export interface AcpAgentProcess {
   readonly child: ChildProcessSpawner.ChildProcessHandle;
   readonly beginTeardown: () => void;
+  readonly scopeUnit?: string | undefined;
 }
 
 export interface AcpSessionRuntimeOptions {
@@ -368,7 +369,12 @@ export const spawnAcpAgent = Effect.fn("AcpSessionRuntime.spawnAcpAgent")(functi
   {
     threadId,
     shared = false,
-  }: { readonly threadId?: string | undefined; readonly shared?: boolean },
+    forceKillAfter,
+  }: {
+    readonly threadId?: string | undefined;
+    readonly shared?: boolean;
+    readonly forceKillAfter?: Duration.Input | undefined;
+  },
 ): Effect.fn.Return<
   AcpAgentProcess,
   EffectAcpErrors.AcpError,
@@ -409,7 +415,7 @@ export const spawnAcpAgent = Effect.fn("AcpSessionRuntime.spawnAcpAgent")(functi
         extendEnv: spawnExtendsEnv(spawn),
         shell: scopedSpawnCommand.shell,
         // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.
-        forceKillAfter: "5 seconds",
+        forceKillAfter: forceKillAfter ?? "5 seconds",
       }),
     )
     .pipe(
@@ -438,7 +444,7 @@ export const spawnAcpAgent = Effect.fn("AcpSessionRuntime.spawnAcpAgent")(functi
 
   // Registered last of the finalizers that kill the agent, so it runs before them.
   yield* Scope.addFinalizer(processScope, Effect.sync(stopper.beginTeardown));
-  return { child, beginTeardown: stopper.beginTeardown };
+  return { child, beginTeardown: stopper.beginTeardown, scopeUnit };
 });
 
 export const make = Effect.fn("AcpSessionRuntime.make")(function* (
@@ -590,75 +596,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       Effect.andThen(runStartedRequest(method, payload, effect)),
     );
 
-<<<<<<< origin/main
-  const spawnCommand =
-    options.spawn.shell === false
-      ? { command: options.spawn.command, args: options.spawn.args, shell: false }
-      : yield* resolveSpawnCommand(options.spawn.command, options.spawn.args, {
-          ...(options.spawn.env ? { env: options.spawn.env } : {}),
-          extendEnv: spawnExtendsEnv(options.spawn),
-        });
-  const commandLookupEnv = spawnExtendsEnv(options.spawn)
-    ? { ...process.env, ...options.spawn.env }
-    : (options.spawn.env ?? {});
   const agentScope = yield* AgentScope;
-  const scopedLaunch = yield* agentScope.wrap({
-    command: spawnCommand.command,
-    args: spawnCommand.args,
-    name: "acp",
-    threadId: yield* AgentScopeThreadId,
-    env: commandLookupEnv,
-  });
-  // A shell launch (a Windows .cmd) keeps its command line; its scope can only hold it once it runs.
-  const scopedSpawnCommand = spawnCommand.shell ? spawnCommand : { ...scopedLaunch, shell: false };
-  // Finalizers run in reverse order: reap detached work after terminating the agent.
-  const scopeUnit = scopedLaunch.unit;
-  const stopper = createScopeStopper(agentScope, scopeUnit);
-  yield* Scope.addFinalizer(runtimeScope, stopper.stop());
-  const child = yield* spawner
-    .spawn(
-      ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
-        ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
-        ...(options.spawn.env || scopedLaunch.env
-          ? { env: { ...options.spawn.env, ...scopedLaunch.env } }
-          : {}),
-        extendEnv: spawnExtendsEnv(options.spawn),
-        shell: scopedSpawnCommand.shell,
-        // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.
-        forceKillAfter: options.forceKillAfter ?? "5 seconds",
-      }),
-    )
-    .pipe(
-      Effect.provideService(Scope.Scope, runtimeScope),
-      Effect.mapError(
-        (cause) =>
-          new EffectAcpErrors.AcpSpawnError({
-            command: options.spawn.command,
-            cause,
-          }),
-      ),
-    );
-
-  yield* trackAgentProcess(agentScope, runtimeScope, child.pid, "acp", yield* AgentScopeThreadId);
-  // Detached children can keep stdout open, delaying protocol termination.
-  if (scopeUnit !== undefined) {
-    yield* agentScope.hold(scopeUnit, child.pid);
-    yield* child.exitCode.pipe(
-      Effect.matchEffect({
-        onFailure: (cause) => stopper.stop(exitSignalFromCause(cause) === "SIGKILL"),
-        onSuccess: () => stopper.stop(false),
-      }),
-      Effect.forkIn(runtimeScope),
-    );
-  }
-
-  // Registered last of the finalizers that kill the agent, so it runs before them.
-  yield* Scope.addFinalizer(runtimeScope, Effect.sync(stopper.beginTeardown));
-=======
-  const { child, beginTeardown } = yield* (
-    options.connect ?? spawnAcpAgent(options.spawn, { threadId: yield* AgentScopeThreadId })
+  const { child, beginTeardown, scopeUnit } = yield* (
+    options.connect ??
+    spawnAcpAgent(options.spawn, {
+      threadId: yield* AgentScopeThreadId,
+      ...(options.forceKillAfter !== undefined ? { forceKillAfter: options.forceKillAfter } : {}),
+    })
   ).pipe(Effect.provideService(Scope.Scope, runtimeScope));
->>>>>>> upstream/main
   yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>

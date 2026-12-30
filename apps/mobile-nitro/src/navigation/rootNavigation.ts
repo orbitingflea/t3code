@@ -499,10 +499,6 @@ export function openAppLink(link: AppLink): void {
       openTabOrOverflow("SystemTab", "OverflowSystem");
       return;
     case "workflows":
-<<<<<<< origin/main
-      selectForgeList("workflows");
-      openTabOrOverflow("PullRequests", "OverflowPullRequests");
-=======
       if (hasTab("PullRequests")) {
         selectForgeList("workflows");
         container.navigate("Tabs", { screen: "PullRequests" });
@@ -514,7 +510,6 @@ export function openAppLink(link: AppLink): void {
           (route) => route.name === "Workflows",
         );
       }
->>>>>>> upstream/main
       return;
     case "workflow-run": {
       const params = {

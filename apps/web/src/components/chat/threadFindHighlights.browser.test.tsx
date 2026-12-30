@@ -6,7 +6,7 @@ import {
   collectFindRuns,
   collectThreadFindRanges,
   findRunRange,
-  splitHighlightRange,
+  splitMathRange,
   useThreadFindHighlights,
 } from "./threadFindHighlights";
 import { readThreadFindPosition } from "./threadFindPosition";
@@ -252,7 +252,7 @@ it("excludes skipped file-link prefixes from painted cross-chip highlight ranges
   );
   const matches = collectThreadFindRanges(page.container, "See glossary.md");
   expect(matches).toHaveLength(1);
-  const parts = splitHighlightRange(matches[0]!.range);
+  const parts = splitMathRange(matches[0]!.range);
   expect(parts.text.map((part) => part.toString())).toEqual(["See ", "glossary.md"]);
   expect(parts.math).toEqual([]);
 });

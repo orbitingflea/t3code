@@ -4726,7 +4726,6 @@
   "81f473568aa60ee9": ["Mikrofon ", ["number"]],
   "a4f79a86f16abbaf": "Transkrypcja głosowa nie jest przygotowana.",
   "23b31ad724242aba": "Przetwarzanie mikrofonu nie powiodło się.",
-  "3182dbc2c72aced2": "Wiadomość głosowa na żywo nie została potwierdzona na czas.",
   "f6bc8f8c0e17ca35": "Mikrofon został rozłączony.",
   "3e1df3d43cf21feb": "Przechwytywanie mikrofonu nie zatrzymało się.",
   "2189dabefce2613a": "Transkrypcja głosowa nie powiodła się. Sprawdź lokalizację docelową w Ustawienia → Głos.",
@@ -5099,7 +5098,6 @@
   "5df4ae7aee07f400": "Następne pytanie",
   "3e6dabf84db3ba18": "Prześlij odpowiedzi",
   "2e34de0062311a6e": "Prześlij odpowiedź",
-  "085b1f21602d0c62": "Rozłącz",
   "3f3fb47cac945d51": "Zatrzymywanie",
   "e7bc4bcbd3a22324": "Zatrzymaj generowanie",
   "5274e0fdc6fa45c5": "Zatrzymywanie…",
@@ -5827,14 +5825,6 @@
   "9f7c800f44d9f94c": "Kontynuuj bez projektu",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "7ac4455553fe632a": "Kontynuuj",
-  "5444d4af687e160f": "bezczynne",
-  "dd5dfdad45d73f51": "w kolejce",
-  "62625c0df1304a8b": "w toku",
-  "23a8cc97be0c2c5f": "oczekujące",
-  "cda72de39020e4a4": "ukończone",
-  "18145b62b0505c4d": "zakończone niepowodzeniem",
-  "178e8383d754810f": "anulowane",
-  "c10a7b05f139fbdc": "przerwane",
   "2eb5dc55455e0d27": "(pusta odpowiedź)",
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
   "11fc20f20336b19a": "Odpowiedz na tę odpowiedź",
@@ -9898,8 +9888,6 @@
   "367731ba52fe87d8": "Brak",
   "c79388eb51b3174d": "Nie zapisano modelu zapasowego",
   "bd96d1be6b0a3e4e": "Nowe wątki",
-  "339d5522c98f585c": "Preferuj tę maszynę dla nowych wątków, gdy jest dostępna.",
-  "47b092ed6a1c487b": "Domyślne środowisko",
   "557c56510769a334": "Uprawnienia nowych wątków w tym projekcie.",
   "68ed8b9e3bc92b69": "Domyślne uprawnienia nowych wątków. Projekty mogą je nadpisać.",
   "bd34acae7e784884": "Resetuj domyślne uprawnienia do wartości domyślnej",
@@ -13311,130 +13299,6 @@
   "0bbbf11cb77ddc50": [
     ["status", "select", { "completed": "Przeszukano narzędzia T3", "declined": "Odrzucono przeszukiwanie narzędzi T3", "failed": "Nie udało się przeszukać narzędzi T3", "inProgress": "Przeszukiwanie narzędzi T3", "other": "Przeszukiwanie narzędzi T3", "stopped": "Zatrzymano przeszukiwanie narzędzi T3" }]
   ],
-  "9b7e541a53e21785": [["status", "select", { "completed": "Przeczytano pull request", "declined": "Odrzucono czytanie pull requesta", "failed": "Nie udało się przeczytać pull requesta", "inProgress": "Czytanie pull requesta", "other": "Czytanie pull requesta", "stopped": "Zatrzymano czytanie pull requesta" }]],
-  "4cabceacf2d85167": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Wyświetlono listę pull requestów",
-        "declined": "Odrzucono wyświetlenie listy pull requestów",
-        "failed": "Nie udało się wyświetlić listy pull requestów",
-        "inProgress": "Wyświetlanie listy pull requestów",
-        "other": "Wyświetlanie listy pull requestów",
-        "stopped": "Zatrzymano wyświetlanie listy pull requestów"
-      }
-    ]
-  ],
-  "02eb7667dcb3668d": [["status", "select", { "completed": "Otwarto pull request", "declined": "Odrzucono otwarcie pull requesta", "failed": "Nie udało się otworzyć pull requesta", "inProgress": "Otwieranie pull requesta", "other": "Otwieranie pull requesta", "stopped": "Zatrzymano otwieranie pull requesta" }]],
-  "420a16c86b9de959": [
-    [
-      "status",
-      "select",
-      { "completed": "Zaktualizowano pull request", "declined": "Odrzucono aktualizowanie pull requesta", "failed": "Nie udało się zaktualizować pull requesta", "inProgress": "Aktualizowanie pull requesta", "other": "Aktualizowanie pull requesta", "stopped": "Zatrzymano aktualizowanie pull requesta" }
-    ]
-  ],
-  "f5399cd769457a72": [
-    [
-      "status",
-      "select",
-      { "completed": "Odpowiedziano w pull requeście", "declined": "Odrzucono odpowiedź w pull requeście", "failed": "Nie udało się odpowiedzieć w pull requeście", "inProgress": "Odpowiadanie w pull requeście", "other": "Odpowiadanie w pull requeście", "stopped": "Zatrzymano odpowiadanie w pull requeście" }
-    ]
-  ],
-  "2476ab7e3e2ff862": [
-    ["status", "select", { "completed": "Sprawdzono pull request", "declined": "Odrzucono sprawdzenie pull requesta", "failed": "Nie udało się sprawdzić pull requesta", "inProgress": "Sprawdzanie pull requesta", "other": "Sprawdzanie pull requesta", "stopped": "Zatrzymano sprawdzanie pull requesta" }]
-  ],
-  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Odczytano logi CI", "declined": "Odrzucono odczytanie logów CI", "failed": "Nie udało się odczytać logów CI", "inProgress": "Odczytywanie logów CI", "other": "Odczytywanie logów CI", "stopped": "Zatrzymano odczytywanie logów CI" }]],
-  "40527fc0b6dd4500": [["status", "select", { "completed": "Ponownie uruchomiono CI", "declined": "Odrzucono ponowne uruchomienie CI", "failed": "Nie udało się ponownie uruchomić CI", "inProgress": "Ponowne uruchamianie CI", "other": "Ponowne uruchamianie CI", "stopped": "Zatrzymano ponowne uruchamianie CI" }]],
-  "fe96da435ad76e35": [["status", "select", { "completed": "Scalono pull request", "declined": "Odrzucono scalenie pull requesta", "failed": "Nie udało się scalić pull requesta", "inProgress": "Scalanie pull requesta", "other": "Scalanie pull requesta", "stopped": "Zatrzymano scalanie pull requesta" }]],
-  "d0e07449e1c50984": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Użyto uruchomień przepływu pracy",
-        "declined": "Odrzucono użycie uruchomień przepływu pracy",
-        "failed": "Nie udało się użyć uruchomień przepływu pracy",
-        "inProgress": "Używanie uruchomień przepływu pracy",
-        "other": "Używanie uruchomień przepływu pracy",
-        "stopped": "Zatrzymano używanie uruchomień przepływu pracy"
-      }
-    ]
-  ],
-  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Przesłano wynik", "declined": "Odrzucono przesłanie wyniku", "failed": "Nie udało się przesłać wyniku", "inProgress": "Przesyłanie wyniku", "other": "Przesyłanie wyniku", "stopped": "Zatrzymano przesyłanie wyniku" }]],
-  "6651a8d80c5a4f60": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Zapytano o przeniesienie tego wątku do innego środowiska",
-        "declined": "Odrzucono prośbę o przeniesienie tego wątku do innego środowiska",
-        "failed": "Nie udało się poprosić o przeniesienie tego wątku do innego środowiska",
-        "inProgress": "Pytanie o przeniesienie tego wątku do innego środowiska",
-        "other": "Pytanie o przeniesienie tego wątku do innego środowiska",
-        "stopped": "Zatrzymano pytanie o przeniesienie tego wątku do innego środowiska"
-      }
-    ]
-  ],
-  "34200d88f3904691": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Ustawiono widżet ekranu początkowego",
-        "declined": "Odrzucono ustawienie widżetu ekranu początkowego",
-        "failed": "Nie udało się ustawić widżetu ekranu początkowego",
-        "inProgress": "Ustawianie widżetu ekranu początkowego",
-        "other": "Ustawianie widżetu ekranu początkowego",
-        "stopped": "Zatrzymano ustawianie widżetu ekranu początkowego"
-      }
-    ]
-  ],
-  "d9942401035785f8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Wyświetlono listę widżetów ekranu początkowego",
-        "declined": "Odrzucono wyświetlenie listy widżetów ekranu początkowego",
-        "failed": "Nie udało się wyświetlić listy widżetów ekranu początkowego",
-        "inProgress": "Wyświetlanie listy widżetów ekranu początkowego",
-        "other": "Wyświetlanie listy widżetów ekranu początkowego",
-        "stopped": "Zatrzymano wyświetlanie listy widżetów ekranu początkowego"
-      }
-    ]
-  ],
-  "7d81e12c573ee3cc": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Usunięto widżet ekranu początkowego",
-        "declined": "Odrzucono usunięcie widżetu ekranu początkowego",
-        "failed": "Nie udało się usunąć widżetu ekranu początkowego",
-        "inProgress": "Usuwanie widżetu ekranu początkowego",
-        "other": "Usuwanie widżetu ekranu początkowego",
-        "stopped": "Zatrzymano usuwanie widżetu ekranu początkowego"
-      }
-    ]
-  ],
-  "6355539608a0cfee": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Zaimportowano wątek z innego środowiska",
-        "declined": "Odrzucono importowanie wątku z innego środowiska",
-        "failed": "Nie udało się zaimportować wątku z innego środowiska",
-        "inProgress": "Importowanie wątku z innego środowiska",
-        "other": "Importowanie wątku z innego środowiska",
-        "stopped": "Zatrzymano importowanie wątku z innego środowiska"
-      }
-    ]
-  ],
-  "2869d245c9a96df1": [["status", "select", { "completed": "Przeczytano na głos", "declined": "Odrzucono czytanie na głos", "failed": "Nie udało się przeczytać na głos", "inProgress": "Czytanie na głos", "other": "Czytanie na głos", "stopped": "Zatrzymano czytanie na głos" }]],
-  "b56819de748cab4f": [["status", "select", { "completed": "Odczytano pulpit", "declined": "Odrzucono odczytanie pulpitu", "failed": "Nie udało się odczytać pulpitu", "inProgress": "Odczytywanie pulpitu", "other": "Odczytywanie pulpitu", "stopped": "Zatrzymano odczytywanie pulpitu" }]],
-  "061e95b96fbb3548": [["status", "select", { "completed": "Zaktualizowano pulpit", "declined": "Odrzucono aktualizowanie pulpitu", "failed": "Nie udało się zaktualizować pulpitu", "inProgress": "Aktualizowanie pulpitu", "other": "Aktualizowanie pulpitu", "stopped": "Zatrzymano aktualizowanie pulpitu" }]],
   "b4ed5e8267765416": [
     ["count", "plural", { "few": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"], "many": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"], "one": ["Ustawiono widżet ekranu początkowego ", ["count"], " raz"], "other": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"] }]
   ],
@@ -14211,7 +14075,177 @@
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
   "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
-<<<<<<< origin/main
+  "679d363a6d7ea46a": "Folder bazowy",
+  "eff7084a512aa140": ["Dodawanie projektu zaczyna się w tym folderze. Zostaw puste, aby użyć ", ["path"], "."],
+  "f40146e8bbf3761e": "Brak",
+  "3eb70b43b74b6b09": "Własne",
+  "20a81e67862a0c7b": "Instrukcje tytułów",
+  "3a8efe91af5691da": "Uwzględnia pliki ignorowane, poza node_modules.",
+  "1076a32182269155": "Zachowuje edycje i pliki nieśledzone. Usuwa pliki ignorowane, w tym .env.",
+  "57b6da999c6ba69d": "Usuwa pliki nieśledzone i ignorowane, w tym .env.",
+  "9a3b1725b04145eb": "Wył.",
+  "5558452323257b22": "Od razu",
+  "69753ecd20aba656": [["count", "plural", { "one": ["Po ", ["count"], " dniu"], "few": ["Po ", ["count"], " dniach"], "many": ["Po ", ["count"], " dniach"], "other": ["Po ", ["count"], " dnia"] }]],
+  "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty",
+  "9b0330fdb23be18a": ["Model niedostępny na: ", ["environments"], "."],
+  "9c8ace2d70d93be6": [["variable"], " jest ustawiona na serwerze i zastępuje ten wybór."],
+  "db250ece72d9837f": ["Wybrane konto jest wylogowane, więc używane jest aktywne konto ", ["cli"], "."],
+  "0e943684150dec45": "Wkrótce",
+  "693ea2b78c273b2a": "Zainstalowano",
+  "0b0f57c90ecf9e63": "Poświadczenie odrzucone",
+  "a61bfb1d0cb752e3": ["Połączono jako ", ["account"]],
+  "8a5d555e3af13dd3": ["Różnie · połączono na ", ["environment"]],
+  "2e62b451b5a37d4a": ["Różnie · niepołączone na ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Różnie · poświadczenie odrzucone na ", ["environment"]],
+  "0dcc336eb6d2a321": "Nie można zweryfikować",
+  "69a884e0636c4ba8": ["Zalogowano jako ", ["account"]],
+  "29e7d3a9c617a433": ["Różnie · zalogowano na ", ["environment"]],
+  "946cb715a86c34dd": ["Różnie · niezalogowany na ", ["environment"]],
+  "abdb9c15ec34be59": ["Różnie · wyłączone na ", ["environment"]],
+  "1c65d18c199f142a": ["Różnie · nie można zweryfikować ", ["environment"]],
+  "7a6e8954f57e1303": ["Różnie · niedostępne na ", ["environment"]],
+  "49d1d39add4e2ca7": ["Sprawdzanie ", ["environment"], "…"],
+  "57cdf8a072906efa": ["Różnie · nie sprawdzono ", ["environment"]],
+  "b6a3887f9f88accc": ["Różnie · połączono na ", ["count"], " z ", ["total"]],
+  "48f84d1e9a268072": ["Różnie · zalogowano na ", ["count"], " z ", ["total"]],
+  "e093287cf174e3bb": "Brak uprawnień do zmiany",
+  "2b2a670d42a82cb0": "Wyłączone",
+  "3182dbc2c72aced2": "Wiadomość głosowa na żywo nie została potwierdzona na czas.",
+  "085b1f21602d0c62": "Rozłącz",
+  "5444d4af687e160f": "bezczynne",
+  "dd5dfdad45d73f51": "w kolejce",
+  "62625c0df1304a8b": "w toku",
+  "23a8cc97be0c2c5f": "oczekujące",
+  "cda72de39020e4a4": "ukończone",
+  "18145b62b0505c4d": "zakończone niepowodzeniem",
+  "178e8383d754810f": "anulowane",
+  "c10a7b05f139fbdc": "przerwane",
+  "339d5522c98f585c": "Preferuj tę maszynę dla nowych wątków, gdy jest dostępna.",
+  "47b092ed6a1c487b": "Domyślne środowisko",
+  "9b7e541a53e21785": [["status", "select", { "completed": "Przeczytano pull request", "declined": "Odrzucono czytanie pull requesta", "failed": "Nie udało się przeczytać pull requesta", "inProgress": "Czytanie pull requesta", "other": "Czytanie pull requesta", "stopped": "Zatrzymano czytanie pull requesta" }]],
+  "4cabceacf2d85167": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono listę pull requestów",
+        "declined": "Odrzucono wyświetlenie listy pull requestów",
+        "failed": "Nie udało się wyświetlić listy pull requestów",
+        "inProgress": "Wyświetlanie listy pull requestów",
+        "other": "Wyświetlanie listy pull requestów",
+        "stopped": "Zatrzymano wyświetlanie listy pull requestów"
+      }
+    ]
+  ],
+  "02eb7667dcb3668d": [["status", "select", { "completed": "Otwarto pull request", "declined": "Odrzucono otwarcie pull requesta", "failed": "Nie udało się otworzyć pull requesta", "inProgress": "Otwieranie pull requesta", "other": "Otwieranie pull requesta", "stopped": "Zatrzymano otwieranie pull requesta" }]],
+  "420a16c86b9de959": [
+    [
+      "status",
+      "select",
+      { "completed": "Zaktualizowano pull request", "declined": "Odrzucono aktualizowanie pull requesta", "failed": "Nie udało się zaktualizować pull requesta", "inProgress": "Aktualizowanie pull requesta", "other": "Aktualizowanie pull requesta", "stopped": "Zatrzymano aktualizowanie pull requesta" }
+    ]
+  ],
+  "f5399cd769457a72": [
+    [
+      "status",
+      "select",
+      { "completed": "Odpowiedziano w pull requeście", "declined": "Odrzucono odpowiedź w pull requeście", "failed": "Nie udało się odpowiedzieć w pull requeście", "inProgress": "Odpowiadanie w pull requeście", "other": "Odpowiadanie w pull requeście", "stopped": "Zatrzymano odpowiadanie w pull requeście" }
+    ]
+  ],
+  "2476ab7e3e2ff862": [
+    ["status", "select", { "completed": "Sprawdzono pull request", "declined": "Odrzucono sprawdzenie pull requesta", "failed": "Nie udało się sprawdzić pull requesta", "inProgress": "Sprawdzanie pull requesta", "other": "Sprawdzanie pull requesta", "stopped": "Zatrzymano sprawdzanie pull requesta" }]
+  ],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Odczytano logi CI", "declined": "Odrzucono odczytanie logów CI", "failed": "Nie udało się odczytać logów CI", "inProgress": "Odczytywanie logów CI", "other": "Odczytywanie logów CI", "stopped": "Zatrzymano odczytywanie logów CI" }]],
+  "40527fc0b6dd4500": [["status", "select", { "completed": "Ponownie uruchomiono CI", "declined": "Odrzucono ponowne uruchomienie CI", "failed": "Nie udało się ponownie uruchomić CI", "inProgress": "Ponowne uruchamianie CI", "other": "Ponowne uruchamianie CI", "stopped": "Zatrzymano ponowne uruchamianie CI" }]],
+  "fe96da435ad76e35": [["status", "select", { "completed": "Scalono pull request", "declined": "Odrzucono scalenie pull requesta", "failed": "Nie udało się scalić pull requesta", "inProgress": "Scalanie pull requesta", "other": "Scalanie pull requesta", "stopped": "Zatrzymano scalanie pull requesta" }]],
+  "d0e07449e1c50984": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Użyto uruchomień przepływu pracy",
+        "declined": "Odrzucono użycie uruchomień przepływu pracy",
+        "failed": "Nie udało się użyć uruchomień przepływu pracy",
+        "inProgress": "Używanie uruchomień przepływu pracy",
+        "other": "Używanie uruchomień przepływu pracy",
+        "stopped": "Zatrzymano używanie uruchomień przepływu pracy"
+      }
+    ]
+  ],
+  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Przesłano wynik", "declined": "Odrzucono przesłanie wyniku", "failed": "Nie udało się przesłać wyniku", "inProgress": "Przesyłanie wyniku", "other": "Przesyłanie wyniku", "stopped": "Zatrzymano przesyłanie wyniku" }]],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zapytano o przeniesienie tego wątku do innego środowiska",
+        "declined": "Odrzucono prośbę o przeniesienie tego wątku do innego środowiska",
+        "failed": "Nie udało się poprosić o przeniesienie tego wątku do innego środowiska",
+        "inProgress": "Pytanie o przeniesienie tego wątku do innego środowiska",
+        "other": "Pytanie o przeniesienie tego wątku do innego środowiska",
+        "stopped": "Zatrzymano pytanie o przeniesienie tego wątku do innego środowiska"
+      }
+    ]
+  ],
+  "34200d88f3904691": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ustawiono widżet ekranu początkowego",
+        "declined": "Odrzucono ustawienie widżetu ekranu początkowego",
+        "failed": "Nie udało się ustawić widżetu ekranu początkowego",
+        "inProgress": "Ustawianie widżetu ekranu początkowego",
+        "other": "Ustawianie widżetu ekranu początkowego",
+        "stopped": "Zatrzymano ustawianie widżetu ekranu początkowego"
+      }
+    ]
+  ],
+  "d9942401035785f8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono listę widżetów ekranu początkowego",
+        "declined": "Odrzucono wyświetlenie listy widżetów ekranu początkowego",
+        "failed": "Nie udało się wyświetlić listy widżetów ekranu początkowego",
+        "inProgress": "Wyświetlanie listy widżetów ekranu początkowego",
+        "other": "Wyświetlanie listy widżetów ekranu początkowego",
+        "stopped": "Zatrzymano wyświetlanie listy widżetów ekranu początkowego"
+      }
+    ]
+  ],
+  "7d81e12c573ee3cc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usunięto widżet ekranu początkowego",
+        "declined": "Odrzucono usunięcie widżetu ekranu początkowego",
+        "failed": "Nie udało się usunąć widżetu ekranu początkowego",
+        "inProgress": "Usuwanie widżetu ekranu początkowego",
+        "other": "Usuwanie widżetu ekranu początkowego",
+        "stopped": "Zatrzymano usuwanie widżetu ekranu początkowego"
+      }
+    ]
+  ],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaimportowano wątek z innego środowiska",
+        "declined": "Odrzucono importowanie wątku z innego środowiska",
+        "failed": "Nie udało się zaimportować wątku z innego środowiska",
+        "inProgress": "Importowanie wątku z innego środowiska",
+        "other": "Importowanie wątku z innego środowiska",
+        "stopped": "Zatrzymano importowanie wątku z innego środowiska"
+      }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "Przeczytano na głos", "declined": "Odrzucono czytanie na głos", "failed": "Nie udało się przeczytać na głos", "inProgress": "Czytanie na głos", "other": "Czytanie na głos", "stopped": "Zatrzymano czytanie na głos" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "Odczytano pulpit", "declined": "Odrzucono odczytanie pulpitu", "failed": "Nie udało się odczytać pulpitu", "inProgress": "Odczytywanie pulpitu", "other": "Odczytywanie pulpitu", "stopped": "Zatrzymano odczytywanie pulpitu" }]],
+  "061e95b96fbb3548": [["status", "select", { "completed": "Zaktualizowano pulpit", "declined": "Odrzucono aktualizowanie pulpitu", "failed": "Nie udało się zaktualizować pulpitu", "inProgress": "Aktualizowanie pulpitu", "other": "Aktualizowanie pulpitu", "stopped": "Zatrzymano aktualizowanie pulpitu" }]],
   "6127c5f251cf2f79": "Anulowano nagrywanie",
   "b9c4a61c74fe8aee": "Nie udało się uruchomić głosu na żywo.",
   "c9ec30b5bfb61340": "Nie udało się zapisać nagrania głosowego w wersji roboczej.",
@@ -14297,41 +14331,4 @@
   "1aeab1d5a9d82800": "Żadne środowisko nie pasuje.",
   "263994226044747d": "Otwórz Safari > Ustawienia > Rozszerzenia i włącz T3 Code. Jeśli go tam nie ma, zamknij T3 Code i otwórz go ponownie.",
   "682120668092bfe6": "Rozszerzenie przeglądarki"
-=======
-  "679d363a6d7ea46a": "Folder bazowy",
-  "eff7084a512aa140": ["Dodawanie projektu zaczyna się w tym folderze. Zostaw puste, aby użyć ", ["path"], "."],
-  "f40146e8bbf3761e": "Brak",
-  "3eb70b43b74b6b09": "Własne",
-  "20a81e67862a0c7b": "Instrukcje tytułów",
-  "3a8efe91af5691da": "Uwzględnia pliki ignorowane, poza node_modules.",
-  "1076a32182269155": "Zachowuje edycje i pliki nieśledzone. Usuwa pliki ignorowane, w tym .env.",
-  "57b6da999c6ba69d": "Usuwa pliki nieśledzone i ignorowane, w tym .env.",
-  "9a3b1725b04145eb": "Wył.",
-  "5558452323257b22": "Od razu",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Po ", ["count"], " dniu"], "few": ["Po ", ["count"], " dniach"], "many": ["Po ", ["count"], " dniach"], "other": ["Po ", ["count"], " dnia"] }]],
-  "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty",
-  "9b0330fdb23be18a": ["Model niedostępny na: ", ["environments"], "."],
-  "9c8ace2d70d93be6": [["variable"], " jest ustawiona na serwerze i zastępuje ten wybór."],
-  "db250ece72d9837f": ["Wybrane konto jest wylogowane, więc używane jest aktywne konto ", ["cli"], "."],
-  "0e943684150dec45": "Wkrótce",
-  "693ea2b78c273b2a": "Zainstalowano",
-  "0b0f57c90ecf9e63": "Poświadczenie odrzucone",
-  "a61bfb1d0cb752e3": ["Połączono jako ", ["account"]],
-  "8a5d555e3af13dd3": ["Różnie · połączono na ", ["environment"]],
-  "2e62b451b5a37d4a": ["Różnie · niepołączone na ", ["environment"]],
-  "29da9c9ab2dbdeee": ["Różnie · poświadczenie odrzucone na ", ["environment"]],
-  "0dcc336eb6d2a321": "Nie można zweryfikować",
-  "69a884e0636c4ba8": ["Zalogowano jako ", ["account"]],
-  "29e7d3a9c617a433": ["Różnie · zalogowano na ", ["environment"]],
-  "946cb715a86c34dd": ["Różnie · niezalogowany na ", ["environment"]],
-  "abdb9c15ec34be59": ["Różnie · wyłączone na ", ["environment"]],
-  "1c65d18c199f142a": ["Różnie · nie można zweryfikować ", ["environment"]],
-  "7a6e8954f57e1303": ["Różnie · niedostępne na ", ["environment"]],
-  "49d1d39add4e2ca7": ["Sprawdzanie ", ["environment"], "…"],
-  "57cdf8a072906efa": ["Różnie · nie sprawdzono ", ["environment"]],
-  "b6a3887f9f88accc": ["Różnie · połączono na ", ["count"], " z ", ["total"]],
-  "48f84d1e9a268072": ["Różnie · zalogowano na ", ["count"], " z ", ["total"]],
-  "e093287cf174e3bb": "Brak uprawnień do zmiany",
-  "2b2a670d42a82cb0": "Wyłączone"
->>>>>>> upstream/main
 }

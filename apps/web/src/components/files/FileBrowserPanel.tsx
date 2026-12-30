@@ -728,7 +728,6 @@ export default function FileBrowserPanel({
         };
       }}
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
-<<<<<<< origin/main
       onDragStartCapture={(event) => {
         const treePath = dragMention.handleDragStart(event.nativeEvent);
         startPanelLinkDrag(
@@ -741,15 +740,11 @@ export default function FileBrowserPanel({
           }),
         );
       }}
-      onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
-=======
-      onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
       // The tree cancels row drags during a search, and a cancelled drag gets no dragend.
       onDragStart={(event) => {
         if (event.isDefaultPrevented()) endRowDrag();
       }}
       onDragEnd={endRowDrag}
->>>>>>> upstream/main
       onWheel={stopFollowingReveal}
       onPointerDown={() => {
         stopFollowingReveal();

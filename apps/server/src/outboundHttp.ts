@@ -34,45 +34,37 @@ export const loadUndici = (): typeof Undici => {
 export const builtinFetchUsesHttp2 = (bundledUndiciVersion: string | undefined) =>
   Number.parseInt(bundledUndiciVersion ?? "", 10) >= 8;
 
-// Node 22.16-22.18 and 23 lack setDefaultCACertificates, so each dispatcher needs the OS roots.
-let fallbackTls: Pick<NodeTls.ConnectionOptions, "ca"> = {};
-
 /** Use fetch's proxy and certificate settings. Only direct connections use a custom lookup. */
 export function makeOutboundDispatcher(
   undici: typeof Undici,
-<<<<<<< origin/main
   {
     lookup,
+    connect,
     ...options
   }: {
     lookup?: NodeNet.LookupFunction;
+    connect?: Undici.EnvHttpProxyAgent.Options["connect"];
     allowH2?: boolean;
     keepAliveTimeout?: number;
   } = {},
-=======
-  options: Pick<Undici.EnvHttpProxyAgent.Options, "connect"> = {},
->>>>>>> upstream/main
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
   proxy: Undici.EnvHttpProxyAgent.Options | undefined = undici.getGlobalDispatcher().constructor
     .name === "EnvHttpProxyAgent"
     ? {}
     : undefined,
 ): Undici.Dispatcher {
-  const agent = { allowH2: false, ...options, connect: { ...fallbackTls, lookup } };
+  const mergedConnect = {
+    ...(typeof connect === "object" && connect !== null ? connect : {}),
+    ...(lookup !== undefined ? { lookup } : {}),
+  };
+  const agent = { allowH2: false, ...options, connect: mergedConnect };
   return proxy === undefined
     ? new undici.Agent(agent)
     : new undici.EnvHttpProxyAgent({
-        proxyTls: fallbackTls,
-        requestTls: fallbackTls,
         ...proxy,
         ...agent,
         // ProxyAgent's connector forces h2 and ignores allowH2; replace it for HTTPS proxies.
-<<<<<<< origin/main
-        clientFactory: (origin) =>
-          new undici.Pool(origin, { allowH2: false, connect: proxy.proxyTls ?? fallbackTls }),
-=======
         clientFactory: (origin) => new undici.Pool(origin, { allowH2: false, connect: {} }),
->>>>>>> upstream/main
       });
 }
 
@@ -134,17 +126,7 @@ export function trustSystemCertificates(tls: CaStore = NodeTls): void {
         !known.has(cert) && new NodeCrypto.X509Certificate(cert).validToDate.getTime() > now,
     );
   if (added.length === 0) return;
-<<<<<<< origin/main
-  const ca = [...current, ...added];
-  if (tls.setDefaultCACertificates) {
-    tls.setDefaultCACertificates(ca);
-    return;
-  }
-  fallbackTls = { ca };
-  installHttp1FetchDispatcher();
-=======
   tls.setDefaultCACertificates([...current, ...added]);
->>>>>>> upstream/main
 }
 
 /**

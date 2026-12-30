@@ -205,13 +205,6 @@
   "fd54c0a96a65b06e": "No se pudo cerrar esta pestaña del navegador",
   "bb53479ab88146fa": "No se pudo cambiar el viewport",
   "3b7695a8c8d2065b": "Opciones de la pestaña del navegador",
-  "990bf87c57dceaf0": ["Esperándote en ", ["browser"], ": ", ["reason"]],
-  "b2aac709fba8e183": ["Usando ", ["browser"]],
-  "b0a959d075326d75": "Usar la vista previa integrada",
-  "77d16d33aab9e180": "El navegador que usa este hilo está desconectado.",
-  "b0cd94f0883e79c6": ["El agente quiere abrir ", ["origin"], " en ", ["browser"], "."],
-  "9bf24d5402b462ce": "Permitir",
-  "3fb87663d8f8e876": "Denegar",
   "3551bb2834c95a71": "el entorno",
   "b55a46e7bc8068f6": [["environment"], " no comparte su localhost"],
   "82bcca755b3375da": "El túnel de vista previa está desactivado allí, así que sus servidores locales solo se abren en el navegador transmitido.",
@@ -490,6 +483,7 @@
   "b824dc7196e552ef": ["Archivar ", ["title"]],
   "9a51a5f0242574c1": "Reactivar",
   "15261d0bfcaedaa1": ["Reactivar ", ["title"], " ahora"],
+  "a3f19ba5f71bb931": "Quitar de resueltos",
   "ab1555e69ea98628": "Nuevo hilo en la rama",
   "646a8bc95b317f8c": "Copiar hilo",
   "90b4f7b247511d54": "Copiar ID del hilo",
@@ -1539,7 +1533,6 @@
   "6274c9c302ffafc6": "Barra lateral",
   "b7b0662e634f2b0f": "Agrupa los hilos en ejecución y en supervisión en una sección «En curso». Vuelven a la parte superior de la lista cuando te necesitan. Mientras está activado, los hilos activos se ordenan por tiempo y no se pueden mover.",
   "557a6e22489fb58d": "Sección En curso",
-  "47b092ed6a1c487b": "Entorno predeterminado",
   "bd96d1be6b0a3e4e": "Nuevos hilos",
   "9b342b6e545956b2": "Usar el último proyecto",
   "79f104850584367f": "Inicia los hilos nuevos en el último proyecto que usaste en este dispositivo.",
@@ -1755,12 +1748,6 @@
   "7f82a2bdd249e4f9": "Usar valores predeterminados",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
   "cc274ca68179cb42": "Acceso de agentes al navegador",
-<<<<<<< origin/main
-  "f10b70ce3d236ea6": "Permite que los agentes usen el navegador de vista previa de la app.",
-  "1ad25441a030d246": "Preferir tu propio navegador",
-  "8c100161d174cd74": "Los agentes abren páginas en un navegador que hayas emparejado en lugar de la vista previa integrada, siempre que haya uno conectado.",
-=======
->>>>>>> upstream/main
   "053874d81eaeaa89": "Límites de uso",
   "c3f360650bc87130": "Resolver automáticamente",
   "0aa9a814847ee5cd": "Días de inactividad",
@@ -2049,9 +2036,6 @@
   "3d73d849ff490318": "Activar el dictado",
   "f524249a7d244eac": "Transcribir en",
   "d794ec1b0592d85a": "Este dispositivo",
-  "ccd2d88e2ac218aa": "Voz de respuesta",
-  "711d4c7d02450111": ["¿Usar ", ["provider"], " para las respuestas?"],
-  "e7a12afd4c5cd9c7": ["El entorno al que llamas envía el texto de sus respuestas habladas a ", ["provider"], " con su propia cuenta."],
   "b9ae8ebd3b9b0fa2": "El audio se queda en este dispositivo y se transcribe aquí.",
   "c632156df451dfc8": "Entorno seleccionado anteriormente",
   "cf7b299d62d7e728": "Ya no está emparejado",
@@ -2084,12 +2068,6 @@
   "ac651a03d06afa23": "No se pudo actualizar la clave de API",
   "90ecdfedb06bde94": "Revisa la conexión del entorno y tus permisos de ajustes.",
   "6584426816280685": "Entorno no conectado",
-  "1c3bdd30237fb964": "No se pudieron cargar las voces",
-  "9b985ab8b84cf9c6": "Voz",
-  "068cbcc98951153d": "Velocidad de la voz",
-  "8ad0cf5c2c5841ed": "Llamada de voz",
-  "31a0c69342a8935b": "Pausar el micrófono durante las respuestas",
-  "a394f0dbe6e6ca21": "Actívalo si el agente oye su propia voz.",
   "70db8b135e278033": "No se pudieron cargar las claves · Reintentar",
   "6c91097864a2f81e": "Comprobando claves de API…",
   "f48e45a740513248": ["El audio se envía a través de ", ["environment"], " con su clave de API."],
@@ -2710,27 +2688,6 @@
   "1072a927e7f1d2be": ["↻ +", ["percent"], " % Se restablece en un momento"],
   "1375fbce39327151": ["↻ +", ["percent"], " % en ", ["duration"]],
   "acceb71163899fef": "Borrador",
-  "6ba1e62fd81951e5": "Detener la voz",
-  "2d0019105202a2ef": "Activar micrófono",
-  "02de5fe382a52dae": "Silenciar",
-  "d6967a4f1b7c2297": "El modelo actual no admite audio",
-  "2ffd957ad1840f43": "No disponible en este momento",
-  "d7c2500eea49518d": "Entrada de voz",
-  "58c504154e01cd87": "Grabar un mensaje",
-  "11ca147c32d60cdb": "Voz en directo",
-  "270c85643c56ce8c": "Habla con manos libres, respuestas en texto",
-  "07ebfb077efe1aed": "Habla con manos libres, respuestas habladas",
-  "9a4423ba06c983dd": "Permite el acceso al micrófono en Ajustes para hablar con manos libres.",
-  "d761897c156e5ee3": "Escuchando tu voz",
-  "9b1e309276b40ec7": "El micrófono se detuvo. Inicia de nuevo para seguir hablando.",
-  "bb0a480d990e85d0": "Este hilo no está listo para enviar mensajes de voz.",
-  "f445534726ea70fb": "El asistente está hablando",
-  "a8abed5dbe61197a": "Preparando respuesta…",
-  "82116d8106a0f414": "Preparando llamada de voz…",
-  "aceb4d3d48163688": "Preparando voz en directo…",
-  "e5b6e1caa2b9b1c1": "Escuchando",
-  "b45ce8e3566c9edf": "Te oigo",
-  "5bd51ef3b0ec2e60": "Comprobando la pausa…",
   "3c3a60f7ed588826": "No se pudo leer esta grabación. Vuelve a grabar.",
   "392ddd7038b5cc2b": "Preparando",
   "b40f317a248dc666": "Grabando",
@@ -3699,12 +3656,6 @@
   "65dacd78e64ee408": "Este navegador no puede decodificar la transmisión de este dispositivo (WebCodecs no disponible).",
   "d3136d981487784d": "Puede que tu DNS o tu firewall estén bloqueando T3 Connect. Prueba con otra red, como otra Wi-Fi o datos móviles.",
   "6fe2a1d2cdd2b639": "Puede que esté sobrecargado, en reposo o fuera de la red.",
-  "23b31ad724242aba": "Falló el procesamiento del micrófono.",
-  "3182dbc2c72aced2": "El mensaje de voz en directo no se confirmó a tiempo.",
-  "b9c4a61c74fe8aee": "No se pudo iniciar la voz en directo.",
-  "c9ec30b5bfb61340": "No se pudo guardar la grabación de voz en el borrador.",
-  "c73c0e4912474bf2": "No se pudo enviar el mensaje de voz en directo.",
-  "80bb2e12626ab76f": "La grabación se guardó como adjunto del borrador.",
   "94bf1f38fc8b649e": [["host"], " no confirmó el mensaje en 60 segundos."],
   "43f8b64a91308514": "URL de Git",
   "6e7f53f8debf9323": "URL",
@@ -3832,7 +3783,6 @@
   "0c2ec130fcde3ee4": [["host"], " envió una configuración del servidor incompatible."],
   "e64a058cde21bcdc": "Actualiza el cliente y el servidor a versiones compatibles.",
   "2682ac8c9cb59733": "Error al subir. Toca para reintentar.",
-  "7fe7519ff2e6ca4a": "Se agotó el tiempo de la subida",
   "e8e07f50232cd188": "0 bytes",
   "355422b3b11276a5": [["size"], " KB"],
   "afdd4f7405c2b82b": [["size"], " MB"],
@@ -6495,34 +6445,6 @@
   "ed16b7112186fcee": "Encontrados en tus agentes",
   "4d1ac47e59ac5c68": "Usa SSE, que T3 Code no admite.",
   "613fe02481d0de04": "Quitar servidor",
-<<<<<<< origin/main
-  "4b615738deb70c94": "Actualizar todo",
-  "6979c1e59fade2f9": "Fuentes de uso",
-  "0eedad2dfa1dc01a": "Aún no hay fuentes de uso",
-  "288a5def787413ae": "Editar fuente de uso",
-  "200b118f02777c45": "Añadir",
-  "cb36fd455e309749": "Servicio",
-  "7d8ffe2859155d11": "Personalizado",
-  "8061c2e4e7350182": "Tipo",
-  "a19bf0ca862f0ccf": "Lee un endpoint al que el entorno puede acceder.",
-  "09e179492ae4a838": "Muestra todas las cuentas que agrupa el hub.",
-  "29a6a6d521123af2": "Hub de CLIProxyAPI",
-  "2a942f0bc16dcc63": "Fuente de cuotas HTTP",
-  "3682b2421290743a": "Opcional",
-  "bc6f486ec0d07be1": "Token de portador (opcional)",
-  "31effb8eda96d61c": "Clave de gestión",
-  "cfff90c9d36d1c76": "Se guarda en el entorno y nunca se devuelve a la aplicación.",
-  "3dcf57e3fcd00594": ["¿Eliminar ", ["label"], "?"],
-  "b1e72850707db6d1": ["Se elimina su clave de API en ", ["environments"], ". Lo que escribe vuelve al modelo de generación de texto."],
-  "2440f2872d96a896": "Este generador de texto ya no existe.",
-  "d9aad1f3554fdba3": ["La conexión guardada y sus credenciales se eliminan de ", ["environments"], "."],
-  "0c99a61a1bb526cd": "Esta fuente de uso ya no existe.",
-  "4032b1d29a09a634": "Eliminar fuente de uso",
-  "bfe26ebd9eb97d4f": "Predeterminada",
-  "f0d321812ac7d718": "Quitando…",
-  "51de7858c12b0b21": "Conecta un entorno que tenga activado este generador de texto.",
-=======
->>>>>>> upstream/main
   "8459848bb2b3b3ec": "Comprobando tus servidores MCP…",
   "01d3bf21b276a7dc": "No se pudieron comprobar tus servidores MCP",
   "ab2634e4754978dc": "No hay servidores MCP",
@@ -6580,11 +6502,6 @@
   "1c86fec6cd534e04": ["Mover ", ["item"], " después"],
   "7a9aecbb0df4bf6b": ["Mover ", ["item"], " a ", ["line"]],
   "2c1b72057929c0eb": ["Quitar ", ["item"]],
-<<<<<<< origin/main
-  "c8c52fccfab3ed12": "Días de inactividad",
-=======
-  "bd1801b4c1402c9f": "Los valores predeterminados de resolución automática difieren",
->>>>>>> upstream/main
   "a39859173ceced06": "Agrupa los hilos activos y en seguimiento en la sección En curso. Vuelven arriba de la lista cuando te necesitan. Mientras esté activado, los hilos activos se ordenan por tiempo y no se pueden mover.",
   "3a260203f2c67208": "Los informes se envían al equipo de T3. Los que solicitas se te muestran primero en una tarjeta, con un resumen de los turnos recientes. Activa «Incluir la conversación» ahí para añadir los mensajes de los turnos de los que trata el informe.",
   "dd96626316161779": ["¿Descargar ", ["model"], "?"],
@@ -6837,8 +6754,10 @@
   "4ae5ac137a95b084": "No se pudo actualizar el objetivo",
   "8464aaadfb90bbfd": "Detener el trabajo en segundo plano",
   "21e816caa15266ba": "Pospuesto",
+  "26eefc67379c4b39": "Resuelto",
   "a94e98bb5f6ae323": "Reactivado tras posponer",
   "4a837115df4980bb": "Reactivando...",
+  "6f1c7414253a4eeb": "Quitando de resueltos...",
   "172c38e93cdcebc6": "Descartando...",
   "f65f3bee24798a3c": "No responde a Detener",
   "5274e0fdc6fa45c5": "Deteniendo…",
@@ -6992,9 +6911,6 @@
   "f7f2709e6c390635": "No se pudo cambiar de máquina",
   "432b9348e3be0d06": "El servidor no pudo preparar el triaje.",
   "d709f5b9ca38b7d9": "Enviando…",
-  "f1ca0209752d88b7": "Silenciado",
-  "2b97c3f95b4f0392": "Error en la llamada de voz",
-  "3c856a7a12746c4b": "Error en la voz en directo",
   "55122b5dbc32e6d1": "Falló la detección de proveedores.",
   "346e42415ac6d374": "No se muestra la salida anterior",
   "fcbb0fb807f28ffe": "Mostrar cuenta del proveedor",
@@ -7129,9 +7045,6 @@
   "af3f008d527296eb": "Detener la entrada de voz",
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
   "7b24d6356be51736": "Iniciar dictado",
-  "91270555d37e30f5": "Iniciar llamada de voz",
-  "5479be0be707a237": "Iniciar voz en directo",
-  "085b1f21602d0c62": "Colgar",
   "6cd19936ba9f9f89": "Reintentar dictado",
   "136e886dfbe5951a": "La grabadora de voz no está lista. Inténtalo de nuevo.",
   "8aa3e3ac3bbc5255": "Actualiza T3 Code para transcribir en un entorno.",
@@ -7264,11 +7177,6 @@
   "53d86c6c1d6bd54c": "Añádelo solo si el equipo muestra este código.",
   "ed5a32eddd489a9d": "Esperando a que el equipo se conecte",
   "60886391b6fa0380": "La clave de esta solicitud no coincide. Recházala.",
-<<<<<<< origin/main
-  "76d55f86413808ad": "Fondo con el color del grupo",
-=======
-  "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
->>>>>>> upstream/main
   "36cb362e5532a52c": "Desactivar la barra lateral simple",
   "2538540e3b2f58ed": "Activar la barra lateral simple",
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
@@ -7585,115 +7493,6 @@
   "0bbbf11cb77ddc50": [
     ["status", "select", { "completed": "Buscó herramientas de T3", "declined": "Se rechazó buscar herramientas de T3", "failed": "No se pudieron buscar herramientas de T3", "inProgress": "Buscando herramientas de T3", "other": "Buscando herramientas de T3", "stopped": "Se dejó de buscar herramientas de T3" }]
   ],
-  "9b7e541a53e21785": [["status", "select", { "completed": "Leyó una pull request", "declined": "Se rechazó leer una pull request", "failed": "No se pudo leer una pull request", "inProgress": "Leyendo una pull request", "other": "Leyendo una pull request", "stopped": "Se dejó de leer una pull request" }]],
-  "4cabceacf2d85167": [["status", "select", { "completed": "Listó pull requests", "declined": "Se rechazó listar pull requests", "failed": "No se pudieron listar las pull requests", "inProgress": "Listando pull requests", "other": "Listando pull requests", "stopped": "Se dejó de listar pull requests" }]],
-  "02eb7667dcb3668d": [["status", "select", { "completed": "Abrió una pull request", "declined": "Se rechazó abrir una pull request", "failed": "No se pudo abrir una pull request", "inProgress": "Abriendo una pull request", "other": "Abriendo una pull request", "stopped": "Se dejó de abrir una pull request" }]],
-  "420a16c86b9de959": [
-    ["status", "select", { "completed": "Actualizó una pull request", "declined": "Se rechazó actualizar una pull request", "failed": "No se pudo actualizar una pull request", "inProgress": "Actualizando una pull request", "other": "Actualizando una pull request", "stopped": "Se dejó de actualizar una pull request" }]
-  ],
-  "f5399cd769457a72": [
-    [
-      "status",
-      "select",
-      { "completed": "Respondió en una pull request", "declined": "Se rechazó responder en una pull request", "failed": "No se pudo responder en una pull request", "inProgress": "Respondiendo en una pull request", "other": "Respondiendo en una pull request", "stopped": "Se dejó de responder en una pull request" }
-    ]
-  ],
-  "2476ab7e3e2ff862": [
-    ["status", "select", { "completed": "Revisó una pull request", "declined": "Se rechazó revisar una pull request", "failed": "No se pudo revisar una pull request", "inProgress": "Revisando una pull request", "other": "Revisando una pull request", "stopped": "Se dejó de revisar una pull request" }]
-  ],
-  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Leyó registros de CI", "declined": "Se rechazó leer los registros de CI", "failed": "No se pudieron leer los registros de CI", "inProgress": "Leyendo registros de CI", "other": "Leyendo registros de CI", "stopped": "Se dejó de leer los registros de CI" }]],
-  "40527fc0b6dd4500": [["status", "select", { "completed": "Volvió a ejecutar CI", "declined": "Se rechazó volver a ejecutar CI", "failed": "No se pudo volver a ejecutar CI", "inProgress": "Volviendo a ejecutar CI", "other": "Volviendo a ejecutar CI", "stopped": "Se dejó de volver a ejecutar CI" }]],
-  "fe96da435ad76e35": [
-    ["status", "select", { "completed": "Fusionó una pull request", "declined": "Se rechazó fusionar una pull request", "failed": "No se pudo fusionar una pull request", "inProgress": "Fusionando una pull request", "other": "Fusionando una pull request", "stopped": "Se dejó de fusionar una pull request" }]
-  ],
-  "d0e07449e1c50984": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Usó ejecuciones de flujo de trabajo",
-        "declined": "Se rechazó usar ejecuciones de flujo de trabajo",
-        "failed": "No se pudieron usar ejecuciones de flujo de trabajo",
-        "inProgress": "Usando ejecuciones de flujo de trabajo",
-        "other": "Usando ejecuciones de flujo de trabajo",
-        "stopped": "Se dejó de usar ejecuciones de flujo de trabajo"
-      }
-    ]
-  ],
-  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Envió el resultado", "declined": "Se rechazó enviar el resultado", "failed": "No se pudo enviar el resultado", "inProgress": "Enviando el resultado", "other": "Enviando el resultado", "stopped": "Se dejó de enviar el resultado" }]],
-  "6651a8d80c5a4f60": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Pidió mover este hilo a otro entorno",
-        "declined": "Se rechazó pedir mover este hilo a otro entorno",
-        "failed": "No se pudo pedir mover este hilo a otro entorno",
-        "inProgress": "Pidiendo mover este hilo a otro entorno",
-        "other": "Pidiendo mover este hilo a otro entorno",
-        "stopped": "Se dejó de pedir mover este hilo a otro entorno"
-      }
-    ]
-  ],
-  "34200d88f3904691": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Configuró un widget de la pantalla de inicio",
-        "declined": "Se rechazó configurar un widget de la pantalla de inicio",
-        "failed": "No se pudo configurar un widget de la pantalla de inicio",
-        "inProgress": "Configurando un widget de la pantalla de inicio",
-        "other": "Configurando un widget de la pantalla de inicio",
-        "stopped": "Se dejó de configurar un widget de la pantalla de inicio"
-      }
-    ]
-  ],
-  "d9942401035785f8": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listó widgets de la pantalla de inicio",
-        "declined": "Se rechazó listar widgets de la pantalla de inicio",
-        "failed": "No se pudieron listar los widgets de la pantalla de inicio",
-        "inProgress": "Listando widgets de la pantalla de inicio",
-        "other": "Listando widgets de la pantalla de inicio",
-        "stopped": "Se dejó de listar widgets de la pantalla de inicio"
-      }
-    ]
-  ],
-  "7d81e12c573ee3cc": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Eliminó un widget de la pantalla de inicio",
-        "declined": "Se rechazó eliminar un widget de la pantalla de inicio",
-        "failed": "No se pudo eliminar un widget de la pantalla de inicio",
-        "inProgress": "Eliminando un widget de la pantalla de inicio",
-        "other": "Eliminando un widget de la pantalla de inicio",
-        "stopped": "Se dejó de eliminar un widget de la pantalla de inicio"
-      }
-    ]
-  ],
-  "6355539608a0cfee": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Importó un hilo de otro entorno",
-        "declined": "Se rechazó importar un hilo de otro entorno",
-        "failed": "No se pudo importar un hilo de otro entorno",
-        "inProgress": "Importando un hilo de otro entorno",
-        "other": "Importando un hilo de otro entorno",
-        "stopped": "Se dejó de importar un hilo de otro entorno"
-      }
-    ]
-  ],
-  "2869d245c9a96df1": [["status", "select", { "completed": "Habló en voz alta", "declined": "Se rechazó hablar en voz alta", "failed": "No se pudo hablar en voz alta", "inProgress": "Hablando en voz alta", "other": "Hablando en voz alta", "stopped": "Se dejó de hablar en voz alta" }]],
-  "b56819de748cab4f": [["status", "select", { "completed": "Leyó el panel", "declined": "Se rechazó leer el panel", "failed": "No se pudo leer el panel", "inProgress": "Leyendo el panel", "other": "Leyendo el panel", "stopped": "Se dejó de leer el panel" }]],
-  "061e95b96fbb3548": [["status", "select", { "completed": "Actualizó el panel", "declined": "Se rechazó actualizar el panel", "failed": "No se pudo actualizar el panel", "inProgress": "Actualizando el panel", "other": "Actualizando el panel", "stopped": "Se dejó de actualizar el panel" }]],
   "5743338afcf5b9ca": "Pide a un agente en T3 Code que cree un widget",
   "16c8e9fab922a117": "Este widget se eliminó",
   "78ec8705c8d14b46": "Actualizado {time}",
@@ -8497,11 +8296,6 @@
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
   "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
-<<<<<<< origin/main
-  "a3f19ba5f71bb931": "Quitar de resueltos",
-  "26eefc67379c4b39": "Resuelto",
-  "6f1c7414253a4eeb": "Quitando de resueltos..."
-=======
   "9d9d95c2f7fd242d": "El modelo de respaldo se usa cuando el proveedor del modelo se queda sin uso.",
   "c190142bc3ddfe92": "Modelo de respaldo",
   "08757251d5865381": "Cada prompt sugerido consume una petición extra de tu plan.",
@@ -8676,6 +8470,168 @@
   "9ccddfede1724878": "espacios en blanco",
   "e3b04ad131fd5924": "contraer archivos",
   "427c3fd406560dff": "daltonismo",
-  "3e97b85dbe7cd3ff": "revisión"
->>>>>>> upstream/main
+  "3e97b85dbe7cd3ff": "revisión",
+  "990bf87c57dceaf0": ["Esperándote en ", ["browser"], ": ", ["reason"]],
+  "b2aac709fba8e183": ["Usando ", ["browser"]],
+  "b0a959d075326d75": "Usar la vista previa integrada",
+  "77d16d33aab9e180": "El navegador que usa este hilo está desconectado.",
+  "b0cd94f0883e79c6": ["El agente quiere abrir ", ["origin"], " en ", ["browser"], "."],
+  "9bf24d5402b462ce": "Permitir",
+  "3fb87663d8f8e876": "Denegar",
+  "47b092ed6a1c487b": "Entorno predeterminado",
+  "1ad25441a030d246": "Preferir tu propio navegador",
+  "8c100161d174cd74": "Los agentes abren páginas en un navegador que hayas emparejado en lugar de la vista previa integrada, siempre que haya uno conectado.",
+  "ccd2d88e2ac218aa": "Voz de respuesta",
+  "711d4c7d02450111": ["¿Usar ", ["provider"], " para las respuestas?"],
+  "e7a12afd4c5cd9c7": ["El entorno al que llamas envía el texto de sus respuestas habladas a ", ["provider"], " con su propia cuenta."],
+  "1c3bdd30237fb964": "No se pudieron cargar las voces",
+  "9b985ab8b84cf9c6": "Voz",
+  "068cbcc98951153d": "Velocidad de la voz",
+  "8ad0cf5c2c5841ed": "Llamada de voz",
+  "31a0c69342a8935b": "Pausar el micrófono durante las respuestas",
+  "a394f0dbe6e6ca21": "Actívalo si el agente oye su propia voz.",
+  "6ba1e62fd81951e5": "Detener la voz",
+  "2d0019105202a2ef": "Activar micrófono",
+  "02de5fe382a52dae": "Silenciar",
+  "d6967a4f1b7c2297": "El modelo actual no admite audio",
+  "2ffd957ad1840f43": "No disponible en este momento",
+  "d7c2500eea49518d": "Entrada de voz",
+  "58c504154e01cd87": "Grabar un mensaje",
+  "11ca147c32d60cdb": "Voz en directo",
+  "270c85643c56ce8c": "Habla con manos libres, respuestas en texto",
+  "07ebfb077efe1aed": "Habla con manos libres, respuestas habladas",
+  "9a4423ba06c983dd": "Permite el acceso al micrófono en Ajustes para hablar con manos libres.",
+  "d761897c156e5ee3": "Escuchando tu voz",
+  "9b1e309276b40ec7": "El micrófono se detuvo. Inicia de nuevo para seguir hablando.",
+  "bb0a480d990e85d0": "Este hilo no está listo para enviar mensajes de voz.",
+  "f445534726ea70fb": "El asistente está hablando",
+  "a8abed5dbe61197a": "Preparando respuesta…",
+  "82116d8106a0f414": "Preparando llamada de voz…",
+  "aceb4d3d48163688": "Preparando voz en directo…",
+  "e5b6e1caa2b9b1c1": "Escuchando",
+  "b45ce8e3566c9edf": "Te oigo",
+  "5bd51ef3b0ec2e60": "Comprobando la pausa…",
+  "23b31ad724242aba": "Falló el procesamiento del micrófono.",
+  "3182dbc2c72aced2": "El mensaje de voz en directo no se confirmó a tiempo.",
+  "b9c4a61c74fe8aee": "No se pudo iniciar la voz en directo.",
+  "c9ec30b5bfb61340": "No se pudo guardar la grabación de voz en el borrador.",
+  "c73c0e4912474bf2": "No se pudo enviar el mensaje de voz en directo.",
+  "80bb2e12626ab76f": "La grabación se guardó como adjunto del borrador.",
+  "7fe7519ff2e6ca4a": "Se agotó el tiempo de la subida",
+  "bfe26ebd9eb97d4f": "Predeterminada",
+  "f1ca0209752d88b7": "Silenciado",
+  "2b97c3f95b4f0392": "Error en la llamada de voz",
+  "3c856a7a12746c4b": "Error en la voz en directo",
+  "91270555d37e30f5": "Iniciar llamada de voz",
+  "5479be0be707a237": "Iniciar voz en directo",
+  "085b1f21602d0c62": "Colgar",
+  "9b7e541a53e21785": [["status", "select", { "completed": "Leyó una pull request", "declined": "Se rechazó leer una pull request", "failed": "No se pudo leer una pull request", "inProgress": "Leyendo una pull request", "other": "Leyendo una pull request", "stopped": "Se dejó de leer una pull request" }]],
+  "4cabceacf2d85167": [["status", "select", { "completed": "Listó pull requests", "declined": "Se rechazó listar pull requests", "failed": "No se pudieron listar las pull requests", "inProgress": "Listando pull requests", "other": "Listando pull requests", "stopped": "Se dejó de listar pull requests" }]],
+  "02eb7667dcb3668d": [["status", "select", { "completed": "Abrió una pull request", "declined": "Se rechazó abrir una pull request", "failed": "No se pudo abrir una pull request", "inProgress": "Abriendo una pull request", "other": "Abriendo una pull request", "stopped": "Se dejó de abrir una pull request" }]],
+  "420a16c86b9de959": [
+    ["status", "select", { "completed": "Actualizó una pull request", "declined": "Se rechazó actualizar una pull request", "failed": "No se pudo actualizar una pull request", "inProgress": "Actualizando una pull request", "other": "Actualizando una pull request", "stopped": "Se dejó de actualizar una pull request" }]
+  ],
+  "f5399cd769457a72": [
+    [
+      "status",
+      "select",
+      { "completed": "Respondió en una pull request", "declined": "Se rechazó responder en una pull request", "failed": "No se pudo responder en una pull request", "inProgress": "Respondiendo en una pull request", "other": "Respondiendo en una pull request", "stopped": "Se dejó de responder en una pull request" }
+    ]
+  ],
+  "2476ab7e3e2ff862": [
+    ["status", "select", { "completed": "Revisó una pull request", "declined": "Se rechazó revisar una pull request", "failed": "No se pudo revisar una pull request", "inProgress": "Revisando una pull request", "other": "Revisando una pull request", "stopped": "Se dejó de revisar una pull request" }]
+  ],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Leyó registros de CI", "declined": "Se rechazó leer los registros de CI", "failed": "No se pudieron leer los registros de CI", "inProgress": "Leyendo registros de CI", "other": "Leyendo registros de CI", "stopped": "Se dejó de leer los registros de CI" }]],
+  "40527fc0b6dd4500": [["status", "select", { "completed": "Volvió a ejecutar CI", "declined": "Se rechazó volver a ejecutar CI", "failed": "No se pudo volver a ejecutar CI", "inProgress": "Volviendo a ejecutar CI", "other": "Volviendo a ejecutar CI", "stopped": "Se dejó de volver a ejecutar CI" }]],
+  "fe96da435ad76e35": [
+    ["status", "select", { "completed": "Fusionó una pull request", "declined": "Se rechazó fusionar una pull request", "failed": "No se pudo fusionar una pull request", "inProgress": "Fusionando una pull request", "other": "Fusionando una pull request", "stopped": "Se dejó de fusionar una pull request" }]
+  ],
+  "d0e07449e1c50984": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usó ejecuciones de flujo de trabajo",
+        "declined": "Se rechazó usar ejecuciones de flujo de trabajo",
+        "failed": "No se pudieron usar ejecuciones de flujo de trabajo",
+        "inProgress": "Usando ejecuciones de flujo de trabajo",
+        "other": "Usando ejecuciones de flujo de trabajo",
+        "stopped": "Se dejó de usar ejecuciones de flujo de trabajo"
+      }
+    ]
+  ],
+  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Envió el resultado", "declined": "Se rechazó enviar el resultado", "failed": "No se pudo enviar el resultado", "inProgress": "Enviando el resultado", "other": "Enviando el resultado", "stopped": "Se dejó de enviar el resultado" }]],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pidió mover este hilo a otro entorno",
+        "declined": "Se rechazó pedir mover este hilo a otro entorno",
+        "failed": "No se pudo pedir mover este hilo a otro entorno",
+        "inProgress": "Pidiendo mover este hilo a otro entorno",
+        "other": "Pidiendo mover este hilo a otro entorno",
+        "stopped": "Se dejó de pedir mover este hilo a otro entorno"
+      }
+    ]
+  ],
+  "34200d88f3904691": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Configuró un widget de la pantalla de inicio",
+        "declined": "Se rechazó configurar un widget de la pantalla de inicio",
+        "failed": "No se pudo configurar un widget de la pantalla de inicio",
+        "inProgress": "Configurando un widget de la pantalla de inicio",
+        "other": "Configurando un widget de la pantalla de inicio",
+        "stopped": "Se dejó de configurar un widget de la pantalla de inicio"
+      }
+    ]
+  ],
+  "d9942401035785f8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listó widgets de la pantalla de inicio",
+        "declined": "Se rechazó listar widgets de la pantalla de inicio",
+        "failed": "No se pudieron listar los widgets de la pantalla de inicio",
+        "inProgress": "Listando widgets de la pantalla de inicio",
+        "other": "Listando widgets de la pantalla de inicio",
+        "stopped": "Se dejó de listar widgets de la pantalla de inicio"
+      }
+    ]
+  ],
+  "7d81e12c573ee3cc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eliminó un widget de la pantalla de inicio",
+        "declined": "Se rechazó eliminar un widget de la pantalla de inicio",
+        "failed": "No se pudo eliminar un widget de la pantalla de inicio",
+        "inProgress": "Eliminando un widget de la pantalla de inicio",
+        "other": "Eliminando un widget de la pantalla de inicio",
+        "stopped": "Se dejó de eliminar un widget de la pantalla de inicio"
+      }
+    ]
+  ],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Importó un hilo de otro entorno",
+        "declined": "Se rechazó importar un hilo de otro entorno",
+        "failed": "No se pudo importar un hilo de otro entorno",
+        "inProgress": "Importando un hilo de otro entorno",
+        "other": "Importando un hilo de otro entorno",
+        "stopped": "Se dejó de importar un hilo de otro entorno"
+      }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "Habló en voz alta", "declined": "Se rechazó hablar en voz alta", "failed": "No se pudo hablar en voz alta", "inProgress": "Hablando en voz alta", "other": "Hablando en voz alta", "stopped": "Se dejó de hablar en voz alta" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "Leyó el panel", "declined": "Se rechazó leer el panel", "failed": "No se pudo leer el panel", "inProgress": "Leyendo el panel", "other": "Leyendo el panel", "stopped": "Se dejó de leer el panel" }]],
+  "061e95b96fbb3548": [["status", "select", { "completed": "Actualizó el panel", "declined": "Se rechazó actualizar el panel", "failed": "No se pudo actualizar el panel", "inProgress": "Actualizando el panel", "other": "Actualizando el panel", "stopped": "Se dejó de actualizar el panel" }]]
 }

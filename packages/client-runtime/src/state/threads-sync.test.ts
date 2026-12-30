@@ -69,13 +69,7 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
-<<<<<<< origin/main
-import {
-  THREAD_SNAPSHOT_IDLE_MAX_ENTRIES,
-  THREAD_SNAPSHOT_IDLE_TTL_MS,
-} from "./threadRetention.ts";
-=======
->>>>>>> upstream/main
+import { THREAD_SNAPSHOT_IDLE_MAX_ENTRIES } from "./threadRetention.ts";
 import { resolveThreadSyncPhase } from "./threadState.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -2246,7 +2240,6 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-<<<<<<< origin/main
   it.effect("saves finished threads' pages only for the environment the user is looking at", () =>
     Effect.gen(function* () {
       let away = false;
@@ -2296,10 +2289,7 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("saves a finished thread's latest page only while nothing holds the thread", () =>
-=======
   it.effect("saves a finished thread's latest page unless someone is reading the thread", () =>
->>>>>>> upstream/main
     Effect.gen(function* () {
       const latestPage: ThreadSnapshotLoadResult = {
         _tag: "present",
@@ -2312,20 +2302,16 @@ describe("EnvironmentThreads", () => {
         },
         history: { historyCursor: "opaque-cursor", hasMoreHistory: true },
       };
-<<<<<<< origin/main
       let viewed: string = TARGET.environmentId;
       registerScreenUse({ viewedEnvironmentId: () => viewed });
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
       );
-      const harness = yield* makeHarness({ socketSnapshots: true, httpSnapshot: latestPage });
-=======
       const harness = yield* makeHarness({
         cached: BASE_PROJECTION,
         socketSnapshots: true,
         httpSnapshot: latestPage,
       });
->>>>>>> upstream/main
       yield* awaitSubscriptionCount(harness, 1);
       const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
       const threads = yield* harness.threads;

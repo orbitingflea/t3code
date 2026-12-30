@@ -3906,8 +3906,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-<<<<<<< origin/main
-=======
   it.effect(
     "restores same-repository upstream tracking after local PR checkout without a remote ref",
     () =>
@@ -3966,8 +3964,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         );
       }),
   );
-
->>>>>>> upstream/main
   it.effect("prepares a worktree from the head branch when the host has no pull ref", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

@@ -2136,7 +2136,6 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
   );
 });
 
-<<<<<<< origin/main
 const reportAfterNestedWork = (action: "complete" | "cancel" | "queued") => {
   let jobOwner: ThreadId;
   const jobs: Array<OrchestrationV2PendingBackgroundTask> = [];
@@ -2290,7 +2289,8 @@ const reportAfterNestedWork = (action: "complete" | "cancel" | "queued") => {
 it.effect.each(["complete", "cancel", "queued"] as const)(
   "a delegated task reports to its parent once after nested work ($0)",
   reportAfterNestedWork,
-=======
+);
+
 it.effect("startup recovery records an awaited dynamic_tool monitor once and keeps its wait", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -2406,5 +2406,4 @@ it.effect("startup recovery records an awaited dynamic_tool monitor once and kee
       `;
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
   }).pipe(Effect.provide(layerRecoveryTest)),
->>>>>>> upstream/main
 );

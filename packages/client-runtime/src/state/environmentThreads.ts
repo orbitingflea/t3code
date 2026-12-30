@@ -377,19 +377,14 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     Effect.timeoutOption(BACKGROUND_SAVE_SESSION_WAIT),
     Effect.map((waited) => Option.flatten(Option.flatten(waited))),
   );
-<<<<<<< origin/main
   if (Option.isNone(session)) return;
-=======
-  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(session) || Option.isNone(prepared) || !unread()) return;
->>>>>>> upstream/main
   const config = yield* Effect.option(session.value.initialConfig);
   // A server that does not page snapshots would answer with the whole thread.
   if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
   // The user can leave the environment during these waits, or while other saves ran first.
   yield* awaitEnvironmentViewed(supervisor.target.environmentId);
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(prepared) || !unheld()) return;
+  if (Option.isNone(prepared) || !unread()) return;
   const result = yield* services.snapshotLoader.load(
     prepared.value,
     threadId,
@@ -2075,16 +2070,13 @@ const make = Effect.gen(function* () {
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
-<<<<<<< origin/main
   const activeStateCounts = new Map<string, number>();
   // Effect's RcMap capacity rejects new keys instead of evicting, so track idle keys in LRU order.
   const idleResumeKeys = new Set<string>();
-=======
   // Each sync's end, saving on the way out included. A thread can reopen before the last one ends.
   const activeSyncs = new Map<string, Set<Deferred.Deferred<void>>>();
   // Threads whose latest page is loading. A deletion takes its thread out, which drops the page.
   const loadingPages = new Set<string>();
->>>>>>> upstream/main
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2129,11 +2121,7 @@ const make = Effect.gen(function* () {
     Stream.runForEach((environmentId) =>
       Effect.sync(() => {
         for (const [key, cache] of activeResumes.get(environmentId) ?? []) {
-<<<<<<< origin/main
-          if (activeStateCounts.has(key)) continue;
-=======
-          if (activeSyncs.has(key)) continue;
->>>>>>> upstream/main
+          if (activeStateCounts.has(key) || activeSyncs.has(key)) continue;
           cache.snapshot = undefined;
           cache.owner = undefined;
         }
@@ -2174,8 +2162,6 @@ const make = Effect.gen(function* () {
         resume.snapshot = undefined;
         resume.owner = undefined;
       }
-<<<<<<< origin/main
-=======
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const ended = Deferred.makeUnsafe<void>();
@@ -2189,7 +2175,6 @@ const make = Effect.gen(function* () {
           return Deferred.succeed(ended, undefined);
         },
       );
->>>>>>> upstream/main
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE

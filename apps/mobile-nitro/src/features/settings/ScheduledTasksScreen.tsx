@@ -935,13 +935,8 @@ function ScheduledTaskEditor(props: {
           <ValueRow
             label={m(msg("Runs on"))}
             value={environmentLabel}
-<<<<<<< origin/main
-            chevron="down"
-            disabled={task !== null || saving || saved || !canMoveDraft}
-=======
             chevron="menu"
-            disabled={task !== null || saving || !canMoveDraft}
->>>>>>> upstream/main
+            disabled={task !== null || saving || saved || !canMoveDraft}
             menu={
               task !== null || saving || saved || !canMoveDraft ? undefined : (
                 <MenuOverlay

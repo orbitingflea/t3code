@@ -29,6 +29,7 @@ import {
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
   selectionClipRects,
+  type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -62,7 +63,7 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft" | "releaseX"
+      "bounds" | "selection" | "anchorLeft" | "release"
     >;
     sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
   } | null>(null);
@@ -124,16 +125,12 @@ export function AssistantSelectionToolbar({
     const measured = toolbar.getBoundingClientRect();
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-<<<<<<< origin/main
       release: selection.placement.release ?? null,
       allowOutsideBounds: true,
       size: {
         width: Math.ceil(measured.width) || toolbar.offsetWidth,
         height: Math.ceil(measured.height) || toolbar.offsetHeight,
       },
-=======
-      size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
->>>>>>> upstream/main
       viewport,
     });
     toolbar.style.left = `${position.x}px`;
@@ -149,7 +146,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (releaseX: number | null) => {
+    const update = (release: SelectionPoint | null) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -216,7 +213,7 @@ export function AssistantSelectionToolbar({
           ]),
           // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
-          releaseX,
+          release,
         },
       });
     };

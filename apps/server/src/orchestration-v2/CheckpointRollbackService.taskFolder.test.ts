@@ -795,7 +795,6 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
   ),
 );
 
-<<<<<<< origin/main
 it.live("fails before rolling back the provider when a restore target ref is missing", () =>
   withThread({ projectIsRepository: true }, (thread) =>
     Effect.gen(function* () {
@@ -829,7 +828,11 @@ it.live("fails before rolling back the provider when a restore target ref is mis
         ]),
         ["2", "2", "2"],
       );
-=======
+      assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
+    }),
+  ),
+);
+
 it.live("a plain worktree's rewind names a submodule whose snapshot was refused", () =>
   withThread({ projectIsRepository: true, submodule: true }, (thread) =>
     Effect.gen(function* () {
@@ -950,7 +953,6 @@ it.live("a plain worktree's rewind is refused while a submodule it would restore
       yield* thread.rewind(1).pipe(Effect.flip);
 
       assert.deepEqual(yield* Effect.forEach(files, read), ["2", "2"]);
->>>>>>> upstream/main
       assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
     }),
   ),

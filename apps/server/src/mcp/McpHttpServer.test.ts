@@ -485,7 +485,6 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
   ).pipe(Effect.provide(layerTest)),
 );
 
-<<<<<<< origin/main
 const layerExternalTest = McpHttpServer.layerPreviewToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(
@@ -502,14 +501,10 @@ const layerExternalTest = McpHttpServer.layerPreviewToolkit.pipe(
 );
 
 it.effect("a browser that withholds the picture still answers with what it read", () =>
-=======
-it.effect("saves a screenshot from a host that returns only its URL and pixels", () =>
->>>>>>> upstream/main
   Effect.scoped(
     Effect.gen(function* () {
       const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
       const connected = yield* Deferred.make<void>();
-<<<<<<< origin/main
       const clientId = "mcp-withheld-client";
       const events = yield* broker.connect(
         { clientId, environmentId },
@@ -555,7 +550,13 @@ it.effect("saves a screenshot from a host that returns only its URL and pixels",
       });
     }),
   ).pipe(Effect.provide(layerExternalTest)),
-=======
+);
+
+it.effect("saves a screenshot from a host that returns only its URL and pixels", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
       const png =
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
       const events = yield* broker.connect({ clientId: "mcp-save-only-client", environmentId });
@@ -585,7 +586,6 @@ it.effect("saves a screenshot from a host that returns only its URL and pixels",
       expect(Buffer.from(saved).toString("base64")).toBe(png);
     }),
   ).pipe(Effect.provide(layerTest)),
->>>>>>> upstream/main
 );
 
 it.effect("keeps screenshot results only for provider instances that recover them", () =>

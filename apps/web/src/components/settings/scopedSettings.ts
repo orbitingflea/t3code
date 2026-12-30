@@ -25,11 +25,6 @@ import {
   clearProjectSettingsOverrides,
   type ProjectSettingSource,
   resolveProjectSettings,
-<<<<<<< origin/main
-  resolveWorktreeCleanup,
-=======
-  type ProjectSettingSource,
->>>>>>> upstream/main
 } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
@@ -235,24 +230,8 @@ export const narrowSettingsScope = (
   ),
 });
 
-<<<<<<< origin/main
-export function scopedSettingsAreMixed(
-  targets: readonly Pick<ScopedSettingsTarget, "settings">[],
-  keys: readonly (keyof ServerSettings)[],
-): boolean {
-  const first = targets[0];
-  return (
-    first !== undefined &&
-    targets.some((candidate) =>
-      keys.some((key) => !Equal.equals(first.settings[key], candidate.settings[key])),
-    )
-  );
-}
-
 export { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 
-=======
->>>>>>> upstream/main
 export type ScopedSettingSource = ProjectSettingSource | "mixed";
 
 export function scopedSettingsSource(

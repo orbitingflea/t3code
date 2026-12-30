@@ -28,11 +28,8 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-<<<<<<< origin/main
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
-=======
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
->>>>>>> upstream/main
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -77,42 +74,6 @@ export function SettingsLabsRouteScreen() {
             onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
           />
         )}
-<<<<<<< origin/main
-        <View className="gap-3">
-          <SettingsSection title={gt`Sidebar`}>
-            <SettingsSwitchRow
-              icon="folder"
-              label={gt`Boring sidebar (group by project)`}
-              value={boringSidebarEnabled}
-              onValueChange={(value) => {
-                void savePreferences({ boringSidebarEnabled: value });
-              }}
-            />
-            <SettingsSwitchRow
-              icon="paintbrush"
-              label={gt`Group color background`}
-              value={preferences.value.sidebarThreadGroupTint === true}
-              onValueChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
-            />
-          </SettingsSection>
-          <Text className="px-2 text-sm text-foreground-muted">
-            {AUTO_HIDE_COPY.boringSidebarDescription}
-          </Text>
-        </View>
-        <View className="gap-3">
-          <SettingsSection title={gt`Chat`}>
-            <SettingsSwitchRow
-              icon="text.bubble"
-              label={gt`Fold background updates`}
-              value={preferences.value.foldBackgroundUpdates === true}
-              onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
-            />
-          </SettingsSection>
-          <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
-          </Text>
-        </View>
-=======
         {/* First, so opening Labs with the search phrase shows it without scrolling. */}
         {hiddenSettingsVisible(hiddenSettings) ? (
           <View className="gap-3">
@@ -136,7 +97,6 @@ export function SettingsLabsRouteScreen() {
             )}
           </View>
         ) : null}
->>>>>>> upstream/main
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
@@ -290,25 +250,7 @@ export function AutoSettleSettingsRows(props: {
           )}
         </SettingsSection>
       ) : null}
-<<<<<<< origin/main
-      <SettingsSection title={AUTO_HIDE_COPY.section}>
-        <SettingsSwitchRow
-          icon="arrow.triangle.branch"
-          label={AUTO_HIDE_COPY.merged}
-          value={referenceSettings.sidebarAutoSettleOnMerge}
-          disabled={disabledFor("sidebarAutoSettleOnMerge")}
-          onValueChange={(value) => writeToAll({ sidebarAutoSettleOnMerge: value })}
-        />
-        <SettingsSwitchRow
-          icon="clock"
-          label={AUTO_HIDE_COPY.inactive}
-          value={afterDays !== null}
-          disabled={disabledFor("sidebarAutoSettleAfterDays")}
-          onValueChange={(value) =>
-            writeToAll({ sidebarAutoSettleAfterDays: value ? AUTO_SETTLE_DEFAULT_DAYS : null })
-          }
-=======
-      <SettingsSection separated title={gt`Auto-settle`}>
+      <SettingsSection separated title={AUTO_HIDE_COPY.section}>
         {switchRow(
           "sidebarAutoSettleOnMerge",
           PullRequestGlyph.merged,
@@ -330,7 +272,6 @@ export function AutoSettleSettingsRows(props: {
           }}
           saving={false}
           onChange={(on) => writeToAll({ sidebarAutoSettleAfterDays: on ? afterDays : null })}
->>>>>>> upstream/main
         />
         {settlesInactive ? (
           <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
@@ -415,7 +356,7 @@ export function SidebarSettings() {
         />
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
-        {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+        {AUTO_HIDE_COPY.boringSidebarDescription}
       </Text>
     </View>
   );

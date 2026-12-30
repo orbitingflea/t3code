@@ -20,14 +20,9 @@ export interface FileTreeDragMentionHost {
 export interface FileTreeDragMentionController {
   isDragInProgress(): boolean;
   handleSelectionChange(selectedPaths: ReadonlyArray<string>): void;
-<<<<<<< origin/main
   /** Returns the tree path of the row under the pointer, or null when the drag is not a row's. */
   handleDragStart(event: FileTreeDragStartEvent): string | null;
-  handleDragEnd(deselect: (treePath: string) => void): void;
-=======
-  handleDragStart(event: FileTreeDragStartEvent): void;
   handleDragEnd(deselect: (treePath: string) => void, select: (treePath: string) => void): void;
->>>>>>> upstream/main
 }
 
 const itemPathOf = (node: unknown): string | null => {

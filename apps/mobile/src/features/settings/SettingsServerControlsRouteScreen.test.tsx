@@ -268,11 +268,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
     const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-<<<<<<< origin/main
-      (button) => button.textContent === "Auto-hide merged threads",
-=======
       (button) => button.textContent === "Merged threads",
->>>>>>> upstream/main
     )!;
     expect(autoSettle.disabled).toBe(true);
   });

@@ -9644,9 +9644,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-<<<<<<< origin/main
-    it.effect.each(["aliased-nested"] as const)(
-=======
     // `> NUL` in a POSIX shell on Windows creates a real file that Git cannot open.
     it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
       "lists and commits the other files when folders hold a file named NUL",
@@ -9696,8 +9693,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.each(["root", "aliased-nested"] as const)(
->>>>>>> upstream/main
+    it.effect.each(["aliased-nested"] as const)(
       "prepares selected files without staging and commits only those files from %s",
       (location) =>
         Effect.gen(function* () {

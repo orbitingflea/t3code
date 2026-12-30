@@ -2195,12 +2195,8 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
       isWhole ? source : { ...source, render: (respell) => part(first, last, respell) },
       (html) => html,
     );
-<<<<<<< origin/main
   const nextWalk = walks(text, options, source.options);
-=======
-  const nextWalk = walks(markdown, options, source.options);
   const searchOptions: WordsHastOptions = { ...options, mathSearch: true };
->>>>>>> upstream/main
   let searchTexts: ReadonlyMap<string, string> | undefined;
   const contentOf = (first: number, last: number, mathSearch: boolean) => {
     const baseWalk = nextWalk();

@@ -21,11 +21,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
-<<<<<<< origin/main
-import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
-=======
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
->>>>>>> upstream/main
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";

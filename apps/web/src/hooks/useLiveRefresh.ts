@@ -1,11 +1,7 @@
 import { useEffect, useEffectEvent, useId } from "react";
 
-<<<<<<< origin/main
 import { isPageInView, subscribeInteraction, subscribePageInView } from "../lib/documentActivity";
-=======
-import { isPageInView, subscribePageInView } from "../lib/documentActivity";
 import { useOwnerWindow } from "../lib/ownerWindow";
->>>>>>> upstream/main
 
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
@@ -53,32 +49,21 @@ const lastRefreshedAtByView = new Map<string, number>();
 let lastInteractedAt = 0;
 export const isUserIdle = () => Date.now() - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS;
 const interactionWatchers = new Set<() => void>();
-<<<<<<< origin/main
 let stopNotingInteraction = () => {};
-=======
 const interactionDocumentRefs = new WeakMap<Document, number>();
 const INTERACTION_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
->>>>>>> upstream/main
 const noteInteraction = () => {
   const wasIdle = isUserIdle();
   lastInteractedAt = Date.now();
   if (wasIdle) for (const resume of interactionWatchers) resume();
 };
 
-<<<<<<< origin/main
-/** Calls `resume` when the user is back after being idle. */
-export function watchInteraction(resume: () => void): () => void {
-  if (interactionWatchers.size === 0) {
-    lastInteractedAt = Date.now();
-    stopNotingInteraction = subscribeInteraction(noteInteraction);
-=======
 function listenForInteraction(doc: Document): () => void {
   const count = interactionDocumentRefs.get(doc) ?? 0;
   if (count === 0) {
     for (const event of INTERACTION_EVENTS) {
       doc.addEventListener(event, noteInteraction, { passive: true });
     }
->>>>>>> upstream/main
   }
   interactionDocumentRefs.set(doc, count + 1);
   return () => {
@@ -94,18 +79,19 @@ function listenForInteraction(doc: Document): () => void {
   };
 }
 
-function watchInteraction(doc: Document, resume: () => void): () => void {
-  if (interactionWatchers.size === 0) lastInteractedAt = Date.now();
-  // A pop-out stays in view beside the main window, so work in either one counts.
-  const stopListening = [...new Set([document, doc])].map(listenForInteraction);
+/** Calls `resume` when the user is back after being idle. */
+export function watchInteraction(resume: () => void, doc?: Document): () => void {
+  if (interactionWatchers.size === 0) {
+    lastInteractedAt = Date.now();
+    stopNotingInteraction = subscribeInteraction(noteInteraction);
+  }
+  const stopExtraDoc =
+    doc !== undefined && doc !== document ? listenForInteraction(doc) : undefined;
   interactionWatchers.add(resume);
   return () => {
     interactionWatchers.delete(resume);
-<<<<<<< origin/main
+    stopExtraDoc?.();
     if (interactionWatchers.size === 0) stopNotingInteraction();
-=======
-    for (const stop of stopListening) stop();
->>>>>>> upstream/main
   };
 }
 
@@ -174,10 +160,10 @@ export function useLiveRefresh(
       syncTimer();
     };
 
-    const stopWatchingInteraction = watchInteraction(view.document, () => {
+    const stopWatchingInteraction = watchInteraction(() => {
       onArrival();
       syncTimer();
-    });
+    }, view.document);
     if (refreshOnShow) {
       const now = Date.now();
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
