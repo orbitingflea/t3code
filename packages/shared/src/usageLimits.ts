@@ -257,6 +257,7 @@ export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
     readonly entry: { readonly target: { readonly label: string } };
+    readonly connection?: { readonly phase: string } | undefined;
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
@@ -377,6 +378,39 @@ export const hubRowKey = (
   source: UsageLimitSourceSnapshot,
   account: UsageLimitSourceAccount,
 ) => resolveKey(account) ?? hubAccountKey(hubIdentity(environmentId, source), account);
+
+const isDisconnected = (presentation: {
+  readonly connection?: { readonly phase: string } | undefined;
+}) => presentation.connection !== undefined && presentation.connection.phase !== "connected";
+
+export type LimitSourcePresentations = ReadonlyMap<
+  EnvironmentId,
+  {
+    readonly connection?: { readonly phase: string } | undefined;
+    readonly serverConfig: {
+      readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
+    } | null;
+  }
+>;
+
+/**
+ * Selects the sources to read and report on. One connected source that reads a whole pool answers
+ * for it, so every other source of that pool is left out. The lowest environment id speaks, as
+ * callers order environments differently.
+ */
+export function limitSourceFilter(presentations: LimitSourcePresentations) {
+  const speakers = new Map<string, UsageLimitSourceSnapshot>();
+  for (const [, presentation] of [...presentations].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (isDisconnected(presentation)) continue;
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.poolId && source.coversWholePool && !speakers.has(source.poolId)) {
+        speakers.set(source.poolId, source);
+      }
+    }
+  }
+  return (source: UsageLimitSourceSnapshot | undefined): boolean =>
+    !source?.poolId || (speakers.get(source.poolId) ?? source) === source;
+}
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 export function hubIdentity(
@@ -544,8 +578,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   }
   const labelEnvironment = presentations.size > 1;
   const hubOverlay = createHubAccountOverlay();
+  const isSelected = limitSourceFilter(presentations);
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
       const sourceLabel = labelEnvironment
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
@@ -589,6 +625,7 @@ function unshownFailedHubAccounts(
   presentations: LimitPresentations,
 ): ReadonlyMap<UsageLimitSourceAccount, string> {
   const resolveKey = limitAccountKeyResolver(presentations);
+  const isSelected = limitSourceFilter(presentations);
   const shownRows = new Set<string>();
   for (const [environmentId, presentation] of presentations) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
@@ -597,6 +634,7 @@ function unshownFailedHubAccounts(
       }
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) === null) {
           shownRows.add(hubRowKey(resolveKey, environmentId, source, account));
@@ -607,6 +645,7 @@ function unshownFailedHubAccounts(
   const failed = new Map<UsageLimitSourceAccount, string>();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
       for (const account of source.accounts) {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") continue;
         const row = hubRowKey(resolveKey, environmentId, source, account);
@@ -1044,17 +1083,19 @@ export function limitsNotice(
 export function collectLimitNotices(
   presentations: LimitPresentations,
   copy: LimitNoticeCopy = DEFAULT_LIMIT_NOTICE_COPY,
+  isVisible: (driver: ServerProvider["driver"]) => boolean = () => true,
 ): readonly string[] {
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
   const notices = new Set<string>();
   // A failed hub read needs no notice when another report already shows the account's row.
   const failedAccounts = unshownFailedHubAccounts(presentations);
+  const isSelected = limitSourceFilter(presentations);
   for (const presentation of presentations.values()) {
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
-      if (limits?.usageAccessDenied) continue;
+      if (limits?.usageAccessDenied || !isVisible(provider.driver)) continue;
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
         limits?.unavailable?.reason === "unsupported" &&
@@ -1068,6 +1109,10 @@ export function collectLimitNotices(
       if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
+      if (source.accounts.length > 0 && !source.accounts.some(({ driver }) => isVisible(driver))) {
+        continue;
+      }
       if (source.error) {
         notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
       } else if (source.accounts.length === 0 && source.unreadProviders?.length) {
@@ -1078,14 +1123,15 @@ export function collectLimitNotices(
           ),
         );
       } else if (
+        !(source.poolId && isDisconnected(presentation)) &&
         (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
-        0
+          0
       ) {
         notices.add(copy.noAccountsReported(label(environmentLabel, source.label)));
       }
       for (const account of source.accounts) {
         const name = failedAccounts.get(account);
-        if (name === undefined) continue;
+        if (name === undefined || !isVisible(account.driver)) continue;
         const notice = limitsNotice(account.usageLimits, copy);
         notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
       }

@@ -7,7 +7,7 @@ import {
   type QuotaForecastBudgetSnapshot,
 } from "@t3tools/contracts/fork/quotaForecast";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
-import { hubIdentity } from "@t3tools/shared/usageLimits";
+import { hubIdentity, limitSourceFilter } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -110,14 +110,16 @@ export function poolSourceIdentity(
 }
 
 export function environmentPoolSourceIds(
-  presentation: EnvironmentPresentationWithProviders,
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+  environmentId: EnvironmentId,
   driver?: string,
 ): ReadonlyArray<UsageLimitSourceSnapshot["id"]> {
-  const { serverConfig } = presentation;
-  if (serverConfig === null) return [];
+  const serverConfig = presentations.get(environmentId)?.serverConfig;
+  if (!serverConfig) return [];
+  const isSelected = limitSourceFilter(presentations);
   const ids = new Set<UsageLimitSourceSnapshot["id"]>();
   for (const source of serverConfig.usageLimitSources ?? []) {
-    if (source.kind === "pool" && poolSourceMatchesDriver(source, driver)) {
+    if (source.kind === "pool" && isSelected(source) && poolSourceMatchesDriver(source, driver)) {
       ids.add(source.id);
     }
   }
@@ -125,7 +127,7 @@ export function environmentPoolSourceIds(
     if (!config.enabled || config.kind !== "pool") continue;
     const sourceId = id as UsageLimitSourceSnapshot["id"];
     const snapshot = serverConfig.usageLimitSources?.find((source) => source.id === sourceId);
-    if (poolSourceMatchesDriver(snapshot, driver)) {
+    if (isSelected(snapshot) && poolSourceMatchesDriver(snapshot, driver)) {
       ids.add(sourceId);
     }
   }
@@ -183,7 +185,10 @@ export function createQuotaForecastQueries<R, ER>(
       readonly driver?: string | undefined;
     };
     return Atom.make((get): ReadonlyArray<QuotaForecastHistoryResultEntry> => {
-      const presentations = get(presentationsAtom);
+      const asked = new Set([...parsed.environmentIds, ...parsed.fallbackEnvironmentIds]);
+      const presentations = new Map(
+        [...get(presentationsAtom)].filter(([environmentId]) => asked.has(environmentId)),
+      );
       const primary = parsed.environmentIds.map((environmentId) => ({
         environmentId,
         result: get(historyAtom(presentations, environmentId, parsed.input)),
@@ -194,14 +199,11 @@ export function createQuotaForecastQueries<R, ER>(
       const missingHubs = new Set<string>();
       let needsOpaqueFallback = false;
 
-      const expectedHubsFor = (environmentId: EnvironmentId): ReadonlyArray<string> => {
-        const presentation = presentations.get(environmentId);
-        return presentation
-          ? environmentPoolSourceIds(presentation, parsed.driver).map(
-              (sourceId) => poolSourceIdentity(environmentId, presentation, sourceId).identity,
-            )
-          : [];
-      };
+      const expectedHubsFor = (environmentId: EnvironmentId): ReadonlyArray<string> =>
+        environmentPoolSourceIds(presentations, environmentId, parsed.driver).map(
+          (sourceId) =>
+            poolSourceIdentity(environmentId, presentations.get(environmentId), sourceId).identity,
+        );
 
       for (const { environmentId, result } of primary) {
         const presentation = presentations.get(environmentId);
@@ -319,7 +321,12 @@ export function createQuotaForecastQueries<R, ER>(
       },
       get,
     ) => {
-      if (target.environmentId === null) return;
+      if (
+        target.environmentId === null ||
+        environmentPoolSourceIds(target.presentations, target.environmentId).length === 0
+      ) {
+        return;
+      }
       for (const input of trackedHistoryInputs.values()) {
         get.refresh(historyAtom(target.presentations, target.environmentId, input));
       }

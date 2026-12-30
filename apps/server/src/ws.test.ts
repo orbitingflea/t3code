@@ -2336,6 +2336,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         snapshotFor("/b", "2026-10-25T00:00:00.000Z"),
       ],
     });
+    let sourceRefreshes = 0;
     let scansCwd = true;
     let registryProviders: ReadonlyArray<ServerProvider> = [provider];
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
@@ -2371,7 +2372,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         UsageLimitSources.UsageLimitSources.of({
           current: Effect.succeed([]),
           streamChanges: Stream.make([]),
-          refresh: Effect.void,
+          refresh: Effect.sync(() => void sourceRefreshes++),
           consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
         }),
       ),
@@ -2594,6 +2595,19 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       headers: Headers.empty,
     });
     assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+
+    for (const skipLimitSources of [true, false]) {
+      sourceRefreshes = 0;
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId(`refresh-limits-${skipLimitSources}`),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload: { limitsOnly: true, skipLimitSources },
+        headers: Headers.empty,
+      });
+      yield* Queue.take(responses);
+      assert.equal(sourceRefreshes, skipLimitSources ? 0 : 1);
+    }
 
     // The cwd snapshot brings the lists the digest stands for, under the same digest.
     yield* server.write(0, {

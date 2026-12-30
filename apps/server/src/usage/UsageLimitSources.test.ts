@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { AuthSessionId, EnvironmentId, RpcClientId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -36,6 +37,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
@@ -63,7 +65,9 @@ const layerUsageTestEnv = (
     layerBackgroundPolicy,
     secretResolver,
     Layer.succeed(HttpClient.HttpClient, httpClient),
-    NodeCrypto.layer,
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-usage-limit-sources-" }).pipe(
+      Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+    ),
   ).pipe(Layer.provideMerge(ServerSettings.layerTest(overrides)));
 
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>

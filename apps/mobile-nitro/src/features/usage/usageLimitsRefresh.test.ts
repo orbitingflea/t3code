@@ -59,8 +59,8 @@ it("keeps a newer environment failure when an older refresh finishes", async () 
     environmentId === a ? pending.promise : Promise.resolve(failure),
   );
   failures([a, b]);
-  const first = refreshEnvironmentLimits(registry, a);
-  await refreshEnvironmentLimits(registry, b, { automatic: true });
+  const first = refreshEnvironmentLimits(registry, new Map(), a);
+  await refreshEnvironmentLimits(registry, new Map(), b, { automatic: true });
   expect(failures([a, b])).toEqual([b]);
   pending.resolve(success);
   await first;
@@ -82,12 +82,12 @@ it("does not let an older refresh clear a newer failure for the same environment
   );
   failures([a, b]);
   const older = Promise.all([
-    refreshEnvironmentLimits(registry, a, { automatic: true }),
-    refreshEnvironmentLimits(registry, b, { automatic: true }),
+    refreshEnvironmentLimits(registry, new Map(), a, { automatic: true }),
+    refreshEnvironmentLimits(registry, new Map(), b, { automatic: true }),
   ]);
   aFirst.resolve(success);
-  await refreshUsageLimits(a, () => aFirst.promise);
-  await refreshEnvironmentLimits(registry, a);
+  await refreshUsageLimits(new Map(), a, () => aFirst.promise);
+  await refreshEnvironmentLimits(registry, new Map(), a);
   expect(failures([a])).toEqual([a]);
   bFirst.resolve(success);
   await older;
@@ -98,11 +98,11 @@ it("skips an automatic refresh inside the throttle window without touching the o
   const a = EnvironmentId.make("mobile-limits-throttle");
   const { registry, failures } = setup(() => Promise.resolve(failure));
   failures([a]);
-  await refreshEnvironmentLimits(registry, a);
+  await refreshEnvironmentLimits(registry, new Map(), a);
   expect(failures([a])).toEqual([a]);
   state.refresh = () => Promise.resolve(success);
-  await refreshEnvironmentLimits(registry, a, { automatic: true });
+  await refreshEnvironmentLimits(registry, new Map(), a, { automatic: true });
   expect(failures([a])).toEqual([a]);
-  await refreshEnvironmentLimits(registry, a);
+  await refreshEnvironmentLimits(registry, new Map(), a);
   expect(failures([a])).toEqual([]);
 });

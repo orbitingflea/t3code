@@ -43,6 +43,7 @@ import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 import { withQuotaPoolUsageSource } from "../fork/quotaPool/quotaPoolApi.ts";
+import { makePoolIdentities } from "../fork/quotaPool/quotaPoolIdentities.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -183,6 +184,7 @@ const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
 /** @public */
 export const make = Effect.gen(function* () {
   const api = yield* withQuotaPoolUsageSource(yield* makeCliproxyApi);
+  const identifyPools = yield* makePoolIdentities;
   const http = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
@@ -263,17 +265,18 @@ export const make = Effect.gen(function* () {
       yield* Effect.logDebug("usage limit source read failed", { id, cause: accounts.failure });
       return { ...base, accounts: [], error: accounts.failure.detail };
     }
-    const { unreadProviders } = accounts.success;
+    const { unreadProviders, ...reading } = accounts.success;
     return {
       ...base,
-      accounts: accounts.success.accounts,
+      ...reading,
       ...(unreadProviders.length > 0 ? { unreadProviders } : {}),
     };
   });
 
   const publish = Effect.fn("UsageLimitSources.publish")(function* (
-    next: ReadonlyArray<UsageLimitSourceSnapshot>,
+    readings: ReadonlyArray<UsageLimitSourceSnapshot>,
   ) {
+    const next = yield* identifyPools(readings);
     const changed = yield* Ref.modify(stateRef, (previous) =>
       samePlainValue(previous, next) ? [false, previous] : [true, next],
     );

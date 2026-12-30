@@ -45,11 +45,11 @@ import {
   refillLabel,
   resetLabels,
 } from "./limitLabels.ts";
+import { limitsRefreshKey, limitsRefreshKeyIds } from "@t3tools/client-runtime/state/usage";
 import { useProviderColors } from "./usageColors.ts";
 import { usageProviderKind } from "./usageProviders.ts";
 import {
   environmentIdsKey,
-  limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh.ts";
@@ -61,6 +61,19 @@ const PACE_LABEL = {
 } as const;
 
 const IDLE_ATOM = Atom.make(undefined);
+
+/** Keyed by `limitsRefreshKey`, so a new key refreshes again. */
+const limitsAutoRefreshAtom = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const all = get.once(environmentPresentations.presentationsAtom);
+    const ids = new Set(limitsRefreshKeyIds(key));
+    const presentations = new Map([...all].filter(([id]) => ids.has(id)));
+    // refreshUsageLimits throttles automatic refreshes to one every few minutes per environment.
+    for (const id of ids) {
+      void refreshEnvironmentLimits(get.registry, presentations, id, { automatic: true });
+    }
+  }).pipe(Atom.withLabel(`nitro:limits-auto-refresh:${key}`)),
+);
 
 /** Epoch ms floored to the minute, advancing each wall-clock minute. */
 export function useNowMinuteMs(): number {
@@ -90,8 +103,8 @@ export function useRefreshLimits(
   const connectedIds = selected
     .filter(([, presentation]) => presentation.connection.phase === "connected")
     .map(([environmentId]) => environmentId);
-  const connectedKey = environmentIdsKey(connectedIds);
-  useAtomMount(active && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM);
+  const refreshKey = limitsRefreshKey(new Map(selected));
+  useAtomMount(active && refreshKey !== "" ? limitsAutoRefreshAtom(refreshKey) : IDLE_ATOM);
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );
@@ -104,7 +117,9 @@ export function useRefreshLimits(
     refreshingRef.current = true;
     setRefreshing(true);
     await Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(appAtomRegistry, environmentId)),
+      connectedIds.map((environmentId) =>
+        refreshEnvironmentLimits(appAtomRegistry, new Map(selected), environmentId),
+      ),
     ).finally(() => {
       refreshingRef.current = false;
       setRefreshing(false);

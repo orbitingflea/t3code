@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import type { LimitSourcePresentations } from "@t3tools/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -16,18 +17,20 @@ const limitsRefreshFailedAtom = Atom.family((environmentId: EnvironmentId) =>
 
 export async function refreshEnvironmentLimits(
   registry: AtomRegistry.AtomRegistry,
+  presentations: LimitSourcePresentations,
   environmentId: EnvironmentId,
   options: { readonly automatic?: boolean } = {},
 ): Promise<void> {
   // One refresh runs per environment at a time, so results land in the order
   // they were started and the newest outcome always wins.
   const result = await refreshUsageLimits(
+    presentations,
     environmentId,
-    () =>
+    (input) =>
       runAtomCommand(
         registry,
         serverEnvironment.refreshProviders,
-        { environmentId, input: { limitsOnly: true, fresh: options.automatic !== true } },
+        { environmentId, input },
         { reportFailure: false },
       ),
     options.automatic,
@@ -36,14 +39,6 @@ export async function refreshEnvironmentLimits(
   registry.set(limitsRefreshFailedAtom(environmentId), result._tag === "Failure");
 }
 
-// Mounting starts an automatic refresh, which refreshUsageLimits throttles to
-// one every few minutes per environment.
-const limitsAutoRefreshAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
-    void refreshEnvironmentLimits(get.registry, environmentId, { automatic: true });
-  }).pipe(Atom.withLabel(`nitro:limits-auto-refresh:${environmentId}`)),
-);
-
 export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): string {
   return [...environmentIds].sort().join(",");
 }
@@ -51,15 +46,6 @@ export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): stri
 function splitEnvironmentIds(key: string): EnvironmentId[] {
   return key === "" ? [] : key.split(",").map((id) => EnvironmentId.make(id));
 }
-
-/** Keyed by a sorted, comma-joined id list so equal selections share one atom. */
-export const limitsAutoRefreshSetAtom = Atom.family((environmentIds: string) =>
-  Atom.make((get) => {
-    for (const environmentId of splitEnvironmentIds(environmentIds)) {
-      get(limitsAutoRefreshAtom(environmentId));
-    }
-  }),
-);
 
 export const limitsRefreshFailuresAtom = Atom.family((environmentIds: string) =>
   Atom.make((get) =>

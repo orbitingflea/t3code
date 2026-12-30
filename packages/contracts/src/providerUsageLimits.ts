@@ -129,6 +129,10 @@ export const UsageLimitSourceSnapshot = Schema.Struct({
   origin: Schema.optional(TrimmedNonEmptyString),
   /** Origin and base path of the hub, which tell apart hubs served from one origin. */
   endpoint: Schema.optional(TrimmedNonEmptyString),
+  /** The quota pool behind the endpoint, the same for every environment that reaches it. */
+  poolId: Schema.optional(TrimmedNonEmptyString),
+  /** This reading lists every account of the pool, not only those its key may see. */
+  coversWholePool: Schema.optional(Schema.Boolean),
   checkedAt: IsoDateTime,
   accounts: ForwardCompatibleArray(UsageLimitSourceAccount),
   quotaAccounts: Schema.optional(ForwardCompatibleArray(HttpQuotaAccount)),

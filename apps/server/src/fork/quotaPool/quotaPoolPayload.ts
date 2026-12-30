@@ -76,6 +76,8 @@ type PoolAccount = typeof PoolAccount.Type;
 
 export const PoolUsage = Schema.Struct({
   now: Schema.Number,
+  pool_id: nullable(Schema.String),
+  visibility_scope: nullable(Schema.String),
   accounts: Schema.Array(PoolAccount),
 });
 
@@ -299,7 +301,12 @@ export function toSourceAccounts(usage: typeof PoolUsage.Type, receivedAt: strin
       usageLimits: accountLimits(account, provider, checkedAt),
     });
   }
-  return { accounts, unreadProviders: [...unread].toSorted() };
+  const poolId = text(usage.pool_id);
+  return {
+    accounts,
+    unreadProviders: [...unread].toSorted(),
+    ...(poolId ? { poolId, coversWholePool: usage.visibility_scope === "full" } : {}),
+  };
 }
 
 function forecastWindows(raw: PoolWindows | null | undefined): QuotaForecastWindows {
