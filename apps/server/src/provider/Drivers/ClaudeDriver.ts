@@ -140,6 +140,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       .current(DRIVER_KIND)
       .pipe(Effect.map(resolveClaudeModelCatalog));
     const hostEnv = yield* HostProcess.Environment;
+    const launchHookEnabled = isLaunchHookEnabled(hostEnv);
     const processEnv = withHostLaunchHookEnvironment(
       yield* mergeClaudeProcessEnvironment({ ...config, enabled }, environment, hostEnv),
       hostEnv,
@@ -229,7 +230,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           },
           {
             scopedLimitNames,
-            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            ...(launchHookEnabled
+              ? {}
+              : { onUsageLimits: (update) => snapshot.applyUsageLimits(update) }),
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
             modelCatalog,
             routeModelCatalog: modelRoutes.route,
@@ -355,7 +358,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkUsageLimits = Effect.gen(function* () {
-      if (!effectiveConfig.enabled || isLaunchHookEnabled(hostEnv)) return undefined;
+      if (!effectiveConfig.enabled || launchHookEnabled) return undefined;
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -607,7 +610,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,
-      ...(isLaunchHookEnabled(hostEnv) ? {} : { consumeResetCredit }),
+      ...(launchHookEnabled ? {} : { consumeResetCredit }),
       auth,
     } satisfies ProviderInstance;
   }),
