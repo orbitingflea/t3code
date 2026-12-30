@@ -851,12 +851,14 @@ function PoolSection({
 
 export function UsageLimitsPooled({
   presentations,
+  isVisible,
   now,
   renderPool,
   afterPools,
   hasExtraContent = false,
 }: {
   readonly presentations: LimitPresentations;
+  readonly isVisible: (driver: LimitPool["driver"]) => boolean;
   readonly now: number;
   readonly renderPool?: (
     pool: LimitPool,
@@ -871,10 +873,13 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const accounts = collectLimitAccounts(presentations).filter(({ driver }) => isVisible(driver));
+  const pools = collectLimitPools(accounts, now);
   const quotaSources = collectHttpQuotaSources(presentations);
-  const notices = collectLimitNotices(presentations, m);
-  const externalLinks = collectExternalUsageLinks(presentations, m);
+  const notices = collectLimitNotices(presentations, m, isVisible);
+  const externalLinks = collectExternalUsageLinks(presentations, m).filter(({ driver }) =>
+    isVisible(driver),
+  );
   const unplacedLinks = externalLinks.filter(
     (link) => !pools.some((pool) => pool.driver === link.driver),
   );

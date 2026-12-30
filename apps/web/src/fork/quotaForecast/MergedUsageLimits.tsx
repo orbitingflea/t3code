@@ -456,11 +456,13 @@ function BudgetLimitsCard({ panel }: { readonly panel: BudgetLimitsPanelView }) 
 
 export function MergedUsageLimits({
   presentations,
+  isVisible = () => true,
   selectedEnvironmentIds = null,
   now: refreshedAt,
   refreshRef,
 }: {
   readonly presentations: Presentations;
+  readonly isVisible?: (driver: LimitPool["driver"]) => boolean;
   readonly selectedEnvironmentIds?: ReadonlySet<EnvironmentId> | null | undefined;
   readonly now: number;
   readonly refreshRef?: Ref<() => void> | undefined;
@@ -474,6 +476,7 @@ export function MergedUsageLimits({
   const accounts = collectLimitAccounts(presentations);
   const hasGlobalResetProvider = accounts.some(
     (account) =>
+      isVisible(account.driver) &&
       !account.limits.unavailable &&
       (account.driver === "claudeAgent" || account.driver === "codex"),
   );
@@ -503,6 +506,7 @@ export function MergedUsageLimits({
   return (
     <UsageLimitsPooled
       presentations={presentations}
+      isVisible={isVisible}
       now={nowMs}
       hasExtraContent={showBudgetSkeleton || budgetPanels.length > 0}
       afterPools={

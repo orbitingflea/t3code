@@ -855,6 +855,10 @@ describe("quotaForecastView", () => {
     }
     expect(skipped).toEqual([true, false]);
 
+    // Hiding every provider of the complete source leaves its pool covered.
+    const notices = collectLimitNotices(environments(full), undefined, () => false);
+    expect(notices).toEqual([expect.stringContaining("other refused")]);
+
     for (const presentations of [
       environments({ accounts: [account], coversWholePool: false }),
       environments({ error: "hub refused" }),

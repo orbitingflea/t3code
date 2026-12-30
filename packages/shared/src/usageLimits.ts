@@ -1083,6 +1083,7 @@ export function limitsNotice(
 export function collectLimitNotices(
   presentations: LimitPresentations,
   copy: LimitNoticeCopy = DEFAULT_LIMIT_NOTICE_COPY,
+  isVisible: (driver: ServerProvider["driver"]) => boolean = () => true,
 ): readonly string[] {
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
@@ -1094,7 +1095,7 @@ export function collectLimitNotices(
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
-      if (limits?.usageAccessDenied) continue;
+      if (limits?.usageAccessDenied || !isVisible(provider.driver)) continue;
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
         limits?.unavailable?.reason === "unsupported" &&
@@ -1109,6 +1110,9 @@ export function collectLimitNotices(
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (!isSelected(source)) continue;
+      if (source.accounts.length > 0 && !source.accounts.some(({ driver }) => isVisible(driver))) {
+        continue;
+      }
       if (source.error) {
         notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
       } else if (source.accounts.length === 0 && source.unreadProviders?.length) {
@@ -1119,7 +1123,7 @@ export function collectLimitNotices(
           ),
         );
       } else if (
-        !isDisconnected(presentation) &&
+        !(source.poolId && isDisconnected(presentation)) &&
         (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
           0
       ) {
@@ -1127,7 +1131,7 @@ export function collectLimitNotices(
       }
       for (const account of source.accounts) {
         const name = failedAccounts.get(account);
-        if (name === undefined) continue;
+        if (name === undefined || !isVisible(account.driver)) continue;
         const notice = limitsNotice(account.usageLimits, copy);
         notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
       }

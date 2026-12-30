@@ -28,7 +28,7 @@ export const makePoolIdentities = Effect.gen(function* () {
     sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   ) {
     const identified = sources.map((source) => {
-      if (source.error === undefined) return source;
+      if (source.kind !== "pool" || source.error === undefined) return source;
       const last = known.find(
         (entry) => entry.id === source.id && entry.endpoint === source.endpoint,
       );
