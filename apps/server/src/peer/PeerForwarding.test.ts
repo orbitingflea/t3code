@@ -1040,8 +1040,8 @@ it.effect("runs any tool that takes a linked environment there", () =>
       });
       expect(clientRead.isError).toBe(false);
       expect((yield* Ref.get(seen)).reads).toEqual([
-        { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
-        { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
+        { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "session_messages" },
+        { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "session_messages" },
       ]);
       // The link carries the full result, which an older version needs; the agent here gets it short.
       const item = {
