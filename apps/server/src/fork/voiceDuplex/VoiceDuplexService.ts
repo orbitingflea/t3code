@@ -1,3 +1,4 @@
+import { silentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import {
   CommandId,
   MessageId,
@@ -184,12 +185,12 @@ const make = Effect.gen(function* () {
     messageId,
   }: VoiceDuplexMessage) {
     if ((yield* spokenCall.latestUserMessageId(threadId)) !== messageId) return;
-    const id = `voice-fallback:${yield* random.uuidV4()}`;
+    const id = MessageId.make(`voice-fallback:${yield* random.uuidV4()}`);
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(id),
       threadId,
-      messageId: MessageId.make(id),
+      messageId: silentTriggerMessageId(id),
       text: "The quicker voice agent failed and will not answer the user's last message. Unless you already have, answer it yourself.",
       attachments: [],
       deliveryIntent: "auto",
@@ -215,22 +216,22 @@ const make = Effect.gen(function* () {
 
   const relayToFast = Effect.fn("VoiceDuplexService.relayToFast")(function* (input: {
     readonly message: VoiceDuplexMessage;
-    readonly projectId: ProjectId;
     readonly context: OrchestrationMessageContext;
     readonly voice: LiveVoiceContextPayload;
     readonly modelSelection: ModelSelection;
   }) {
-    const { message, projectId, context, voice, modelSelection } = input;
+    const { message, context, voice, modelSelection } = input;
     const threadId = voiceFastThreadIdOf(message.threadId);
-    yield* ensureFastThread(message.threadId).pipe(Effect.retry(FAST_RETRY));
+    yield* ensureFastThread(message.threadId);
     const unread = updatesThatFit(yield* store.undelivered(message.threadId, "fast"));
     const activity = yield* store.activitySince({
       threadId: message.threadId,
       fastThreadId: threadId,
       messageId: message.messageId,
     });
-    const command = {
-      type: "message.dispatch" as const,
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`voice-fast:${yield* random.uuidV4()}`),
       threadId,
       messageId: voiceFastMessageIdOf(message.messageId),
       text: message.text,
@@ -243,20 +244,12 @@ const make = Effect.gen(function* () {
         ],
       }),
       modelSelection,
-      deliveryIntent: "restart" as const,
-      dispatchMode: { type: "start_immediately" as const },
+      deliveryIntent: "restart",
+      dispatchMode: { type: "start_immediately" },
       createdBy: message.createdBy,
       creationSource: message.creationSource,
-    };
-    // A refused command ID stays refused.
-    yield* random.uuidV4().pipe(
-      Effect.flatMap((id) =>
-        threads.dispatch({ ...command, commandId: CommandId.make(`voice-fast:${id}`) }),
-      ),
-      Effect.retry(FAST_RETRY),
-    );
+    });
     yield* store.markDelivered(unread);
-    yield* logFailure(message.threadId, watchFast(message, projectId)).pipe(Effect.forkIn(scope));
   });
 
   const inOrder = <E>(threadId: ThreadId, relay: Effect.Effect<void, E>) =>
@@ -296,8 +289,12 @@ const make = Effect.gen(function* () {
         markRead,
         inOrder(
           threadId,
-          relayToFast({ message, projectId, context, voice, modelSelection }).pipe(
+          relayToFast({ message, context, voice, modelSelection }).pipe(
+            Effect.retry(FAST_RETRY),
             Effect.tapCause(() => tellSlow(message)),
+            Effect.andThen(
+              logFailure(threadId, watchFast(message, projectId)).pipe(Effect.forkIn(scope)),
+            ),
           ),
         ),
       ),
