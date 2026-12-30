@@ -21,6 +21,9 @@ import {
   launchHookAntigravityRuntimeState,
 } from "./launchHook.ts";
 
+/** Tells the user's agent hooks not to queue work that reads the session after it ends. */
+const AUTOMATED_SESSION_ENV = "AGENTKIT_AUTOMATED";
+
 /** A thread's own variables win over T3's base directory, which wins over the provider's. */
 export const antigravitySpawnEnvironment = (
   processEnvironment: NodeJS.ProcessEnv,
@@ -53,10 +56,17 @@ export const makeAntigravitySpawnPreparer = Effect.fn("makeAntigravitySpawnPrepa
       readonly spawn: AcpSessionRuntime.AcpSpawnInput;
       readonly baseEnv: NodeJS.ProcessEnv;
       readonly cwd: string;
-      readonly trackAccount: boolean;
+      /** False for a short helper session, whose files are gone once it ends. */
+      readonly threadSession: boolean;
     }) {
       const launchHookSession = yield* LaunchHookSessionContext;
-      const spawn = applyLaunchHookAntigravitySpawn(input.spawn, input.baseEnv, launchHookSession);
+      const spawn = applyLaunchHookAntigravitySpawn(
+        input.threadSession
+          ? input.spawn
+          : { ...input.spawn, env: { ...input.spawn.env, [AUTOMATED_SESSION_ENV]: "1" } },
+        input.baseEnv,
+        launchHookSession,
+      );
       const state =
         launchHookSession === undefined
           ? antigravityRuntimeState(input.executable, {
@@ -69,7 +79,7 @@ export const makeAntigravitySpawnPreparer = Effect.fn("makeAntigravitySpawnPrepa
             })
           : launchHookAntigravityRuntimeState(launchHookSession);
       const accountChanged = yield* makeAntigravityAccountChangedProbe({
-        enabled: input.trackAccount && !launchHookEnabled && launchHookSession === undefined,
+        enabled: input.threadSession && !launchHookEnabled && launchHookSession === undefined,
         spawnState: state,
         authMethod: options.authMethod,
         digest,
