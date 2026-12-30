@@ -2218,6 +2218,7 @@ it("keeps the timeline bottom inset aligned when live voice follows across a thr
     expect(spacerHeight).toBe(overlayHeight);
   });
 
+  retargetCalls.length = 0;
   await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` });
   await expect.element(page.getByText(`${second.id}: question 1`)).toBeVisible();
   await vi.waitFor(() => {
