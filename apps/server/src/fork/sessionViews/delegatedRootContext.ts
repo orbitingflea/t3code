@@ -51,7 +51,7 @@ export const readConversationItems = Effect.fn("SessionViews.readConversationIte
   let afterPosition = -1;
   for (let pageIndex = 0; pageIndex < MAX_TIMELINE_PAGES; pageIndex += 1) {
     const page = yield* projectionStore.getTimelinePage(threadId, {
-      view: "messages",
+      view: "session_messages",
       afterPosition,
       limit: TIMELINE_PAGE_LIMIT,
     });

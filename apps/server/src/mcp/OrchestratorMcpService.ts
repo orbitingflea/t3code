@@ -4693,7 +4693,7 @@ const make = Effect.gen(function* () {
             : {}),
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           limit,
-          view,
+          view: view === "messages" ? "session_messages" : view,
           ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
         })
         .pipe(Effect.mapError(threadManagementFailure));

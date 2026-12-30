@@ -255,7 +255,7 @@ it.effect(
       });
 
       const messagesPage = yield* store.getTimelinePage(classicId, {
-        view: "messages",
+        view: "session_messages",
         limit: 50,
       });
       assert.strictEqual(messagesPage.totalItems, 8);
@@ -337,7 +337,7 @@ it.effect(
       });
 
       const subMessages = yield* store.getTimelinePage(subagentId, {
-        view: "messages",
+        view: "session_messages",
         limit: 20,
       });
       assert.deepStrictEqual(
@@ -541,7 +541,7 @@ it.effect(
       );
 
       const messagesPage = yield* store.getTimelinePage(tid, {
-        view: "messages",
+        view: "session_messages",
         runId: run2,
         limit: 10,
       });

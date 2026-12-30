@@ -361,7 +361,10 @@ it.effect(
         },
       });
 
-      const page = yield* store.getTimelinePage(remoteChildId, { view: "messages", limit: 10 });
+      const page = yield* store.getTimelinePage(remoteChildId, {
+        view: "session_messages",
+        limit: 10,
+      });
       assert.deepEqual(
         page.items.map((row) => row.item.type),
         ["user_message", "assistant_message"],

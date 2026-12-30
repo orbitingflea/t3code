@@ -608,8 +608,7 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
   if (
     options.itemId !== undefined ||
     options.attachmentId !== undefined ||
-    options.view === "activity" ||
-    options.view === "trace"
+    options.view !== "session_messages"
   ) {
     return null;
   }

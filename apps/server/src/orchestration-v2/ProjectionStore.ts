@@ -853,7 +853,7 @@ export interface ProjectionTimelinePageOptions {
   readonly runId?: RunId;
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
-  readonly view?: "messages" | "trace" | "activity";
+  readonly view?: "messages" | "session_messages" | "trace" | "activity";
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {

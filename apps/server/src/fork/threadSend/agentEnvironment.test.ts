@@ -276,7 +276,12 @@ describe("uniform agent environment hygiene", () => {
         });
         yield* threadSession.ensureThread({ threadId, modelSelection, runtimePolicy });
 
-        assert.deepEqual(observedProcessEnvs, [{ T3CODE_THREAD_ID: threadId }]);
+        assert.deepEqual(observedProcessEnvs, [
+          {
+            T3CODE_THREAD_ID: threadId,
+            T3CODE_LISTENER_OWNER: "session-acp-thread",
+          },
+        ]);
       }),
     ).pipe(
       Effect.provide(
