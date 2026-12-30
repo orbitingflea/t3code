@@ -86,7 +86,7 @@ it("does not let an older refresh clear a newer failure for the same environment
     refreshEnvironmentLimits(registry, new Map(), b, { automatic: true }),
   ]);
   aFirst.resolve(success);
-  await refreshUsageLimits(a, () => aFirst.promise);
+  await refreshUsageLimits(new Map(), a, () => aFirst.promise);
   await refreshEnvironmentLimits(registry, new Map(), a);
   expect(failures([a])).toEqual([a]);
   bFirst.resolve(success);

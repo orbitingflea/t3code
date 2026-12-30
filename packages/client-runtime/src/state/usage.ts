@@ -96,28 +96,37 @@ export function limitsRefreshInput(
   };
 }
 
-const limitsRefreshAfter = new Map<EnvironmentId, number>();
+type LimitsRefreshInput = ReturnType<typeof limitsRefreshInput>;
+
+const limitsRefreshCooldowns = new Map<
+  EnvironmentId,
+  { readonly until: number; readonly input: LimitsRefreshInput }
+>();
 const limitsRefreshes = new Map<
   EnvironmentId,
-  { readonly done: Promise<unknown>; readonly automatic: boolean }
+  { readonly done: Promise<unknown>; readonly input: LimitsRefreshInput }
 >();
 
 export async function refreshUsageLimits<A>(
+  presentations: LimitSourcePresentations,
   environmentId: EnvironmentId,
-  refresh: () => Promise<A>,
+  refresh: (input: LimitsRefreshInput) => Promise<A>,
   automatic = false,
 ): Promise<A | undefined> {
+  const input = limitsRefreshInput(presentations, environmentId, automatic);
+  // A refresh that left the limit sources out cannot stand in for one that reads them.
+  const covers = (other: LimitsRefreshInput) => input.skipLimitSources || !other.skipLimitSources;
   const pending = limitsRefreshes.get(environmentId);
-  if (pending !== undefined && (automatic || !pending.automatic)) {
+  if (pending !== undefined && covers(pending.input) && (automatic || pending.input.fresh)) {
     return automatic ? undefined : ((await pending.done) as A);
   }
-  const refreshAfter = limitsRefreshAfter.get(environmentId) ?? 0;
+  const cooldown = limitsRefreshCooldowns.get(environmentId);
   // oxlint-disable-next-line effecttsgo/global-date -- plain async function that throttles automatic refreshes against a wall-clock cooldown
-  if (automatic && Date.now() < refreshAfter) return;
+  if (automatic && cooldown && covers(cooldown.input) && Date.now() < cooldown.until) return;
   // A manual refresh asks providers to read again, so it runs after an automatic one, not with it.
   const entry = {
-    done: (pending?.done.catch(() => undefined) ?? Promise.resolve()).then(refresh),
-    automatic,
+    done: (pending?.done.catch(() => undefined) ?? Promise.resolve()).then(() => refresh(input)),
+    input,
   };
   limitsRefreshes.set(environmentId, entry);
   try {
@@ -125,7 +134,7 @@ export async function refreshUsageLimits<A>(
   } finally {
     if (limitsRefreshes.get(environmentId) === entry) limitsRefreshes.delete(environmentId);
     // oxlint-disable-next-line effecttsgo/global-date -- plain async function that stamps the next allowed automatic refresh
-    limitsRefreshAfter.set(environmentId, Date.now() + 5 * 60_000);
+    limitsRefreshCooldowns.set(environmentId, { until: Date.now() + 5 * 60_000, input });
   }
 }
 

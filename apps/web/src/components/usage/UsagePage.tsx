@@ -16,11 +16,7 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import {
-  environmentIdsKey,
-  limitsRefreshInput,
-  refreshUsageLimits,
-} from "@t3tools/client-runtime/state/usage";
+import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -294,12 +290,9 @@ export function UsagePage() {
         Array.from(selectedPresentations, ([environmentId, presentation]) => {
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
             return refreshUsageLimits(
+              selectedPresentations,
               environmentId,
-              () =>
-                refreshProviders({
-                  environmentId,
-                  input: limitsRefreshInput(selectedPresentations, environmentId, automatic),
-                }),
+              (input) => refreshProviders({ environmentId, input }),
               automatic,
             );
           }

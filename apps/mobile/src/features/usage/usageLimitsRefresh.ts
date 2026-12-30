@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { limitsRefreshInput, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import type { LimitSourcePresentations } from "@t3tools/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -24,15 +24,13 @@ export async function refreshEnvironmentLimits(
   // One refresh runs per environment at a time, so results land in the order
   // they were started and the newest outcome always wins.
   const result = await refreshUsageLimits(
+    presentations,
     environmentId,
-    () =>
+    (input) =>
       runAtomCommand(
         registry,
         serverEnvironment.refreshProviders,
-        {
-          environmentId,
-          input: limitsRefreshInput(presentations, environmentId, options.automatic),
-        },
+        { environmentId, input },
         { reportFailure: false },
       ),
     options.automatic,

@@ -15,7 +15,7 @@ import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
-import { limitsRefreshInput } from "../../state/usage.ts";
+import { limitsRefreshInput, refreshUsageLimits } from "../../state/usage.ts";
 import { layoutForecastChart } from "./quotaForecastChart.ts";
 import type { QuotaForecastHistoryEntry } from "./quotaForecastQueries.ts";
 import {
@@ -756,7 +756,7 @@ describe("quotaForecastView", () => {
     expect(fallbackPanel.view?.note).toBeNull();
   });
 
-  it("reads a shared quota pool only from a connected environment that sees all of it", () => {
+  it("reads a shared quota pool only from a connected environment that sees all of it", async () => {
     const hub = EnvironmentId.make("env-hub");
     const secondHub = EnvironmentId.make("env-second-hub");
     const failing = EnvironmentId.make("env-failing");
@@ -840,6 +840,20 @@ describe("quotaForecastView", () => {
       failures: ["failing refused"],
       reread: [failing],
     });
+
+    // Leaving the pool out must not hold back the first refresh that does read it.
+    const shown = environments(full);
+    const alone = new Map([...shown].filter(([id]) => id === failing));
+    const skipped: boolean[] = [];
+    for (const selected of [shown, shown, alone, alone, shown]) {
+      await refreshUsageLimits(
+        selected,
+        failing,
+        async (input) => skipped.push(input.skipLimitSources),
+        true,
+      );
+    }
+    expect(skipped).toEqual([true, false]);
 
     for (const presentations of [
       environments({ accounts: [account], coversWholePool: false }),
