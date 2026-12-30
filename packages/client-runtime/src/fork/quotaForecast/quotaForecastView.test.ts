@@ -835,6 +835,7 @@ describe("quotaForecastView", () => {
       asked: [hub, otherPool],
       reread: [hub, otherPool],
     });
+    expect(view(new Map([...environments(full)].reverse())).reread).toEqual([otherPool, hub]);
     expect(view(environments(full), new Set([failing]))).toMatchObject({
       failures: ["failing refused"],
       reread: [failing],

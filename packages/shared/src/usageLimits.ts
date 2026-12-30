@@ -395,11 +395,12 @@ export type LimitSourcePresentations = ReadonlyMap<
 
 /**
  * Selects the sources to read and report on. One connected source that reads a whole pool answers
- * for it, so every other source of that pool is left out.
+ * for it, so every other source of that pool is left out. The lowest environment id speaks, as
+ * callers order environments differently.
  */
 export function limitSourceFilter(presentations: LimitSourcePresentations) {
   const speakers = new Map<string, UsageLimitSourceSnapshot>();
-  for (const presentation of presentations.values()) {
+  for (const [, presentation] of [...presentations].sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (isDisconnected(presentation)) continue;
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.poolId && source.coversWholePool && !speakers.has(source.poolId)) {
