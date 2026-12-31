@@ -16,6 +16,7 @@ import type {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   PullRequestOperationError,
+  PullRequestUnavailableError,
   type PullRequestRef,
   type PullRequestStack,
   type PullRequestSummary,
@@ -34,6 +35,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
@@ -1225,5 +1227,36 @@ describe("PullRequestSyncReactor", () => {
         assert.strictEqual(links[0]!.commandId, links[1]!.commandId);
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+
+  it.effect(
+    "does not warn when linked pull request sync fails because the provider is unavailable",
+    () =>
+      Effect.gen(function* () {
+        const warnings: Array<unknown> = [];
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(message);
+        });
+        const fixture = yield* makeHarness({
+          threads: [makeSyncThread("unauth-sync", { pullRequests: [makeLink(99)] })],
+          summary: () =>
+            Effect.fail(
+              new PullRequestUnavailableError({
+                reason: "cli-unauthenticated",
+                provider: SourceControlProviderKind.make("github"),
+              }),
+            ),
+        });
+
+        yield* startAndSweep(fixture).pipe(
+          Effect.provide(
+            fixture.layer.pipe(
+              Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
+            ),
+          ),
+        );
+
+        assert.deepStrictEqual(warnings, []);
+      }),
   );
 });

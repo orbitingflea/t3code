@@ -30,6 +30,7 @@ import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { isSourceControlUnavailableCause } from "../sourceControl/sourceControlUnavailable.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
   threadPullRequestKeyOf,
@@ -229,11 +230,14 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("repository pull request lookup failed", {
-                threadId: thread.id,
-                cwd,
-                cause: Cause.pretty(cause),
-              }),
+              (isSourceControlUnavailableCause(cause) ? Effect.logDebug : Effect.logWarning)(
+                "repository pull request lookup failed",
+                {
+                  threadId: thread.id,
+                  cwd,
+                  cause: Cause.pretty(cause),
+                },
+              ),
           ),
         ),
       { concurrency: REPOSITORY_LOOKUP_CONCURRENCY, discard: true },
@@ -479,10 +483,13 @@ export const make = Effect.gen(function* () {
               Effect.catchCauseIf(
                 (cause) => !Cause.hasInterruptsOnly(cause),
                 (cause) =>
-                  Effect.logWarning("thread pull request discovery failed", {
-                    threadId: thread.id,
-                    cause: Cause.pretty(cause),
-                  }).pipe(
+                  (isSourceControlUnavailableCause(cause) ? Effect.logDebug : Effect.logWarning)(
+                    "thread pull request discovery failed",
+                    {
+                      threadId: thread.id,
+                      cause: Cause.pretty(cause),
+                    },
+                  ).pipe(
                     Effect.tap(() => Effect.sync(() => failBackfill([thread]))),
                     Effect.as(null),
                   ),
@@ -558,10 +565,13 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("thread branch pull request lookup failed", {
-                threadIds: group.map((thread) => thread.id),
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
+              (isSourceControlUnavailableCause(cause) ? Effect.logDebug : Effect.logWarning)(
+                "thread branch pull request lookup failed",
+                {
+                  threadIds: group.map((thread) => thread.id),
+                  cause: Cause.pretty(cause),
+                },
+              ).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
           ),
         ),
       // Batch concurrent branch lookups into one GitHub GraphQL document.
@@ -575,10 +585,13 @@ export const make = Effect.gen(function* () {
         Effect.catchCauseIf(
           (cause) => !Cause.hasInterruptsOnly(cause),
           (cause) =>
-            Effect.logWarning("repository pull request discovery failed", {
-              threadId: requested.id,
-              cause: Cause.pretty(cause),
-            }),
+            (isSourceControlUnavailableCause(cause) ? Effect.logDebug : Effect.logWarning)(
+              "repository pull request discovery failed",
+              {
+                threadId: requested.id,
+                cause: Cause.pretty(cause),
+              },
+            ),
         ),
       );
     }
