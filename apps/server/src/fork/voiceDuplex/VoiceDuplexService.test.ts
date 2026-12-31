@@ -38,6 +38,8 @@ import { voiceProvidersLayer } from "../voiceTranscription/testFixture.ts";
 import * as VoiceDuplexService from "./VoiceDuplexService.ts";
 
 const THREAD = ThreadId.make("thread-1");
+const SUBAGENT = ThreadId.make("thread-subagent");
+const DELEGATED = ThreadId.make("thread-delegated");
 const FAST = voiceFastThreadIdOf(THREAD);
 const CLIENT = SpokenCallClientId.make("client-1");
 const QUESTION = MessageId.make("question");
@@ -160,7 +162,15 @@ const layerThreads = Layer.effect(
           Effect.succeed({
             id,
             projectId: ProjectId.make("project-1"),
-            lineage: id === FAST ? { sideChat: true, parentThreadId: THREAD } : {},
+            lineage:
+              id === FAST
+                ? { sideChat: true, parentThreadId: THREAD }
+                : id === SUBAGENT
+                  ? { relationshipToParent: "subagent", parentThreadId: THREAD }
+                  : {},
+            ...(id === DELEGATED
+              ? { delegatedFrom: { environmentId: "env-1", threadId: THREAD } }
+              : {}),
           }),
         getMessagesById: (_: ThreadId, ids: ReadonlyArray<MessageId>) =>
           Effect.sync(
@@ -515,5 +525,48 @@ describe("VoiceDuplexService", () => {
         yield* send(MessageId.make("after"), spoken);
         expect(duplexOf(yield* fast)?.updates).toBeUndefined();
       }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect("runs text live voice single-agent unless the message asks for fastAgent", () =>
+    Effect.gen(function* () {
+      const { send, service, fast, toFast } = yield* conversation;
+      const single = yield* send(
+        MessageId.make("text-single"),
+        voiceContext({ replyMode: "text" }),
+      );
+      expect(single?.duplex).toBeUndefined();
+      expect(yield* Queue.size(toFast)).toBe(0);
+
+      const fastMsgId = MessageId.make("text-fast");
+      const dual = yield* send(fastMsgId, voiceContext({ replyMode: "text", fastAgent: true }));
+      expect(dual?.duplex).toEqual({ track: "slow" });
+      expect(duplexOf(yield* fast)).toEqual({
+        track: "fast",
+        latestUserMessageId: fastMsgId,
+      });
+
+      const shown = yield* service.speak({
+        callerThreadId: FAST,
+        text: "On it.",
+        afterMessageId: fastMsgId,
+      });
+      expect(shown.spokenMessage.status).toBe("completed");
+      expect(shown.spokenMessage.text).toBe("On it.");
+
+      for (const skippedThreadId of [SUBAGENT, DELEGATED]) {
+        const skipped = yield* service.prepare({
+          threadId: skippedThreadId,
+          messageId: MessageId.make(`fast-${skippedThreadId}`),
+          commandId: CommandId.make(`cmd-fast-${skippedThreadId}`),
+          text: "Question",
+          attachments: [],
+          context: voiceContext({ replyMode: "text", fastAgent: true }),
+          createdBy: "user",
+          creationSource: "web",
+        });
+        expect(extractLiveVoiceContext(skipped.context)?.duplex).toBeUndefined();
+      }
+      expect(yield* Queue.size(toFast)).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
   );
 });

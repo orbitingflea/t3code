@@ -1,4 +1,7 @@
-import { ComposerVoiceMode } from "@t3tools/client-runtime/fork/composer-voice-mode";
+import {
+  ComposerVoiceMode,
+  type LiveVoiceFastSupport,
+} from "@t3tools/client-runtime/fork/composer-voice-mode";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -12,6 +15,23 @@ export function useComposerVoiceMode() {
     DEFAULT_COMPOSER_VOICE_MODE,
     ComposerVoiceMode,
   );
+}
+
+export function resolveLiveVoiceFastDisabledReason(support: LiveVoiceFastSupport): string | null {
+  switch (support) {
+    case "supported":
+      return null;
+    case "side-chat":
+      return "Unavailable in side chats";
+    case "subagent":
+      return "Unavailable in subagent threads";
+    case "unsupported-server":
+      return "Update this server to use live voice fast";
+    case "no-fast-model":
+      return "No fast agent model available";
+    case "unavailable":
+      return "Unavailable right now";
+  }
 }
 
 export function resolveLiveVoiceDisabledReason(input: {

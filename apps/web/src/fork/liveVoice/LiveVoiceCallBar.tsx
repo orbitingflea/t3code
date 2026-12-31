@@ -26,6 +26,7 @@ import { Spinner } from "../../components/ui/spinner";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
+import { LiveVoiceFastIcon } from "./LiveVoiceFastIcon";
 import { useLiveVoiceComposerShown } from "./liveVoiceFollow";
 import {
   liveVoiceSession,
@@ -36,11 +37,16 @@ import { SpokenCallSettingsPopover } from "./SpokenCallSettingsPopover";
 
 function liveVoicePhaseLabel(snapshot: WebLiveVoiceSnapshot): string {
   const isSpoken = snapshot.mode === "spoken";
+  const isFast = !isSpoken && snapshot.fastAgent;
   if (isSpoken && snapshot.assistantPlayback === "speaking") return "Assistant speaking";
   if (isSpoken && snapshot.assistantPlayback === "synthesizing") return "Preparing reply…";
   switch (snapshot.phase) {
     case "preparing":
-      return isSpoken ? "Preparing voice call…" : "Preparing live voice…";
+      return isSpoken
+        ? "Preparing voice call…"
+        : isFast
+          ? "Preparing live voice fast…"
+          : "Preparing live voice…";
     case "listening":
       return "Listening";
     case "speaking":
@@ -52,7 +58,7 @@ function liveVoicePhaseLabel(snapshot: WebLiveVoiceSnapshot): string {
     case "muted":
       return "Muted";
     case "error":
-      return isSpoken ? "Voice call error" : "Live voice error";
+      return isSpoken ? "Voice call error" : isFast ? "Live voice fast error" : "Live voice error";
     case "idle":
       return "";
   }
@@ -116,6 +122,7 @@ export function DockedLiveVoiceBar(props: {
   }
 
   const isSpoken = snapshot.mode === "spoken";
+  const isFast = !isSpoken && snapshot.fastAgent;
   const isError = snapshot.phase === "error";
   const isMuted = snapshot.phase === "muted";
   const isPreparing = snapshot.phase === "preparing";
@@ -135,7 +142,7 @@ export function DockedLiveVoiceBar(props: {
     >
       <ComposerBanner.Root
         role="toolbar"
-        aria-label={isSpoken ? "Voice call" : "Live voice"}
+        aria-label={isSpoken ? "Voice call" : isFast ? "Live voice fast" : "Live voice"}
         variant={isError || snapshot.error ? "error" : "default"}
       >
         <ComposerBanner.Row>
@@ -150,6 +157,8 @@ export function DockedLiveVoiceBar(props: {
               <MicOffIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             ) : isSpoken ? (
               <PhoneIcon className="size-3.5 shrink-0 text-foreground" aria-hidden />
+            ) : isFast ? (
+              <LiveVoiceFastIcon className="size-3.5 shrink-0 text-foreground" aria-hidden />
             ) : (
               <AudioLinesIcon className="size-3.5 shrink-0 text-foreground" aria-hidden />
             )}
@@ -291,6 +300,7 @@ export function GlobalLiveVoiceBar(props: {
 
   const { target } = snapshot;
   const isSpoken = snapshot.mode === "spoken";
+  const isFast = !isSpoken && snapshot.fastAgent;
   const isError = snapshot.phase === "error";
   const hasError = isError || snapshot.error !== null;
   const isMuted = snapshot.phase === "muted";
@@ -305,7 +315,7 @@ export function GlobalLiveVoiceBar(props: {
     >
       <div
         role="toolbar"
-        aria-label={isSpoken ? "Voice call" : "Live voice"}
+        aria-label={isSpoken ? "Voice call" : isFast ? "Live voice fast" : "Live voice"}
         className={cn(
           VOICE_LEVEL_PILL_SURFACE,
           "pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag]",
@@ -326,6 +336,8 @@ export function GlobalLiveVoiceBar(props: {
         >
           {isSpoken ? (
             <PhoneIcon className="shrink-0" aria-hidden />
+          ) : isFast ? (
+            <LiveVoiceFastIcon className="shrink-0" aria-hidden />
           ) : (
             <AudioLinesIcon className="shrink-0" aria-hidden />
           )}
@@ -336,12 +348,23 @@ export function GlobalLiveVoiceBar(props: {
 
         {hasError ? (
           <span role="status" className="min-w-0 max-w-44 truncate px-1.5 text-xs text-destructive">
-            {snapshot.error ?? (isSpoken ? "Voice call error" : "Live voice error")}
+            {snapshot.error ??
+              (isSpoken
+                ? "Voice call error"
+                : isFast
+                  ? "Live voice fast error"
+                  : "Live voice error")}
           </span>
         ) : isPreparing ? (
           <span
             role="status"
-            aria-label={isSpoken ? "Preparing voice call…" : "Preparing live voice…"}
+            aria-label={
+              isSpoken
+                ? "Preparing voice call…"
+                : isFast
+                  ? "Preparing live voice fast…"
+                  : "Preparing live voice…"
+            }
             className="flex size-8 shrink-0 items-center justify-center sm:size-7"
           >
             <Spinner aria-hidden size="sm" tone="muted" />

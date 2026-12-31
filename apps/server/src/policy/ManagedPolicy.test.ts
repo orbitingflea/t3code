@@ -59,6 +59,7 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
             mcpGatewayEnabled: { value: false, locked: true },
             // Removed since; locked off, it carries over as a locked empty list.
             simlockDeviceHostsEnabled: { value: false, locked: true },
+            voiceDuplexLiveVoice: { value: false, locked: true },
           },
         }),
       );

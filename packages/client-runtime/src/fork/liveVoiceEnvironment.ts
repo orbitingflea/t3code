@@ -68,12 +68,21 @@ export function createLiveVoiceEnvironmentDeps(options: {
 export function liveVoiceTurnContent(input: {
   readonly hasAudio: boolean;
   readonly replyMode?: LiveVoiceReplyMode | undefined;
+  readonly fastAgent?: boolean | undefined;
   readonly selectedText?: string | undefined;
   readonly chunkRole?: LiveVoiceChunkRole | undefined;
   readonly utteranceId?: string | undefined;
   readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
 }) {
-  const { hasAudio, replyMode, selectedText, chunkRole, utteranceId, precedingMessageIds } = input;
+  const {
+    hasAudio,
+    replyMode,
+    fastAgent,
+    selectedText,
+    chunkRole,
+    utteranceId,
+    precedingMessageIds,
+  } = input;
   return {
     text: hasAudio ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT : LIVE_VOICE_FINALIZE_ONLY_TEXT,
     context: {
@@ -81,6 +90,7 @@ export function liveVoiceTurnContent(input: {
       records: [
         createLiveVoiceContextRecord({
           ...(replyMode === undefined ? {} : { replyMode }),
+          ...(fastAgent === true ? { fastAgent: true } : {}),
           ...(selectedText === undefined ? {} : { selectedText }),
           ...(chunkRole === undefined ? {} : { chunkRole }),
           ...(utteranceId === undefined ? {} : { utteranceId }),

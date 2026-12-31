@@ -11,6 +11,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { LiveVoiceFastIcon } from "./LiveVoiceFastIcon.tsx";
 import { liveVoiceSession, useLiveVoiceSession } from "./liveVoiceSession.ts";
 import { liveVoiceStatusLabel } from "./liveVoiceStatus.ts";
 import { useReplySpeechOptions } from "./replySpeechOptions.ts";
@@ -109,12 +110,12 @@ export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
           <Icon name="exclamationmark.circle" size={ICON} color={theme.danger} />
         ) : busy ? (
           <ActivityIndicator layout={{ width: ICON, height: ICON }} />
+        ) : snapshot.mode === "spoken" ? (
+          <Icon name="phone" size={ICON} color={muted ? theme.tertiary : theme.foreground} />
+        ) : snapshot.fastAgent ? (
+          <LiveVoiceFastIcon size={ICON} color={muted ? theme.tertiary : theme.foreground} />
         ) : (
-          <Icon
-            name={snapshot.mode === "spoken" ? "phone" : "waveform"}
-            size={ICON}
-            color={muted ? theme.tertiary : theme.foreground}
-          />
+          <Icon name="waveform" size={ICON} color={muted ? theme.tertiary : theme.foreground} />
         )}
       </View>
       <Text

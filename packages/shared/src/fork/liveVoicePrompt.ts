@@ -94,6 +94,7 @@ export function normalizeLiveVoiceSelectedText(raw: string | null | undefined): 
 export function createLiveVoiceContextRecord(input?: {
   readonly contextId?: ComposerContextId;
   readonly replyMode?: LiveVoiceReplyMode | undefined;
+  readonly fastAgent?: boolean | undefined;
   readonly selectedText?: string | null;
   readonly chunkRole?: LiveVoiceChunkRole | undefined;
   readonly utteranceId?: string | undefined;
@@ -102,6 +103,7 @@ export function createLiveVoiceContextRecord(input?: {
   const selectedText = normalizeLiveVoiceSelectedText(input?.selectedText);
   const payload: LiveVoiceContextPayload = {
     ...(input?.replyMode === undefined ? {} : { replyMode: input.replyMode }),
+    ...(input?.fastAgent === true ? { fastAgent: true } : {}),
     ...(selectedText === undefined ? {} : { selectedText }),
     ...(input?.chunkRole === undefined ? {} : { chunkRole: input.chunkRole }),
     ...(input?.utteranceId === undefined ? {} : { utteranceId: input.utteranceId }),

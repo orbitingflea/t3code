@@ -151,7 +151,6 @@
     "usagePriceOverrides": { "value": {}, "locked": true },
     "voiceDuplexCalls": { "value": true, "locked": true },
     "voiceDuplexFastModelSelection": { "value": null, "locked": true },
-    "voiceDuplexLiveVoice": { "value": false, "locked": true },
     "voiceDuplexMeetings": { "value": true, "locked": true },
     "voiceTranscriptionModelSelection": { "value": null, "locked": true },
     "workflowSkippedRunsKept": { "value": 500, "locked": true },

@@ -1648,7 +1648,6 @@ export const ServerSettings = Schema.Struct({
   // Two agents share one voice: a quick one answers at once while the thread's own model works.
   voiceDuplexMeetings: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   voiceDuplexCalls: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  voiceDuplexLiveVoice: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // Null uses the default Gemini Helium (Medium) model.
   voiceDuplexFastModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2468,7 +2467,6 @@ export const ServerSettingsPatch = Schema.Struct({
   voiceTranscriptionModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   voiceDuplexMeetings: Schema.optionalKey(Schema.Boolean),
   voiceDuplexCalls: Schema.optionalKey(Schema.Boolean),
-  voiceDuplexLiveVoice: Schema.optionalKey(Schema.Boolean),
   voiceDuplexFastModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   ...DefaultSpeechSynthesisSettingsPatch,
   projectAgentBrowserAccessOverrides: Schema.optionalKey(

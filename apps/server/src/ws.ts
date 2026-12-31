@@ -2501,6 +2501,7 @@ export const layerServerConfigWsRpc = (options: {
           secretRequestReferences: true,
           pastedSecretFiles: true,
           pastedSecretReferences: true,
+          liveVoiceFastMode: true,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
           },

@@ -14,11 +14,16 @@ export function liveVoiceStatusLabel(
   if (snapshot.assistantPlayback === "speaking") return m(msg("Assistant speaking"));
   if (snapshot.assistantPlayback === "synthesizing") return m(msg("Preparing reply…"));
   const spoken = snapshot.mode === "spoken";
+  const fast = !spoken && snapshot.fastAgent;
   switch (snapshot.phase) {
     case "idle":
       return "";
     case "preparing":
-      return spoken ? m(msg("Preparing voice call…")) : m(msg("Preparing live voice…"));
+      return spoken
+        ? m(msg("Preparing voice call…"))
+        : fast
+          ? m(msg("Preparing live voice fast…"))
+          : m(msg("Preparing live voice…"));
     case "listening":
       return m(msg({ context: "voice input status" })`Listening`);
     case "speaking":
@@ -30,6 +35,10 @@ export function liveVoiceStatusLabel(
     case "muted":
       return m(msg({ context: "voice input status" })`Muted`);
     case "error":
-      return spoken ? m(msg("Voice call error")) : m(msg("Live voice error"));
+      return spoken
+        ? m(msg("Voice call error"))
+        : fast
+          ? m(msg("Live voice fast error"))
+          : m(msg("Live voice error"));
   }
 }

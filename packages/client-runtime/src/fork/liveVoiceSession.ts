@@ -60,6 +60,7 @@ export interface LiveVoiceMicrophoneOwner {
 export interface LiveVoiceSessionSnapshot<Target extends LiveVoiceTarget = LiveVoiceTarget> {
   readonly phase: LiveVoiceSessionPhase;
   readonly mode: LiveVoiceReplyMode;
+  readonly fastAgent: boolean;
   readonly target: Target | null;
   /** The user has hung up; what they last said is still being collected and sent. */
   readonly hangingUp: boolean;
@@ -72,6 +73,7 @@ export interface LiveVoiceSessionSnapshot<Target extends LiveVoiceTarget = LiveV
 
 export interface LiveVoiceSessionStartOptions {
   readonly mode?: LiveVoiceReplyMode | undefined;
+  readonly fastAgent?: boolean | undefined;
 }
 
 export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoiceTarget>
@@ -111,6 +113,7 @@ export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoice
 const IDLE_SNAPSHOT: LiveVoiceSessionSnapshot<never> = {
   phase: "idle",
   mode: "text",
+  fastAgent: false,
   target: null,
   hangingUp: false,
   hasBufferedSpeech: false,
@@ -141,6 +144,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
 
   private snapshot: LiveVoiceSessionSnapshot<Target> = IDLE_SNAPSHOT;
   private mode: LiveVoiceReplyMode = "text";
+  private fastAgent = false;
   private fsm: LiveVoiceStateMachine | null = null;
   private vadClient: LiveVoiceDetector | null = null;
   private capture: LiveVoiceCapture | null = null;
@@ -214,6 +218,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
 
   async start(target: Target, options?: LiveVoiceSessionStartOptions): Promise<void> {
     const mode: LiveVoiceReplyMode = options?.mode ?? "text";
+    const fastAgent = mode === "text" && options?.fastAgent === true;
     const seq = ++this.startSeq;
     if (this.pendingHangUp || this.snapshot.phase !== "idle") await this.runHangUp();
     if (seq !== this.startSeq) return;
@@ -230,10 +235,11 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     const abort = new AbortController();
     this.sessionAbort = abort;
     this.mode = mode;
+    this.fastAgent = fastAgent;
     this.targets.reset(target);
     this.resetLevels();
     if (mode === "spoken") this.spokenCall.startPlayback(target.environmentId);
-    this.publishReset({ phase: "preparing", mode, target });
+    this.publishReset({ phase: "preparing", mode, fastAgent, target });
 
     const alive = () => isGen() && !abort.signal.aborted;
     try {
@@ -299,7 +305,11 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       this.syncActiveSnapshot(gen);
     } catch (error) {
       if (alive())
-        this.failToError(mode, this.errorText(error, msg("Could not start live voice.")));
+        this.failToError(
+          mode,
+          fastAgent,
+          this.errorText(error, msg("Could not start live voice.")),
+        );
     }
   }
 
@@ -420,6 +430,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private resetToIdle(): void {
     this.targets.reset(null);
     this.mode = "text";
+    this.fastAgent = false;
     this.publishReset();
   }
 
@@ -484,7 +495,14 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           );
       } else if (action.type === "send") {
         if (this.mode === "spoken") this.spokenCall.stop("barge_in");
-        this.turns.enqueue(target, this.mode, action.pcm, action.chunkRole, action.utteranceId);
+        this.turns.enqueue(
+          target,
+          this.mode,
+          action.pcm,
+          action.chunkRole,
+          action.utteranceId,
+          this.fastAgent,
+        );
       } else {
         void this.turns.attachDraft(target, encodeSpeechWav(action.pcm));
       }
@@ -493,19 +511,19 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
 
   private failSession(message: string, gen: number): void {
     if (gen !== this.gen || this.pendingHangUp) return;
-    const { mode, fsm } = this;
+    const { mode, fastAgent, fsm } = this;
     const target = this.targets.target;
     this.gen += 1;
     this.abortPause();
     if (fsm && target) this.handleActions(fsm.hangUp(), gen);
-    this.failToError(mode, message);
+    this.failToError(mode, fastAgent, message);
   }
 
-  private failToError(mode: LiveVoiceReplyMode, error: string): void {
+  private failToError(mode: LiveVoiceReplyMode, fastAgent: boolean, error: string): void {
     const target = this.targets.shown;
     this.teardown();
     this.resetLevels();
-    this.publishReset({ phase: "error", mode, target, error });
+    this.publishReset({ phase: "error", mode, fastAgent, target, error });
   }
 
   private abortPause(): void {
@@ -549,6 +567,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.publish({
       phase,
       mode: this.mode,
+      fastAgent: this.fastAgent,
       target: this.targets.shown,
       hasBufferedSpeech: seg.hasBufferedSpeech,
       pendingSends: this.turns.pendingSends,

@@ -15,7 +15,10 @@ import {
   resolveProviderSkillsForCwd,
   skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
-import { resolveComposerAudioSupport } from "@t3tools/client-runtime/fork/composer-voice-mode";
+import {
+  resolveComposerAudioSupport,
+  resolveLiveVoiceFastSupport,
+} from "@t3tools/client-runtime/fork/composer-voice-mode";
 import {
   readDraftSelection,
   saveDraftSelection,
@@ -55,7 +58,10 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2PromptSuggestion,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
@@ -103,7 +109,7 @@ import {
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View, type ViewRef } from "nitro-ui-renderer";
+import { type ColorValue, Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
@@ -174,6 +180,7 @@ import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/revie
 import {
   composerSettingsAtom,
   environmentThreadDetails,
+  environmentThreadShells,
   sendMessage,
 } from "../../state/threads.ts";
 import {
@@ -223,6 +230,7 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import { useComposerVoiceButton } from "../voice/composerVoiceButton.ts";
 import { LiveVoiceBar } from "../voice/LiveVoiceBar.tsx";
+import { LiveVoiceFastIcon } from "../voice/LiveVoiceFastIcon.tsx";
 import type { ComposerVoiceTarget } from "../voice/liveVoiceDelivery.ts";
 import { useLiveVoiceFollow } from "../voice/liveVoiceFollow.ts";
 import { liveVoiceSession } from "../voice/liveVoiceSession.ts";
@@ -267,6 +275,7 @@ function triggerAt(
 
 function RoundButton(props: {
   readonly icon: string;
+  readonly renderIcon?: (size: number, color: ColorValue) => React.ReactNode;
   readonly title: string;
   readonly onPress: () => void;
   readonly filled: boolean;
@@ -318,6 +327,8 @@ function RoundButton(props: {
         >
           {busy ? (
             <ActivityIndicator layout={{ width: sendIconSize, height: sendIconSize }} />
+          ) : props.renderIcon ? (
+            props.renderIcon(sendIconSize, enabled ? tone.icon : theme.tertiary)
           ) : (
             <Icon
               name={props.icon}
@@ -328,6 +339,8 @@ function RoundButton(props: {
         </View>
       ) : busy ? (
         <ActivityIndicator layout={{ width: iconSize, height: iconSize }} />
+      ) : props.renderIcon ? (
+        props.renderIcon(iconSize, enabled ? theme.foreground : theme.tertiary)
       ) : (
         <Icon
           name={props.icon}
@@ -405,6 +418,7 @@ function SendButton(props: {
 /** A voice mode's button; a long press chooses between the modes. */
 function VoiceButton(props: {
   readonly icon: string;
+  readonly renderIcon?: (size: number, color: ColorValue) => React.ReactNode;
   readonly title: string;
   readonly onPress: () => void;
   readonly large: boolean;
@@ -1365,21 +1379,34 @@ export const Composer = memo(function Composer(props: {
     startThread,
     persistUnsentTarget,
   };
+  const threadShell = useAtomValue(environmentThreadShells.threadShellAtom(props.threadRef));
+  const liveFastSupport = resolveLiveVoiceFastSupport({
+    isSideChat: threadShell?.lineage.sideChat === true,
+    isSubagent: threadShell != null && isDelegatedAppThread(threadShell),
+    serverSupported: picks.config === null ? undefined : picks.config.liveVoiceFastMode === true,
+    providers: picks.config?.providers,
+    settings: picks.config?.settings,
+    projectId: picks.projectId,
+  });
   const liveModelUnavailable =
     queuedEdit !== null
       ? connected && isModelSelectionUnavailable(picks.config, liveModelSelection, picks.projectId)
       : modelUnavailable;
+  const liveCanFollow =
+    liveAudioSupport === "supported" &&
+    !workspaceBlocked &&
+    !operateDenied &&
+    !liveModelUnavailable;
   const liveHere = useLiveVoiceFollow(
     liveVoiceTarget,
-    liveAudioSupport === "supported" &&
-      !workspaceBlocked &&
-      !operateDenied &&
-      !liveModelUnavailable,
+    liveCanFollow,
+    liveCanFollow && liveFastSupport === "supported",
   );
   const voiceButton = useComposerVoiceButton({
     target: liveVoiceTarget,
     liveHere,
     audioSupport: liveAudioSupport,
+    fastSupport: liveFastSupport,
     canSend: sendOpen && queuedEdit === null && !redirectsApproval && props.run?.userInput == null,
     sendBlockClearsItself: sendInFlight || importsPending || savingPaste,
     dictation: {
@@ -2072,10 +2099,17 @@ export const Composer = memo(function Composer(props: {
       ) : (
         <VoiceButton
           icon={voiceButton.icon}
+          {...(voiceButton.mode === "live-voice-fast"
+            ? {
+                renderIcon: (size, color) => <LiveVoiceFastIcon size={size} color={color} />,
+              }
+            : {})}
           title={
             voiceButton.mode === "voice-call"
               ? m(msg("Start voice call"))
-              : m(msg("Start live voice"))
+              : voiceButton.mode === "live-voice-fast"
+                ? m(msg("Start live voice fast"))
+                : m(msg("Start live voice"))
           }
           onPress={voiceButton.startLive}
           large={usesLargeControls}
