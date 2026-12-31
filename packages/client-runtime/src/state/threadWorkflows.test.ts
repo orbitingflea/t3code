@@ -131,6 +131,12 @@ describe("thread workflows", () => {
         },
         { id: "later", status: "queued", userMessageId: "message-later", ordinal: 3 },
         {
+          id: "for-both-voice-agents",
+          status: "queued",
+          userMessageId: "message-spoken",
+          ordinal: 4,
+        },
+        {
           id: "first",
           status: "queued",
           userMessageId: "message-first",
@@ -153,6 +159,7 @@ describe("thread workflows", () => {
           ],
         },
         { id: "message-later", text: "Later" },
+        { id: "message-spoken", text: "Spoken", shownWhileQueued: true },
       ],
       providerTurns: [
         {

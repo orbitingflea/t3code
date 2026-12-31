@@ -41,6 +41,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import { createLiveVoiceContextRecord } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -5786,6 +5787,86 @@ it.effect("keeps an ended run's unread steer ahead of a racing send and preserve
       childAfter.runs.find((run) => run.userMessageId === followUpMsgId)?.status,
       "starting",
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps a message for both voice agents in the transcript while it waits", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:voice-wait");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:voice-wait"),
+      threadId,
+      projectId: ProjectId.make("project:voice-wait"),
+      title: "Voice",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const messageId = MessageId.make("msg:voice-wait");
+    const send = {
+      type: "message.dispatch",
+      threadId,
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    } as const;
+    yield* orchestrator.dispatch({
+      ...send,
+      commandId: CommandId.make("start:voice-wait"),
+      messageId: MessageId.make("msg:voice-first"),
+      text: "first",
+      dispatchMode: { type: "start_immediately" },
+    });
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    // The first turn is still starting, so the message can't go in yet.
+    yield* orchestrator.dispatch({
+      ...send,
+      commandId: CommandId.make("send:voice-wait"),
+      messageId,
+      text: "what broke?",
+      context: {
+        version: 1,
+        records: [
+          { ...createLiveVoiceContextRecord(), payload: { duplex: { track: "slow" as const } } },
+        ],
+      },
+      dispatchMode: { type: "steer_active", targetRunId: runs[0]!.id },
+    });
+
+    const waiting = Effect.gen(function* () {
+      const records = yield* projections.getThreadRecords(threadId, ["runs", "turnItems"]);
+      const run = records.runs.find((candidate) => candidate.userMessageId === messageId)!;
+      const item = records.turnItems.find((candidate) => candidate.runId === run.id);
+      return { run, item };
+    });
+    const { run, item } = yield* waiting;
+    assert.equal(run.status, "queued");
+    assert.deepInclude(item, {
+      type: "user_message",
+      messageId,
+      inputIntent: "queued_turn",
+      status: "pending",
+    });
+    const opened = yield* projections.getThreadSnapshotWindow(threadId, { rowLimit: 50 });
+    assert.include(
+      opened.projection.visibleTurnItems.map((row) => row.sourceItemId),
+      item!.id,
+    );
+
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel:voice-wait"),
+      threadId,
+      runId: run.id,
+    });
+    assert.equal((yield* waiting).item?.status, "cancelled");
   }).pipe(Effect.provide(layerTest)),
 );
 

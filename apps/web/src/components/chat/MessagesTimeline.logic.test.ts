@@ -4374,7 +4374,7 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
 });
 
 it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
-  "keeps an unread pending steered notification after a streaming pre-steer reply in %s mode",
+  "keeps unread steers and the fast voice agent's reply after a pre-steer reply in %s mode",
   (toolCallVisibility) => {
     const fixture = makeStreamingTimelineFixture();
     const source = fixture.visibleTurnItems[0]!;
@@ -4405,8 +4405,35 @@ it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
       },
       {
         ...common,
-        id: TurnItemId.make("item-reply"),
+        id: TurnItemId.make("item-question"),
+        runId: RunId.make("run-waiting"),
         ordinal: 2,
+        status: "pending",
+        completedAt: null,
+        type: "user_message",
+        messageId: MessageId.make("message-question"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "queued_turn",
+        shownWhileQueued: true,
+        text: "How long will it take?",
+        attachments: [],
+      },
+      {
+        ...common,
+        id: TurnItemId.make("item-spoken-reply"),
+        runId: RunId.make("run-waiting"),
+        parentItemId: TurnItemId.make("item-question"),
+        ordinal: 3,
+        status: "running",
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__voice_speak",
+        input: { text: "About a minute." },
+      },
+      {
+        ...common,
+        id: TurnItemId.make("item-reply"),
+        ordinal: 4,
         status: "completed",
         type: "assistant_message",
         messageId: MessageId.make("msg-reply"),
@@ -4445,8 +4472,10 @@ it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
     const replyIndex = rows.findIndex(
       (row) => row.kind === "message" && row.message.id === MessageId.make("msg-reply"),
     );
-    const noticeIndex = rows.findIndex((row) => row.id === "item-pending-bg-notice");
     expect(replyIndex).toBeGreaterThan(-1);
-    expect(noticeIndex).toBeGreaterThan(replyIndex);
+    expect(rows.slice(-3).map((row) => (row.kind === "message" ? row.message.id : row.id))).toEqual(
+      ["item-pending-bg-notice", "message-question", "item-spoken-reply"],
+    );
+    expect(rows.length - 3).toBeGreaterThan(replyIndex);
   },
 );
