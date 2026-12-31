@@ -21,6 +21,8 @@ Open **Settings → Voice → Transcribe with** (**Transcribe on** on mobile).
 
 Talk with the thread's agent without touching the composer: **Live voice** answers in text and **Voice call** also answers aloud (open the voice mode menu next to the composer microphone on web/desktop, or hold the microphone button in the Nitro app). While the thread's agent works, **Settings → Voice → Fast voice agent** (default on for meetings and voice calls, off for live voice) lets a faster audio-capable model (default Gemini Helium, Medium) answer right away while sharing context with the thread's agent.
 
+On web and desktop, both keep sound from your speakers out of the microphone. In Chrome, Edge or the desktop app on Windows 11 this covers every app; elsewhere it covers only T3 Code or its browser.
+
 ## Troubleshooting
 
 Under **Settings → Voice → Advanced**, use **Test microphone** for local playback, check microphone priority and choose **Models → Use model** after downloading. Add unusual terms to your dictionary. To hide the microphone turn off both transcription and raw audio, or disable **Enable dictation** on mobile.
