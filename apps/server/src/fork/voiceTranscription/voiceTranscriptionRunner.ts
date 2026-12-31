@@ -29,6 +29,7 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { findLaunchHookNoAvailableAccountError } from "../launchHook/launchHook.ts";
 import { readPcm16Wav } from "../pcm16Wav.ts";
+import { makeVoiceCompressor, toVoiceUpload } from "../voiceCompression/voiceCompression.ts";
 
 const MAX_ERROR_MESSAGE_CHARS = 300;
 const MAX_SILENCE_CHECK_PCM_BYTES = 64 * 1024 * 1024;
@@ -130,6 +131,7 @@ export const makeVoiceTranscriber = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const decodeVoice = yield* makeVoiceDecoder;
+  const { compress } = yield* makeVoiceCompressor;
 
   const failed = (logContext: Readonly<Record<string, unknown>>, detail: string, cause?: unknown) =>
     Effect.logWarning("Voice transcription failed", {
@@ -181,9 +183,12 @@ export const makeVoiceTranscriber = Effect.gen(function* () {
     if (Option.isSome(s16le) && isSilentVoiceSamples({ s16le: s16le.value })) {
       return { status: "completed" as const, transcript: NO_VOICE_DETECTED_TRANSCRIPT };
     }
+    const upload = wav.ok
+      ? toVoiceUpload(audioBytes, yield* compress(audioBytes))
+      : { audioBytes, mimeType };
     const transcribe = resolveTranscriber(projectId).pipe(
       Effect.flatMap(({ transcribeVoice, model, thoughtLevel }) =>
-        transcribeVoice({ audioBytes, mimeType, prompt, model, thoughtLevel }),
+        transcribeVoice({ ...upload, prompt, model, thoughtLevel }),
       ),
       Effect.catchCause((cause) => Effect.fail(toStepError(cause))),
     );
