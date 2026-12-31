@@ -337,11 +337,11 @@ it.effect("skips silent M4A recordings and sends audible or undecodable ones", (
     assert.strictEqual(sent.length, 3);
     assert.strictEqual(spawnCount, 3);
 
-    ffmpegPath = "/usr/bin/ffmpeg";
     assert.deepStrictEqual(yield* run(recording), {
       status: "completed",
       transcript: "Spoken",
     });
+    assert.strictEqual(sent.at(-1)?.mimeType, "audio/wav");
     assert.strictEqual(spawnCount, 3);
   }).pipe(
     Effect.provide(

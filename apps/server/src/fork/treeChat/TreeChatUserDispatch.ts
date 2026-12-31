@@ -22,6 +22,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../config.ts";
@@ -55,6 +57,8 @@ export const make = Effect.fn("TreeChatService.makeUserDispatch")(function* ({
 }: TreeChatThreads) {
   const sql = yield* SqlClient.SqlClient;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const random = yield* SecureRandom.SecureRandom;
@@ -105,7 +109,7 @@ export const make = Effect.fn("TreeChatService.makeUserDispatch")(function* ({
     const requestedAttachment = treeVoiceToFileAttachment(inputVoice);
     if (voiceMessageDuration(requestedAttachment) === null) {
       return yield* TreeChatStore.treeChatInvalid(
-        "Tree Chat voice card requires a valid recorded WAV attachment.",
+        "Tree Chat voice card requires a valid voice recording attachment.",
       );
     }
     if (!AttachmentClaims.attachmentIsPendingUpload(requestedAttachment)) {
@@ -118,6 +122,8 @@ export const make = Effect.fn("TreeChatService.makeUserDispatch")(function* ({
       attachments: [requestedAttachment],
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(ServerConfig.ServerConfig, serverConfig),
       Effect.provideService(DocumentText.DocumentText, documentText),
       Effect.mapError((error) => TreeChatStore.treeChatInvalid(error.message)),

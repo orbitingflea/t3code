@@ -764,7 +764,7 @@ export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
 
 /**
  * Ensures voice attachments on a message targeting a non-audio model are transcribed first,
- * then rewrites the delivery copy to plain text without voice `.wav` attachments.
+ * then rewrites the delivery copy to plain text without voice attachments.
  */
 export const prepareVoiceMessageForDelivery = Effect.fn(
   "VoiceTurnDelivery.prepareVoiceMessageForDelivery",

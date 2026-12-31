@@ -16,6 +16,7 @@ import {
   resolveAttachmentPath,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { storeCompressedVoice } from "../fork/voiceCompression/voiceCompression.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
 export class AttachmentClaimError extends Schema.TaggedError<AttachmentClaimError>()(
@@ -131,6 +132,14 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
               message: `Attachment '${attachment.name}' cannot be sent: attachment type does not match the upload.`,
             });
           }
+          const compressedVoice = yield* storeCompressedVoice({
+            attachmentsDir: serverConfig.attachmentsDir,
+            threadId: input.threadId,
+            attachment: normalized,
+            wavPath: claim.currentPath,
+            onStore: (path) => claimedPaths.push(path),
+          });
+          if (compressedVoice !== null) return compressedVoice;
           // Copies isolate edits from the retry source. Keep the uncancellable copy and rollback registration
           // uninterruptible so cleanup always sees completed writes.
           yield* fileSystem.copyFile(claim.currentPath, claim.finalPath).pipe(

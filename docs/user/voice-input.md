@@ -15,7 +15,7 @@ Open **Settings → Voice → Transcribe with** (**Transcribe on** on mobile).
 
 ## Send a recording
 
-**Raw audio** is on by default on this device. Compatible models receive recordings directly while an available server transcription provider transcribes in the background with recent visible context; models without audio support record with the same gesture and send the server-model transcript text. Recordings remain in sent messages for playback (choose **Retry** if transcription fails; silent clips show `[Voice not detected]`). Codex needs a CLI connection for direct audio (ChatGPT sharing receives server-model transcripts). [Antigravity](./providers-antigravity.md#skills-and-attachments) allows 20 MiB per audio file. Audio-capable ACP agents receive up to 10 MiB of WAV per message.
+**Raw audio** is on by default on this device. Compatible models receive recordings directly while an available server transcription provider transcribes in the background with recent visible context; models without audio support record with the same gesture and send the server-model transcript text. Recordings remain in sent messages for playback, stored and sent as M4A when the host has FFmpeg on its `PATH` and as larger WAV files otherwise (choose **Retry** if transcription fails; silent clips show `[Voice not detected]`). Codex needs a CLI connection for direct audio (ChatGPT sharing receives server-model transcripts). [Antigravity](./providers-antigravity.md#skills-and-attachments) allows 20 MiB per audio file. Audio-capable ACP agents receive up to 10 MiB of WAV per message.
 
 ## Talk hands-free
 
