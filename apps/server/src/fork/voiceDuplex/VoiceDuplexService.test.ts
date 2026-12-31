@@ -410,4 +410,90 @@ describe("VoiceDuplexService", () => {
       ]);
     }).pipe(Effect.scoped, Effect.provide(layer())),
   );
+
+  it.effect(
+    "skips queued, cancelled, and rolled-back typed messages while keeping started ones",
+    () =>
+      Effect.gen(function* () {
+        const { send, fast } = yield* conversation;
+        const sql = yield* SqlClient.SqlClient;
+        const storeRun = (
+          runId: string,
+          ordinal: number,
+          status: string,
+          payload: Record<string, unknown> = { startedAt: null },
+        ) =>
+          sql`
+            INSERT INTO orchestration_v2_projection_runs (
+              run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id,
+              status, requested_at, completed_at, payload_json
+            )
+            VALUES (
+              ${runId}, ${THREAD}, ${ordinal}, 'codex', 'codex', ${null},
+              ${status}, '2026-01-01T00:00:00.000Z', ${null}, ${JSON.stringify({ id: runId, ...payload })}
+            )
+          `;
+        const storeMessage = (
+          id: string,
+          threadId: ThreadId,
+          at: string,
+          runId: string | null = null,
+        ) =>
+          sql`
+            INSERT INTO orchestration_v2_projection_messages (
+              message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json
+            )
+            VALUES (${id}, ${threadId}, ${runId}, 'user', 0, ${at}, ${at}, ${JSON.stringify({
+              text: `Text of ${id}`,
+              createdBy: "user",
+            })})
+          `;
+
+        yield* storeMessage(
+          voiceFastMessageIdOf(MessageId.make("heard")),
+          FAST,
+          "2026-01-01T00:00:01.000Z",
+        );
+        yield* storeRun("run-running", 1, "running", { startedAt: "2026-01-01T00:00:02.000Z" });
+        yield* storeRun("run-queued", 2, "queued");
+        yield* storeRun("run-cancelled", 3, "cancelled");
+        yield* storeRun("run-rolled-back", 4, "rolled_back");
+        yield* storeRun("run-started-cancelled", 5, "cancelled", {
+          startedAt: "2026-01-01T00:00:06.000Z",
+        });
+        yield* storeRun("run-continuation-cancelled", 6, "cancelled", {
+          startedAt: null,
+          restartContinuationOfRunId: "run-running",
+        });
+
+        yield* storeMessage("steered", THREAD, "2026-01-01T00:00:02.000Z", "run-running");
+        yield* storeMessage("queued", THREAD, "2026-01-01T00:00:03.000Z", "run-queued");
+        yield* storeMessage("cancelled", THREAD, "2026-01-01T00:00:04.000Z", "run-cancelled");
+        yield* storeMessage("rolled-back", THREAD, "2026-01-01T00:00:05.000Z", "run-rolled-back");
+        yield* storeMessage(
+          "started-cancelled",
+          THREAD,
+          "2026-01-01T00:00:06.000Z",
+          "run-started-cancelled",
+        );
+        yield* storeMessage(
+          "continuation-cancelled",
+          THREAD,
+          "2026-01-01T00:00:07.000Z",
+          "run-continuation-cancelled",
+        );
+
+        yield* send(QUESTION, spoken);
+        expect(duplexOf(yield* fast)?.updates).toEqual([
+          {
+            kind: "activity",
+            text: [
+              "User: Text of steered",
+              "User: Text of started-cancelled",
+              "User: Text of continuation-cancelled",
+            ].join("\n"),
+          },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
 });
