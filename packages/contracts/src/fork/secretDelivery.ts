@@ -67,16 +67,24 @@ export const DeliverSecretToolInput = Schema.Struct({
 });
 export type DeliverSecretToolInput = typeof DeliverSecretToolInput.Type;
 
+const NonEmptyFilePath = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(4096),
+  Schema.makeFilter((value) => !value.includes("\0"), {
+    message: "file path must not contain null bytes",
+  }),
+);
+
 export const DeliverSecretFieldInput = Schema.Struct({
   label: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
-  file: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  file: NonEmptyFilePath,
 });
 export type DeliverSecretFieldInput = typeof DeliverSecretFieldInput.Type;
 
 export const DeliverSecretInput = Schema.Struct({
   label: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   reason: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
-  file: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
+  file: Schema.optional(NonEmptyFilePath),
   fields: Schema.optional(
     Schema.Array(DeliverSecretFieldInput).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
   ),

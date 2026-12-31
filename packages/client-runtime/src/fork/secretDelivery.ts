@@ -88,7 +88,7 @@ export function secretDeliveryReasonParts(item: Pick<SecretDeliveryItem, "url" |
   return secretRequestReasonParts(item);
 }
 
-export function secretDeliveryErrorReason(error: unknown): string | undefined {
+function secretDeliveryErrorReason(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined;
   if ("_tag" in error && error._tag === "SecretDeliveryError" && "reason" in error) {
     return typeof error.reason === "string" ? error.reason : undefined;

@@ -11,13 +11,11 @@ import {
   type SecretDeliveryFieldDisplay,
   type SecretDeliveryItem,
 } from "@t3tools/client-runtime/fork/secret-delivery";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import * as Cause from "effect/Cause";
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -36,6 +34,7 @@ import { Button } from "../../components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -71,7 +70,7 @@ export type SecretDeliveryReadAction = () => Promise<
       readonly _tag: "Success";
       readonly value: { readonly values: Readonly<Record<string, string>> };
     }
-  | { readonly _tag: "Failure"; readonly cause: unknown }
+  | { readonly _tag: "Failure"; readonly cause: Cause.Cause<unknown> }
 >;
 
 export function SecretDeliveryCard(props: {
@@ -188,8 +187,8 @@ function ActiveSecretDeliveryCard(props: {
       setValues(result.value.values);
       return result.value.values;
     }
-    if (!isAtomCommandInterrupted(result as never)) {
-      const failure = squashAtomCommandFailure(result as never);
+    if (!Cause.hasInterruptsOnly(result.cause)) {
+      const failure = squashAtomCommandFailure(result);
       if (isSecretDeliveryGoneError(failure)) {
         setValues(null);
         setRevealedKeys(new Set());
@@ -225,7 +224,11 @@ function ActiveSecretDeliveryCard(props: {
       return;
     }
     try {
-      await navigator.clipboard.writeText(secret);
+      const copied = await writeTextToClipboard(secret);
+      if (!copied) {
+        setError("Could not copy to clipboard.");
+        return;
+      }
       setCopiedKey(key);
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);

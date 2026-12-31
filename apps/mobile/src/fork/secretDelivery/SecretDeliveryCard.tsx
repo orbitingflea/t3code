@@ -28,7 +28,7 @@ import { View, type ColorValue } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -178,7 +178,11 @@ function ActiveSecretDeliveryCard(props: {
       setError("This secret value is missing.");
       return;
     }
-    copyTextWithHaptic(secret);
+    const copied = await tryCopyTextWithHaptic(secret, { target: "secret" });
+    if (!copied) {
+      setError("Could not copy to clipboard.");
+      return;
+    }
     setCopiedKey(key);
     if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
     copiedTimerRef.current = setTimeout(() => {

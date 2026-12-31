@@ -598,6 +598,21 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Share\nSharing\nShared\na secret",
+    {
+      detail: ({ status }: { status: string }) =>
+        status === "completed"
+          ? "Shared a secret"
+          : status === "failed"
+            ? "Failed to share a secret"
+            : status === "declined"
+              ? "Declined to share a secret"
+              : status === "stopped"
+                ? "Stopped sharing a secret"
+                : "Sharing a secret",
+    },
+  ],
+  [
     "Create\nCreating\nCreated\nT3 threads",
     {
       detail: ({ status }: { status: string }) =>

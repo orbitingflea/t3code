@@ -41,11 +41,7 @@ export const dispatchSecretDeliveryRecord = Effect.fn(
 )(function* <EEmit, EProj, EDispatch>(input: DispatchSecretDeliveryInput<EEmit, EProj, EDispatch>) {
   const { command } = input;
   const projection = yield* input.projectionStore
-    .getThreadRecords(
-      command.threadId,
-      ["runs", "nodes", "turnItems", "attempts", "providerTurns"],
-      { turnItemTypes: ["secret_delivery"], messageRoles: [] },
-    )
+    .getRunCardRecords(command.threadId, command.runId, command.nodeId, "secret_delivery")
     .pipe(Effect.mapError(input.onProjectionError));
   const run = projection.runs.find((candidate) => candidate.id === command.runId);
   if (run === undefined) {

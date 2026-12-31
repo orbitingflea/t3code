@@ -54,6 +54,15 @@ function isWithinDir(path: Path.Path, candidate: string, directory: string): boo
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
+function sameFileIdentity(a: FileSystem.File.Info, b: FileSystem.File.Info): boolean {
+  if (a.type !== "File" || b.type !== "File") return false;
+  if (a.dev !== b.dev || a.size !== b.size) return false;
+  if (Option.isNone(a.ino) || Option.isNone(b.ino) || a.ino.value !== b.ino.value) return false;
+  const aMtime = Option.getOrUndefined(a.mtime)?.getTime();
+  const bMtime = Option.getOrUndefined(b.mtime)?.getTime();
+  return aMtime !== undefined && aMtime === bMtime;
+}
+
 export interface SecretDeliveryDeliverInput {
   readonly threadId: ThreadId;
   readonly providerInstanceId: ProviderInstanceId;
@@ -125,6 +134,22 @@ const make = Effect.gen(function* () {
         detail: "Secret file path must be absolute.",
       });
     }
+    const stat = yield* fileSystem.lstat(filePath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SecretDeliveryError({
+            reason: "invalid_path",
+            detail: "Secret file does not exist or is unreadable.",
+            cause,
+          }),
+      ),
+    );
+    if (stat.type !== "File") {
+      return yield* new SecretDeliveryError({
+        reason: "invalid_path",
+        detail: "Secret file must be a regular file, not a symbolic link.",
+      });
+    }
     const resolved = yield* fileSystem.realPath(filePath).pipe(
       Effect.mapError(
         (cause) =>
@@ -145,28 +170,21 @@ const make = Effect.gen(function* () {
         detail: "Secret file path is in a restricted directory.",
       });
     }
-    const stat = yield* fileSystem.stat(filePath).pipe(
-      Effect.mapError(
-        (cause) =>
-          new SecretDeliveryError({
-            reason: "invalid_path",
-            detail: "Could not inspect secret file.",
-            cause,
-          }),
-      ),
-    );
-    if (stat.type !== "File") {
-      return yield* new SecretDeliveryError({
-        reason: "invalid_path",
-        detail: "Secret file must be a regular file.",
-      });
-    }
     if (Number(stat.size) > SECRET_DELIVERY_MAX_BYTES) {
       return yield* new SecretDeliveryError({ reason: "file_too_large" });
     }
     const bytes = yield* fileSystem
       .readFile(filePath)
       .pipe(Effect.mapError((cause) => new SecretDeliveryError({ reason: "read_failed", cause })));
+    const afterStat = yield* fileSystem
+      .lstat(filePath)
+      .pipe(Effect.mapError((cause) => new SecretDeliveryError({ reason: "read_failed", cause })));
+    if (!sameFileIdentity(stat, afterStat)) {
+      return yield* new SecretDeliveryError({
+        reason: "read_failed",
+        detail: "Secret file changed while reading.",
+      });
+    }
     if (bytes.byteLength > SECRET_DELIVERY_MAX_BYTES) {
       return yield* new SecretDeliveryError({ reason: "file_too_large" });
     }
@@ -182,7 +200,7 @@ const make = Effect.gen(function* () {
     if (value.trim().length === 0) {
       return yield* new SecretDeliveryError({ reason: "empty_file" });
     }
-    return value;
+    return { value, stat };
   });
 
   const deliver: SecretDeliveryService["Service"]["deliver"] = Effect.fn(
@@ -229,8 +247,13 @@ const make = Effect.gen(function* () {
     const turnItemId = yield* stableItemId(threadId, `${run.id}:${randomId}`);
 
     const values: Record<string, string> = {};
+    const readStats = new Map<string, FileSystem.File.Info>();
     for (const entry of entries) {
-      values[entry.key] = yield* readSecretFile(entry.filePath);
+      const readFile = yield* readSecretFile(entry.filePath);
+      values[entry.key] = readFile.value;
+      if (!readStats.has(entry.filePath)) {
+        readStats.set(entry.filePath, readFile.stat);
+      }
     }
 
     const savedAt = yield* Clock.currentTimeMillis;
@@ -277,10 +300,18 @@ const make = Effect.gen(function* () {
     let sourceFilesDeleted = false;
     let warning: string | undefined;
     if (input.keepFile !== true) {
-      const uniquePaths = [...new Set(entries.map((entry) => entry.filePath))];
-      const results = yield* Effect.forEach(uniquePaths, (filePath) =>
-        fileSystem.remove(filePath).pipe(
-          Effect.as(true),
+      const results = yield* Effect.forEach([...readStats.entries()], ([filePath, originalStat]) =>
+        Effect.gen(function* () {
+          const currentStat = yield* fileSystem.lstat(filePath);
+          if (!sameFileIdentity(originalStat, currentStat)) {
+            yield* Effect.logWarning(
+              "Skipped deleting delivered secret source file because it changed after reading",
+            );
+            return false;
+          }
+          yield* fileSystem.remove(filePath);
+          return true;
+        }).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Could not delete delivered secret source file", {
               errorTag: error._tag,
@@ -291,7 +322,7 @@ const make = Effect.gen(function* () {
       sourceFilesDeleted = results.every(Boolean);
       if (!sourceFilesDeleted) {
         warning =
-          "Secret was delivered, but one or more source files could not be deleted. Remove them manually.";
+          "Secret was delivered, but one or more source files changed or could not be deleted. Remove them manually.";
       }
     }
 
@@ -361,10 +392,15 @@ const make = Effect.gen(function* () {
       return match?.[1] === undefined ? [] : [match[1]];
     });
     for (const name of names) {
-      const stored = yield* store.get(name).pipe(Effect.orElseSucceed(Option.none));
-      const decoded = Option.flatMap(stored, (bytes) =>
-        decodeStored(new TextDecoder().decode(bytes)),
+      const stored = yield* store.get(name).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not inspect delivered secret during expiry sweep", {
+            errorTag: error._tag,
+          }).pipe(Effect.as(null)),
+        ),
       );
+      if (stored === null || Option.isNone(stored)) continue;
+      const decoded = decodeStored(new TextDecoder().decode(stored.value));
       if (Option.isSome(decoded) && now <= decoded.value.expiresAt) continue;
       yield* removeLogged(name);
     }
@@ -377,8 +413,8 @@ const make = Effect.gen(function* () {
 
   yield* sweepExpired;
   yield* sweepExpired.pipe(
-    Effect.delay("1 hour"),
     Effect.repeat(Schedule.spaced("1 hour")),
+    Effect.delay("1 hour"),
     Effect.forkScoped,
   );
 

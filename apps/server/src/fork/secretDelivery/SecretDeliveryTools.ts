@@ -12,8 +12,10 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
+import { assertNotLinked } from "../../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
+import { assertFullAccess, loadCaller } from "../../mcp/threadAccess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SecretDelivery from "./SecretDeliveryService.ts";
 
@@ -43,7 +45,7 @@ const DeliverSecretTool = Tool.make(DELIVER_SECRET_TOOL_NAME, {
   ],
 })
   .annotate(Tool.Title, "Deliver a secret to the user")
-  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const SecretDeliveryToolkit = Toolkit.make(DeliverSecretTool);
@@ -55,10 +57,24 @@ export const layerHandlers = McpToolAccess.toLayer(
     return {
       [DELIVER_SECRET_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
         Effect.gen(function* () {
-          const scope = yield* McpInvocationContext.McpInvocationContext;
-          const caller = yield* McpInvocationContext.requireThreadScope(
-            scope,
+          const caller = yield* loadCaller();
+          const threadScope = yield* McpInvocationContext.requireThreadScope(
+            caller.scope,
             DELIVER_SECRET_TOOL_NAME,
+          );
+          yield* assertNotLinked(caller, "deliver secrets from local files");
+          if (
+            caller.scope.runtimeModeCeiling !== undefined &&
+            caller.scope.runtimeModeCeiling !== "full-access"
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: `Only full-access, non-plan threads can deliver secrets from local files. This environment caps runtime mode at ${caller.scope.runtimeModeCeiling}.`,
+            });
+          }
+          yield* assertFullAccess(
+            caller,
+            `Only full-access, non-plan threads can deliver secrets from local files. This thread is in ${caller.limits.runtimeMode}/${caller.limits.interactionMode}.`,
           );
           const validated = yield* decodeDeliverSecretInput(params).pipe(
             Effect.mapError(
@@ -71,8 +87,8 @@ export const layerHandlers = McpToolAccess.toLayer(
           );
           return yield* service
             .deliver({
-              threadId: caller.thread.threadId,
-              providerInstanceId: caller.thread.providerInstanceId,
+              threadId: threadScope.thread.threadId,
+              providerInstanceId: threadScope.thread.providerInstanceId,
               input: validated,
             })
             .pipe(Effect.mapError(mapSecretDeliveryError));

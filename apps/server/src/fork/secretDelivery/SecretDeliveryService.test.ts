@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -14,22 +15,32 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  DELIVER_SECRET_TOOL_NAME,
+  DeliverSecretInput,
   SECRET_DELIVERY_MAX_BYTES,
   SECRET_DELIVERY_TTL_MS,
 } from "@t3tools/contracts/fork/secretDelivery";
 import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as Tool from "effect/ai/Tool";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as LegacyV1ThreadImporter from "../../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -40,8 +51,10 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as SecretDeliveryService from "./SecretDeliveryService.ts";
+import * as SecretDeliveryTools from "./SecretDeliveryTools.ts";
 
 const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+const decodeDeliverSecretInput = Schema.decodeEffect(DeliverSecretInput);
 const threadId = ThreadId.make("thread-secret-delivery");
 const projectId = ProjectId.make("project-1");
 const instanceId = ProviderInstanceId.make("codex");
@@ -68,10 +81,20 @@ const withService = <A, E>(
     readonly tempDir: string;
     readonly secretsDir: string;
     readonly dispatched: Array<OrchestrationV2ServerCommand>;
-  }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
+  }) => Effect.Effect<
+    A,
+    E,
+    | FileSystem.FileSystem
+    | Path.Path
+    | SecretDeliveryService.SecretDeliveryService
+    | ThreadManagementService.ThreadManagementService
+  >,
   options: {
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
+    readonly runtimeMode?: RuntimeMode;
+    readonly interactionMode?: ProviderInteractionMode;
+    readonly onBeforeRecord?: (fs: FileSystem.FileSystem, tempDir: string) => Effect.Effect<void>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -123,6 +146,12 @@ const withService = <A, E>(
                 }),
               );
             }
+            if (command.type === "secret_delivery.record" && options.onBeforeRecord !== undefined) {
+              dispatched.push(command);
+              return options
+                .onBeforeRecord(fs, tempDir)
+                .pipe(Effect.andThen(real.dispatch(command)));
+            }
             dispatched.push(command);
             return real.dispatch(command);
           },
@@ -158,8 +187,8 @@ const withService = <A, E>(
           title: "Secret delivery thread",
           providerInstanceId: instanceId,
           modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
+          runtimeMode: options.runtimeMode ?? "full-access",
+          interactionMode: options.interactionMode ?? "default",
           branch: null,
           worktreePath: null,
           createdBy: "user",
@@ -484,5 +513,121 @@ it.effect(
           assert.deepStrictEqual(storedEntries, []);
         }),
       { failedRecords: 1 },
+    ),
+);
+
+it.effect(
+  "rejects symlinks, preserves trailing-whitespace filenames, and skips deletion when a file is replaced",
+  () =>
+    withService(
+      ({ service, tempDir }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+
+          const target = path.join(tempDir, "real-secret.txt");
+          const link = path.join(tempDir, "link-secret.txt");
+          yield* fs.writeFileString(target, "real-secret-value");
+          yield* fs.symlink(target, link);
+
+          const symErr = yield* service
+            .deliver({
+              threadId,
+              providerInstanceId: instanceId,
+              input: { label: "Symlink", reason: "Must reject", file: link },
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(symErr.reason, "invalid_path");
+          assert.strictEqual(yield* fs.exists(target), true);
+          assert.strictEqual(yield* fs.exists(link), true);
+
+          const spacedPath = path.join(tempDir, "spaced.txt ");
+          yield* fs.writeFileString(spacedPath, "spaced-secret-value");
+          const decodedInput = yield* decodeDeliverSecretInput({
+            label: "Spaced",
+            reason: "Preserves trailing whitespace in filename",
+            file: spacedPath,
+          });
+          assert.strictEqual(decodedInput.file, spacedPath);
+
+          const swapped = path.join(tempDir, "swapped.txt");
+          yield* fs.writeFileString(swapped, "original");
+          const delivered = yield* service.deliver({
+            threadId,
+            providerInstanceId: instanceId,
+            input: { label: "Swapped", reason: "Replaced mid-flight", file: swapped },
+          });
+          assert.strictEqual(delivered.sourceFilesDeleted, false);
+          assert.isDefined(delivered.warning);
+          assert.strictEqual(yield* fs.readFileString(swapped), "replacement-content");
+          const read = yield* service.read({ threadId, turnItemId: delivered.turnItemId });
+          assert.deepStrictEqual(read.values, { "": "original" });
+        }),
+      {
+        onBeforeRecord: (fs, tempDir) =>
+          Effect.gen(function* () {
+            const swapped = `${tempDir}/swapped.txt`;
+            if (yield* fs.exists(swapped).pipe(Effect.orElseSucceed(() => false))) {
+              yield* fs.remove(swapped).pipe(Effect.ignore);
+              yield* fs.writeFileString(swapped, "replacement-content").pipe(Effect.ignore);
+            }
+          }),
+      },
+    ),
+);
+
+it.effect(
+  "marks deliver_secret destructive and rejects non-full-access callers before reading files",
+  () =>
+    withService(
+      ({ tempDir }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const secretFile = path.join(tempDir, "restricted.txt");
+          yield* fs.writeFileString(secretFile, "must-not-read");
+
+          const tool = SecretDeliveryTools.SecretDeliveryToolkit.tools[DELIVER_SECRET_TOOL_NAME];
+          assert.strictEqual(Context.getOrUndefined(tool.annotations, Tool.Destructive), true);
+
+          const scopeLayer = Layer.succeed(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("env-test"),
+            requestNamespace: "test",
+            thread: {
+              threadId,
+              providerInstanceId: instanceId,
+              providerSessionId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration" as const]),
+            issuedAt: 0,
+          });
+          const toolLayer = Layer.mergeAll(
+            McpToolAccess.HandlersLayer.layer(SecretDeliveryTools.layerHandlers).pipe(
+              Layer.provide(ProviderContinuationRequests.layer),
+            ),
+            scopeLayer,
+            ProviderContinuationRequests.layer,
+          );
+          const result = yield* Effect.gen(function* () {
+            const toolkit = yield* SecretDeliveryTools.SecretDeliveryToolkit;
+            return yield* toolkit
+              .handle(DELIVER_SECRET_TOOL_NAME, {
+                label: "Denied",
+                reason: "Auto mode cannot read local files",
+                file: secretFile,
+              })
+              .pipe(Stream.unwrap, Stream.runCollect);
+          }).pipe(Effect.provide(toolLayer));
+          const outcome = result.at(-1);
+          assert.isDefined(outcome);
+          assert.strictEqual(outcome.isFailure, true);
+          assert.strictEqual(
+            (outcome.result as { readonly code?: string }).code,
+            "capability_denied",
+          );
+          assert.strictEqual(yield* fs.exists(secretFile), true);
+        }),
+      { runtimeMode: "auto" },
     ),
 );
