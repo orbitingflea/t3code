@@ -38,10 +38,18 @@ export const liveVoiceStartOptionsForMode = (
 
 export type ComposerAudioSupport = "supported" | "unsupported-model" | "unavailable";
 
-export type LiveVoiceFastSupport = "supported" | "side-chat" | "no-fast-model" | "unavailable";
+export type LiveVoiceFastSupport =
+  | "supported"
+  | "side-chat"
+  | "subagent"
+  | "no-fast-model"
+  | "unsupported-server"
+  | "unavailable";
 
 export function resolveLiveVoiceFastSupport(input: {
   readonly isSideChat?: boolean | undefined;
+  readonly isSubagent?: boolean | undefined;
+  readonly serverSupported?: boolean | undefined;
   readonly providers: ReadonlyArray<ServerProvider> | null | undefined;
   readonly settings:
     | Pick<
@@ -53,6 +61,8 @@ export function resolveLiveVoiceFastSupport(input: {
   readonly projectId?: ProjectId | null | undefined;
 }): LiveVoiceFastSupport {
   if (input.isSideChat === true) return "side-chat";
+  if (input.isSubagent === true) return "subagent";
+  if (input.serverSupported === false) return "unsupported-server";
   if (input.providers == null || input.settings == null) return "unavailable";
   return resolveVoiceDuplexFastModel(input.settings, input.providers, input.projectId) !== null
     ? "supported"
@@ -162,21 +172,9 @@ export function resolveComposerVoiceMode(
     };
   }
   const fastAvailable = input.liveVoiceFastAvailable ?? input.liveVoiceAvailable;
-  if (input.preferredMode === "live-voice-fast" && !fastAvailable) {
-    if (input.liveVoiceAvailable) {
-      return {
-        effectiveMode: "live-voice",
-        showSwitcher: true,
-      };
-    }
-    if (input.dictationCanStart) {
-      return {
-        effectiveMode: "dictation",
-        showSwitcher: true,
-      };
-    }
+  if (input.preferredMode === "live-voice-fast" && !fastAvailable && input.liveVoiceAvailable) {
     return {
-      effectiveMode: "live-voice-fast",
+      effectiveMode: "live-voice",
       showSwitcher: true,
     };
   }

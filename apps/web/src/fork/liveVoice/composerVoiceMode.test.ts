@@ -265,9 +265,13 @@ describe("resolveComposerVoiceMode", () => {
 });
 
 describe("resolveLiveVoiceFastDisabledReason", () => {
-  it("explains side chats and missing fast models", () => {
+  it("explains side chats, subagent threads, older servers, and missing fast models", () => {
     expect(resolveLiveVoiceFastDisabledReason("supported")).toBeNull();
     expect(resolveLiveVoiceFastDisabledReason("side-chat")).toBe("Unavailable in side chats");
+    expect(resolveLiveVoiceFastDisabledReason("subagent")).toBe("Unavailable in subagent threads");
+    expect(resolveLiveVoiceFastDisabledReason("unsupported-server")).toBe(
+      "Update this server to use live voice fast",
+    );
     expect(resolveLiveVoiceFastDisabledReason("no-fast-model")).toBe(
       "No fast agent model available",
     );
@@ -279,6 +283,20 @@ describe("resolveLiveVoiceFastDisabledReason", () => {
         settings: null,
       }),
     ).toBe("side-chat");
+    expect(
+      resolveLiveVoiceFastSupport({
+        isSubagent: true,
+        providers: null,
+        settings: null,
+      }),
+    ).toBe("subagent");
+    expect(
+      resolveLiveVoiceFastSupport({
+        serverSupported: false,
+        providers: null,
+        settings: null,
+      }),
+    ).toBe("unsupported-server");
   });
 });
 

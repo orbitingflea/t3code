@@ -23,6 +23,10 @@ export function resolveLiveVoiceFastDisabledReason(support: LiveVoiceFastSupport
       return null;
     case "side-chat":
       return "Unavailable in side chats";
+    case "subagent":
+      return "Unavailable in subagent threads";
+    case "unsupported-server":
+      return "Update this server to use live voice fast";
     case "no-fast-model":
       return "No fast agent model available";
     case "unavailable":

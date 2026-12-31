@@ -79,7 +79,7 @@ import {
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import { isDelegatedAppThread, type OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -2614,8 +2614,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       { settings, projectId: activeProjectId },
     );
   const acceptsAudio = !isComposerApprovalState && !activePendingProgress && modelAcceptsAudio;
+  const supportsLiveVoiceFastMode = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => (config === null ? undefined : config.liveVoiceFastMode === true),
+  );
   const liveVoiceFastSupport = resolveLiveVoiceFastSupport({
     isSideChat: activeThread?.lineage.sideChat === true,
+    isSubagent: activeThread !== undefined && isDelegatedAppThread(activeThread),
+    serverSupported: supportsLiveVoiceFastMode,
     providers: providerInstanceEntries.map((entry) => entry.snapshot),
     settings,
     projectId: activeProjectId,

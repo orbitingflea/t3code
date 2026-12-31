@@ -8065,6 +8065,8 @@
   "d6967a4f1b7c2297": "Current model does not support audio",
   "2ffd957ad1840f43": "Unavailable right now",
   "b60beeab2613c727": "Unavailable in side chats",
+  "8afeeee987f5254b": "Unavailable in subagent threads",
+  "785c67bb593e1817": "Update this server to use live voice fast",
   "5c948acaa80e8b89": "No fast agent model available",
   "d7c2500eea49518d": "Voice input",
   "58c504154e01cd87": "Record one message",

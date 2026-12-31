@@ -20,9 +20,10 @@ import type {
   LiveVoiceReplyMode,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
 } from "@t3tools/contracts/orchestrationV2";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import { splitSpokenCallSentences } from "@t3tools/shared/fork/spokenCallSentences";
@@ -278,7 +279,9 @@ const make = Effect.gen(function* () {
     let projectId = message.projectId;
     if (projectId === undefined) {
       const thread = yield* threads.getThreadShell(threadId);
-      if (thread === null || thread.lineage.sideChat === true) return single;
+      if (thread === null || thread.lineage.sideChat === true || isDelegatedAppThread(thread)) {
+        return single;
+      }
       projectId = thread.projectId;
     }
     const modelSelection = yield* fastModelFor(voice, projectId);

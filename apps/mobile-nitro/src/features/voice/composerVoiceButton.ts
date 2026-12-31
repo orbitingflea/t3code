@@ -77,11 +77,15 @@ export function useComposerVoiceButton(input: {
     liveUnavailable ??
     (input.fastSupport === "side-chat"
       ? m(msg("Unavailable in side chats"))
-      : input.fastSupport === "no-fast-model"
-        ? m(msg("No fast agent model available"))
-        : input.fastSupport === "unavailable"
-          ? m(msg("Unavailable right now"))
-          : null);
+      : input.fastSupport === "subagent"
+        ? m(msg("Unavailable in subagent threads"))
+        : input.fastSupport === "unsupported-server"
+          ? m(msg("Update this server to use live voice fast"))
+          : input.fastSupport === "no-fast-model"
+            ? m(msg("No fast agent model available"))
+            : input.fastSupport === "unavailable"
+              ? m(msg("Unavailable right now"))
+              : null);
   const items: ReadonlyArray<MenuItem> = [
     {
       id: "dictation",

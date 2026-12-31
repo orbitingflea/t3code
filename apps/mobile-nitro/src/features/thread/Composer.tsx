@@ -58,7 +58,10 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2PromptSuggestion,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
@@ -1379,6 +1382,8 @@ export const Composer = memo(function Composer(props: {
   const threadShell = useAtomValue(environmentThreadShells.threadShellAtom(props.threadRef));
   const liveFastSupport = resolveLiveVoiceFastSupport({
     isSideChat: threadShell?.lineage.sideChat === true,
+    isSubagent: threadShell != null && isDelegatedAppThread(threadShell),
+    serverSupported: picks.config === null ? undefined : picks.config.liveVoiceFastMode === true,
     providers: picks.config?.providers,
     settings: picks.config?.settings,
     projectId: picks.projectId,

@@ -86,9 +86,17 @@ const withRetiredSettings = (document: ManagedPolicyDocument): ManagedPolicyDocu
     linkedEnvironmentsEnabled: links,
     mcpGatewayEnabled: gateway,
     simlockDeviceHostsEnabled: simlock,
+    voiceDuplexLiveVoice: retiredVoiceDuplexLiveVoice,
     ...settings
   } = document.settings ?? {};
-  if (links === undefined && gateway === undefined && simlock === undefined) return document;
+  if (
+    links === undefined &&
+    gateway === undefined &&
+    simlock === undefined &&
+    retiredVoiceDuplexLiveVoice === undefined
+  ) {
+    return document;
+  }
   const lockedOff = (entry: typeof links) => entry?.locked === true && entry.value === false;
   const limits = {
     ...(lockedOff(links) ? { linkedEnvironments: false } : {}),

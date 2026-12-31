@@ -1241,7 +1241,13 @@ describe("Live voice UI", () => {
       readonly dictationDownload?: { downloaded: number; total: number } | null;
       readonly dictationPhase?: "idle" | "recording";
       readonly acceptsAudio?: boolean;
-      readonly fastSupport?: "supported" | "side-chat" | "no-fast-model" | "unavailable";
+      readonly fastSupport?:
+        | "supported"
+        | "side-chat"
+        | "subagent"
+        | "unsupported-server"
+        | "no-fast-model"
+        | "unavailable";
       readonly createBlockReason?: string;
       readonly liveVoiceAllowed?: boolean;
       readonly sendDisabledReason?: string;

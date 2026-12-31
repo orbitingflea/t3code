@@ -38,6 +38,8 @@ import { voiceProvidersLayer } from "../voiceTranscription/testFixture.ts";
 import * as VoiceDuplexService from "./VoiceDuplexService.ts";
 
 const THREAD = ThreadId.make("thread-1");
+const SUBAGENT = ThreadId.make("thread-subagent");
+const DELEGATED = ThreadId.make("thread-delegated");
 const FAST = voiceFastThreadIdOf(THREAD);
 const CLIENT = SpokenCallClientId.make("client-1");
 const QUESTION = MessageId.make("question");
@@ -160,7 +162,15 @@ const layerThreads = Layer.effect(
           Effect.succeed({
             id,
             projectId: ProjectId.make("project-1"),
-            lineage: id === FAST ? { sideChat: true, parentThreadId: THREAD } : {},
+            lineage:
+              id === FAST
+                ? { sideChat: true, parentThreadId: THREAD }
+                : id === SUBAGENT
+                  ? { relationshipToParent: "subagent", parentThreadId: THREAD }
+                  : {},
+            ...(id === DELEGATED
+              ? { delegatedFrom: { environmentId: "env-1", threadId: THREAD } }
+              : {}),
           }),
         getMessagesById: (_: ThreadId, ids: ReadonlyArray<MessageId>) =>
           Effect.sync(
@@ -542,6 +552,21 @@ describe("VoiceDuplexService", () => {
       });
       expect(shown.spokenMessage.status).toBe("completed");
       expect(shown.spokenMessage.text).toBe("On it.");
+
+      for (const skippedThreadId of [SUBAGENT, DELEGATED]) {
+        const skipped = yield* service.prepare({
+          threadId: skippedThreadId,
+          messageId: MessageId.make(`fast-${skippedThreadId}`),
+          commandId: CommandId.make(`cmd-fast-${skippedThreadId}`),
+          text: "Question",
+          attachments: [],
+          context: voiceContext({ replyMode: "text", fastAgent: true }),
+          createdBy: "user",
+          creationSource: "web",
+        });
+        expect(extractLiveVoiceContext(skipped.context)?.duplex).toBeUndefined();
+      }
+      expect(yield* Queue.size(toFast)).toBe(0);
     }).pipe(Effect.scoped, Effect.provide(layer())),
   );
 });
