@@ -111,11 +111,12 @@ export function raiseLiveVoiceComposer(ref: ScopedThreadRef): void {
 export function useLiveVoiceFollow(input: {
   readonly target: LiveVoiceTargetInput;
   readonly available: boolean;
+  readonly fastAvailable?: boolean;
   readonly shown: boolean;
   readonly controller?: WebLiveVoiceSession;
 }): () => void {
   const ownerWindow = useOwnerWindow();
-  const { available, shown } = input;
+  const { available, fastAvailable = available, shown } = input;
   const controller = input.controller ?? liveVoiceSession;
   const { environmentId, threadId } = input.target;
   const threadKey = threadId ? scopedThreadKey(scopeThreadRef(environmentId, threadId)) : null;
@@ -127,7 +128,8 @@ export function useLiveVoiceFollow(input: {
   );
   const follow = useStableCallback(() => {
     if (isActive()) return true;
-    const target = available ? createLiveVoiceTarget(input.target) : null;
+    const canTake = available && (!controller.getSnapshot().fastAgent || fastAvailable);
+    const target = canTake ? createLiveVoiceTarget(input.target) : null;
     if (target === null) return false;
     void controller.retarget(target);
     return true;
@@ -151,11 +153,13 @@ export function useLiveVoiceFollow(input: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the microphone session when this composer becomes current or able to take it
   useLayoutEffect(() => {
-    if (available && key !== null) scheduleFollow();
+    if (available && key !== null && (fastAvailable || !controller.getSnapshot().fastAgent)) {
+      scheduleFollow();
+    }
     if (!threadKey) return;
     if (input.target.createBlockReason) createBlocks.add(threadKey);
     else if (available) createBlocks.delete(threadKey);
-  }, [available, input.target.createBlockReason, key, threadKey]);
+  }, [available, controller, fastAvailable, input.target.createBlockReason, key, threadKey]);
 
   return useStableCallback(() => {
     if (key === null) return;

@@ -516,4 +516,32 @@ describe("VoiceDuplexService", () => {
         expect(duplexOf(yield* fast)?.updates).toBeUndefined();
       }).pipe(Effect.scoped, Effect.provide(layer())),
   );
+
+  it.effect("runs text live voice single-agent unless the message asks for fastAgent", () =>
+    Effect.gen(function* () {
+      const { send, service, fast, toFast } = yield* conversation;
+      const single = yield* send(
+        MessageId.make("text-single"),
+        voiceContext({ replyMode: "text" }),
+      );
+      expect(single?.duplex).toBeUndefined();
+      expect(yield* Queue.size(toFast)).toBe(0);
+
+      const fastMsgId = MessageId.make("text-fast");
+      const dual = yield* send(fastMsgId, voiceContext({ replyMode: "text", fastAgent: true }));
+      expect(dual?.duplex).toEqual({ track: "slow" });
+      expect(duplexOf(yield* fast)).toEqual({
+        track: "fast",
+        latestUserMessageId: fastMsgId,
+      });
+
+      const shown = yield* service.speak({
+        callerThreadId: FAST,
+        text: "On it.",
+        afterMessageId: fastMsgId,
+      });
+      expect(shown.spokenMessage.status).toBe("completed");
+      expect(shown.spokenMessage.text).toBe("On it.");
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
 });

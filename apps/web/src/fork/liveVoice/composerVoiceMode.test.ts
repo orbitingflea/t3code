@@ -1,12 +1,23 @@
-import { resolveComposerVoiceMode } from "@t3tools/client-runtime/fork/composer-voice-mode";
+import {
+  resolveComposerVoiceMode,
+  resolveLiveVoiceFastSupport,
+} from "@t3tools/client-runtime/fork/composer-voice-mode";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveLiveVoiceDisabledReason } from "./composerVoiceMode";
+import {
+  resolveLiveVoiceDisabledReason,
+  resolveLiveVoiceFastDisabledReason,
+} from "./composerVoiceMode";
 
 describe("resolveComposerVoiceMode", () => {
   it("keeps the preferred mode when all modes are available and idle", () => {
-    for (const preferredMode of ["dictation", "live-voice", "voice-call"] as const) {
+    for (const preferredMode of [
+      "dictation",
+      "live-voice",
+      "live-voice-fast",
+      "voice-call",
+    ] as const) {
       expect(
         resolveComposerVoiceMode({
           preferredMode,
@@ -15,6 +26,7 @@ describe("resolveComposerVoiceMode", () => {
           dictationActive: false,
           liveVoiceAllowed: true,
           liveVoiceAvailable: true,
+          liveVoiceFastAvailable: true,
           activeLiveMode: null,
         }),
       ).toEqual({
@@ -199,6 +211,74 @@ describe("resolveComposerVoiceMode", () => {
       effectiveMode: null,
       showSwitcher: false,
     });
+  });
+
+  it("falls back from live-voice-fast to live-voice when fast mode is unavailable but live voice works", () => {
+    expect(
+      resolveComposerVoiceMode({
+        preferredMode: "live-voice-fast",
+        dictationShown: true,
+        dictationCanStart: true,
+        dictationActive: false,
+        liveVoiceAllowed: true,
+        liveVoiceAvailable: true,
+        liveVoiceFastAvailable: false,
+        activeLiveMode: null,
+      }),
+    ).toEqual({
+      effectiveMode: "live-voice",
+      showSwitcher: true,
+    });
+
+    expect(
+      resolveComposerVoiceMode({
+        preferredMode: "live-voice-fast",
+        dictationShown: true,
+        dictationCanStart: false,
+        dictationActive: false,
+        liveVoiceAllowed: true,
+        liveVoiceAvailable: false,
+        liveVoiceFastAvailable: false,
+        activeLiveMode: null,
+      }),
+    ).toEqual({
+      effectiveMode: "live-voice-fast",
+      showSwitcher: true,
+    });
+
+    expect(
+      resolveComposerVoiceMode({
+        preferredMode: "live-voice-fast",
+        dictationShown: true,
+        dictationCanStart: true,
+        dictationActive: false,
+        liveVoiceAllowed: true,
+        liveVoiceAvailable: false,
+        liveVoiceFastAvailable: false,
+        activeLiveMode: "live-voice-fast",
+      }),
+    ).toEqual({
+      effectiveMode: "live-voice-fast",
+      showSwitcher: true,
+    });
+  });
+});
+
+describe("resolveLiveVoiceFastDisabledReason", () => {
+  it("explains side chats and missing fast models", () => {
+    expect(resolveLiveVoiceFastDisabledReason("supported")).toBeNull();
+    expect(resolveLiveVoiceFastDisabledReason("side-chat")).toBe("Unavailable in side chats");
+    expect(resolveLiveVoiceFastDisabledReason("no-fast-model")).toBe(
+      "No fast agent model available",
+    );
+    expect(resolveLiveVoiceFastDisabledReason("unavailable")).toBe("Unavailable right now");
+    expect(
+      resolveLiveVoiceFastSupport({
+        isSideChat: true,
+        providers: null,
+        settings: null,
+      }),
+    ).toBe("side-chat");
   });
 });
 

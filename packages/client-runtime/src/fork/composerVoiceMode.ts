@@ -1,14 +1,63 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import { resolveVoiceDuplexFastModel } from "@t3tools/shared/fork/voiceDuplexSettings";
 import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import * as Schema from "effect/Schema";
 
-export const ComposerVoiceMode = Schema.Literals(["dictation", "live-voice", "voice-call"]);
+export const ComposerVoiceMode = Schema.Literals([
+  "dictation",
+  "live-voice",
+  "live-voice-fast",
+  "voice-call",
+]);
 export type ComposerVoiceMode = typeof ComposerVoiceMode.Type;
 
+export type ActiveLiveVoiceMode = Exclude<ComposerVoiceMode, "dictation">;
+
+export const isComposerVoiceMode = (value: string): value is ComposerVoiceMode =>
+  value === "dictation" ||
+  value === "live-voice" ||
+  value === "live-voice-fast" ||
+  value === "voice-call";
+
+export const activeLiveVoiceModeOf = (session: {
+  readonly mode: LiveVoiceReplyMode;
+  readonly fastAgent: boolean;
+}): ActiveLiveVoiceMode =>
+  session.mode === "spoken" ? "voice-call" : session.fastAgent ? "live-voice-fast" : "live-voice";
+
+export const liveVoiceStartOptionsForMode = (
+  mode: ActiveLiveVoiceMode,
+): { readonly mode: LiveVoiceReplyMode; readonly fastAgent: boolean } =>
+  mode === "voice-call"
+    ? { mode: "spoken", fastAgent: false }
+    : { mode: "text", fastAgent: mode === "live-voice-fast" };
+
 export type ComposerAudioSupport = "supported" | "unsupported-model" | "unavailable";
+
+export type LiveVoiceFastSupport = "supported" | "side-chat" | "no-fast-model" | "unavailable";
+
+export function resolveLiveVoiceFastSupport(input: {
+  readonly isSideChat?: boolean | undefined;
+  readonly providers: ReadonlyArray<ServerProvider> | null | undefined;
+  readonly settings:
+    | Pick<
+        ServerSettings,
+        "voiceDuplexFastModelSelection" | "providerInstances" | "projectSettingsOverrides"
+      >
+    | null
+    | undefined;
+  readonly projectId?: ProjectId | null | undefined;
+}): LiveVoiceFastSupport {
+  if (input.isSideChat === true) return "side-chat";
+  if (input.providers == null || input.settings == null) return "unavailable";
+  return resolveVoiceDuplexFastModel(input.settings, input.providers, input.projectId) !== null
+    ? "supported"
+    : "no-fast-model";
+}
 
 export function resolveComposerAudioSupport(input: {
   readonly maxAudioBytes: number | null | undefined;
@@ -56,7 +105,8 @@ interface ComposerVoiceModeResolutionInput {
   readonly dictationActive: boolean;
   readonly liveVoiceAllowed: boolean;
   readonly liveVoiceAvailable: boolean;
-  readonly activeLiveMode: "live-voice" | "voice-call" | null;
+  readonly liveVoiceFastAvailable?: boolean | undefined;
+  readonly activeLiveMode: ActiveLiveVoiceMode | null;
 }
 
 interface ComposerVoiceModeResolution {
@@ -108,6 +158,25 @@ export function resolveComposerVoiceMode(
   if (input.activeLiveMode === input.preferredMode) {
     return {
       effectiveMode: input.preferredMode,
+      showSwitcher: true,
+    };
+  }
+  const fastAvailable = input.liveVoiceFastAvailable ?? input.liveVoiceAvailable;
+  if (input.preferredMode === "live-voice-fast" && !fastAvailable) {
+    if (input.liveVoiceAvailable) {
+      return {
+        effectiveMode: "live-voice",
+        showSwitcher: true,
+      };
+    }
+    if (input.dictationCanStart) {
+      return {
+        effectiveMode: "dictation",
+        showSwitcher: true,
+      };
+    }
+    return {
+      effectiveMode: "live-voice-fast",
       showSwitcher: true,
     };
   }

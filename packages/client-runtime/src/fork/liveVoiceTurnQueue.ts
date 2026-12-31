@@ -25,6 +25,7 @@ export interface LiveVoiceTurnQueueDeps<Target> {
     readonly wav: Uint8Array<ArrayBuffer> | null;
     readonly selectedText: string | undefined;
     readonly replyMode?: LiveVoiceReplyMode | undefined;
+    readonly fastAgent?: boolean | undefined;
     readonly chunkRole?: LiveVoiceChunkRole | undefined;
     readonly utteranceId?: string | undefined;
     readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
@@ -71,6 +72,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
     pcm: Float32Array | null,
     chunkRole?: LiveVoiceChunkRole,
     utteranceId?: string,
+    fastAgent?: boolean,
   ): void {
     const wav = pcm === null ? null : encodeSpeechWav(pcm);
     const selectedText = this.deps.readSelectedText(target.ownerKey, target);
@@ -102,6 +104,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
                 wav,
                 selectedText,
                 replyMode,
+                ...(fastAgent === true ? { fastAgent: true } : {}),
                 ...(chunkRole === undefined ? {} : { chunkRole }),
                 ...(utteranceId === undefined ? {} : { utteranceId }),
                 ...(preceding === undefined ? {} : { precedingMessageIds: preceding }),

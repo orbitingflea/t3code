@@ -27,10 +27,15 @@ export function useLiveVoiceTargetFocused(ownerKey: string | null): boolean {
  * Moves live voice to this thread when the user turns to it, where `available` says the thread
  * can take speech. Returns whether a conversation runs here.
  */
-export function useLiveVoiceFollow(target: ComposerVoiceTarget, available: boolean): boolean {
+export function useLiveVoiceFollow(
+  target: ComposerVoiceTarget,
+  available: boolean,
+  fastAvailable = available,
+): boolean {
   const { environmentId, threadId, ownerKey, label, startThread, persistUnsentTarget } = target;
   const connected = useAtomValue(liveVoiceConnectionAtom(environmentId)) !== null;
   const isFocused = useIsFocused();
+  const snapshot = useLiveVoiceSession();
   useEffect(() => {
     if (!isFocused) return;
     focusedTargets.set(ownerKey, (focusedTargets.get(ownerKey) ?? 0) + 1);
@@ -42,7 +47,7 @@ export function useLiveVoiceFollow(target: ComposerVoiceTarget, available: boole
       for (const listener of focusedListeners) listener();
     };
   }, [isFocused, ownerKey]);
-  const follows = isFocused && available && connected;
+  const follows = isFocused && available && (!snapshot.fastAgent || fastAvailable) && connected;
   useEffect(() => {
     if (follows) {
       liveVoiceSession.retarget({
@@ -59,5 +64,5 @@ export function useLiveVoiceFollow(target: ComposerVoiceTarget, available: boole
   useEffect(() => {
     if (isNewChat) return liveVoiceSession.openNewChat({ environmentId, threadId });
   }, [isNewChat, environmentId, threadId]);
-  return isLiveVoiceActiveIn(useLiveVoiceSession(), environmentId, threadId);
+  return isLiveVoiceActiveIn(snapshot, environmentId, threadId);
 }

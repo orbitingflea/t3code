@@ -192,6 +192,7 @@ import {
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
+import { resolveLiveVoiceFastSupport } from "@t3tools/client-runtime/fork/composer-voice-mode";
 import { DockedLiveVoiceBar } from "../../fork/liveVoice/LiveVoiceCallBar";
 import { resolveLiveVoiceAvailability } from "../../fork/liveVoice/composerVoiceMode";
 import { useLiveVoiceFollow, useLiveVoiceHangUp } from "../../fork/liveVoice/liveVoiceFollow";
@@ -2613,9 +2614,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       { settings, projectId: activeProjectId },
     );
   const acceptsAudio = !isComposerApprovalState && !activePendingProgress && modelAcceptsAudio;
+  const liveVoiceFastSupport = resolveLiveVoiceFastSupport({
+    isSideChat: activeThread?.lineage.sideChat === true,
+    providers: providerInstanceEntries.map((entry) => entry.snapshot),
+    settings,
+    projectId: activeProjectId,
+  });
   const liveVoice = {
     allowed: !isComposerApprovalState && !activePendingProgress,
     acceptsAudio,
+    fastSupport: liveVoiceFastSupport,
     environmentId,
     threadId: activeThreadId,
     ownerKey: composerDraftTargetKey,
@@ -2661,6 +2669,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const onLiveVoiceEditorFocus = useLiveVoiceFollow({
     target: liveVoice,
     available: canFollowLiveVoice,
+    fastAvailable: canFollowLiveVoice && liveVoiceFastSupport === "supported",
     shown: !hiddenThread,
   });
   const speechInput = useEnvironmentSpeechInput({

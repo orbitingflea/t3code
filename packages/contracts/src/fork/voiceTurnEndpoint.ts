@@ -21,6 +21,8 @@ export type LiveVoiceReplyMode = typeof LiveVoiceReplyMode.Type;
 export const LiveVoiceContextPayload = Schema.Struct({
   /** Absent means "text". */
   replyMode: Schema.optionalKey(LiveVoiceReplyMode),
+  /** Whether the user chose the fast voice agent for this live-voice message. */
+  fastAgent: Schema.optionalKey(Schema.Boolean),
   selectedText: Schema.optionalKey(
     Schema.String.check(Schema.isMaxLength(LIVE_VOICE_MAX_SELECTED_TEXT_CHARS)),
   ),

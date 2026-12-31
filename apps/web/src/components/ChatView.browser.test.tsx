@@ -2182,6 +2182,7 @@ it("keeps the timeline bottom inset aligned when live voice follows across a thr
   let snapshot: WebLiveVoiceSnapshot = {
     phase: "muted",
     mode: "text",
+    fastAgent: false,
     target: {
       environmentId: ENVIRONMENT_ID,
       threadId: first.id,

@@ -1241,6 +1241,7 @@ describe("Live voice UI", () => {
       readonly dictationDownload?: { downloaded: number; total: number } | null;
       readonly dictationPhase?: "idle" | "recording";
       readonly acceptsAudio?: boolean;
+      readonly fastSupport?: "supported" | "side-chat" | "no-fast-model" | "unavailable";
       readonly createBlockReason?: string;
       readonly liveVoiceAllowed?: boolean;
       readonly sendDisabledReason?: string;
@@ -1264,6 +1265,7 @@ describe("Live voice UI", () => {
         liveVoice={{
           allowed: overrides?.liveVoiceAllowed ?? true,
           acceptsAudio: overrides?.acceptsAudio ?? true,
+          fastSupport: overrides?.fastSupport ?? "supported",
           environmentId,
           threadId,
           ownerKey,
@@ -1302,7 +1304,7 @@ describe("Live voice UI", () => {
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
     await expect
-      .element(screen.getByRole("menuitemradio", { name: /Live voice/ }))
+      .element(screen.getByRole("menuitemradio", { name: /^Live voice Hands-free talk, text/ }))
       .toHaveAttribute("aria-checked", "true");
     await expect
       .element(screen.getByRole("menuitemradio", { name: /Voice input/ }))
@@ -1312,7 +1314,7 @@ describe("Live voice UI", () => {
 
     // Switch to Live voice via the chevron menu and confirm persistence + primary click starts it.
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
-    await screen.getByRole("menuitemradio", { name: /Live voice/ }).click();
+    await screen.getByRole("menuitemradio", { name: /^Live voice Hands-free talk, text/ }).click();
     expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice"');
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
@@ -1321,7 +1323,6 @@ describe("Live voice UI", () => {
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
     await screen.rerender(renderModeButton({ dictationDownload: null }));
 
-    // Start Live voice, then switch mid-call via the menu to Voice call and start it directly.
     await screen.getByRole("button", { name: "Start live voice" }).click();
     await expect.element(screen.getByRole("button", { name: "End live voice" })).toBeVisible();
 
@@ -1333,6 +1334,34 @@ describe("Live voice UI", () => {
     await expect.element(screen.getByRole("button", { name: "End live voice" })).toBeVisible();
 
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
+    await screen.getByRole("menuitemradio", { name: /^Live voice fast/ }).click();
+    expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice-fast"');
+    await expect
+      .element(screen.getByRole("button", { name: "Start live voice fast" }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Start live voice fast" }).click();
+    await expect.element(screen.getByRole("button", { name: "End live voice fast" })).toBeVisible();
+    expect(h.controller.getSnapshot().fastAgent).toBe(true);
+    await screen.getByRole("button", { name: "End live voice fast" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Start live voice fast" }))
+      .toBeVisible();
+
+    await screen.rerender(renderModeButton({ fastSupport: "side-chat" }));
+    await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
+    expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice-fast"');
+    await screen.getByRole("button", { name: "Switch voice mode" }).click();
+    await expect
+      .element(screen.getByRole("menuitemradio", { name: /^Live voice fast/ }))
+      .toHaveAttribute("aria-disabled", "true");
+    await expect.element(page.getByText("Unavailable in side chats")).toBeVisible();
+    await screen.getByRole("button", { name: "Switch voice mode" }).click();
+    await screen.rerender(renderModeButton({ fastSupport: "supported" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Start live voice fast" }))
+      .toBeVisible();
+
+    await screen.getByRole("button", { name: "Switch voice mode" }).click();
     await screen.getByRole("menuitemradio", { name: /Voice call/ }).click();
     await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
     await screen.getByRole("button", { name: "Start voice call" }).click();
@@ -1342,7 +1371,7 @@ describe("Live voice UI", () => {
 
     // Switch back to Live voice to verify dictation override and temporary fallbacks.
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
-    await screen.getByRole("menuitemradio", { name: /Live voice/ }).click();
+    await screen.getByRole("menuitemradio", { name: /^Live voice Hands-free talk, text/ }).click();
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
     // Active shortcut-triggered dictation overrides the button to Stop, then restores Live voice.

@@ -221,6 +221,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
       wav,
       selectedText,
       replyMode,
+      fastAgent,
       chunkRole,
       utteranceId,
       precedingMessageIds,
@@ -313,6 +314,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
                 ...liveVoiceTurnContent({
                   hasAudio: wav !== null,
                   replyMode,
+                  fastAgent,
                   selectedText,
                   chunkRole,
                   utteranceId,

@@ -3,6 +3,7 @@ import { createLiveVoiceEnvironmentDeps } from "@t3tools/client-runtime/fork/liv
 import {
   isLiveVoiceActiveIn,
   LiveVoiceSessionController,
+  type LiveVoiceSessionStartOptions,
 } from "@t3tools/client-runtime/fork/live-voice-session";
 import { createSpokenCallBridge } from "@t3tools/client-runtime/fork/spoken-call-bridge";
 import { SpokenCallPlaybackController } from "@t3tools/client-runtime/fork/spoken-call-playback";
@@ -213,10 +214,13 @@ async function retarget(target: ComposerVoiceTarget) {
 export const liveVoiceSession = {
   subscribe: controller.subscribe,
   getSnapshot: controller.getSnapshot,
-  start: (target: ComposerVoiceTarget, mode: LiveVoiceReplyMode) => {
+  start: (
+    target: ComposerVoiceTarget,
+    options: LiveVoiceReplyMode | LiveVoiceSessionStartOptions,
+  ) => {
     interrupted = false;
     autoMuted = false;
-    void controller.start(target, { mode });
+    void controller.start(target, typeof options === "string" ? { mode: options } : options);
   },
   retarget: (target: ComposerVoiceTarget) => void retarget(target),
   /** Lets live voice talk to a new chat that has no thread yet, until the returned function runs. */

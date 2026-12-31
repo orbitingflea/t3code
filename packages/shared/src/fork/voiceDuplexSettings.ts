@@ -6,10 +6,7 @@ import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import { resolveVoiceTranscriptionPickerState } from "./voiceTranscription.ts";
 
-type VoiceDuplexSwitches = Pick<
-  ServerSettings,
-  "voiceDuplexMeetings" | "voiceDuplexCalls" | "voiceDuplexLiveVoice"
->;
+type VoiceDuplexSwitches = Pick<ServerSettings, "voiceDuplexMeetings" | "voiceDuplexCalls">;
 
 export const VOICE_DUPLEX_TITLE = "Fast voice agent";
 export const VOICE_DUPLEX_MODEL_TITLE = "Fast agent model";
@@ -18,7 +15,6 @@ export const VOICE_DUPLEX_DESCRIPTION =
 export const VOICE_DUPLEX_SWITCHES = [
   { key: "voiceDuplexMeetings", id: "voice-duplex-meetings", title: "Fast agent in meetings" },
   { key: "voiceDuplexCalls", id: "voice-duplex-calls", title: "Fast agent in voice calls" },
-  { key: "voiceDuplexLiveVoice", id: "voice-duplex-live-voice", title: "Fast agent in live voice" },
 ] as const satisfies ReadonlyArray<{
   readonly key: keyof VoiceDuplexSwitches;
   readonly id: string;
@@ -28,10 +24,11 @@ export const VOICE_DUPLEX_SWITCHES = [
 /** Whether two agents answer a voice message that came from this surface. */
 export function voiceDuplexEnabled(
   settings: VoiceDuplexSwitches,
-  voice: Pick<LiveVoiceContextPayload, "surface" | "replyMode">,
+  voice: Pick<LiveVoiceContextPayload, "surface" | "replyMode" | "fastAgent">,
 ): boolean {
   if (voice.surface === "meeting") return settings.voiceDuplexMeetings;
-  return voice.replyMode === "spoken" ? settings.voiceDuplexCalls : settings.voiceDuplexLiveVoice;
+  if (voice.replyMode === "spoken") return settings.voiceDuplexCalls;
+  return voice.fastAgent === true;
 }
 
 type VoiceDuplexFastModelSettings = Pick<

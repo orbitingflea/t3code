@@ -2,6 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type ComposerAudioSupport,
   type ComposerVoiceMode,
+  isComposerVoiceMode,
+  type LiveVoiceFastSupport,
+  liveVoiceStartOptionsForMode,
   resolveComposerVoiceMode,
 } from "@t3tools/client-runtime/fork/composer-voice-mode";
 import { msg } from "gt-i18n";
@@ -17,15 +20,17 @@ import { useGlobalVoiceInput } from "./voiceSession.ts";
 const MODE_ICON = {
   dictation: "mic",
   "live-voice": "waveform",
+  "live-voice-fast": "bolt",
   "voice-call": "phone",
 } as const satisfies Record<ComposerVoiceMode, string>;
 
-/** The composer's one voice button: which of dictation, live voice and voice call it starts. */
+/** The composer's one voice button: which of dictation, live voice, live voice fast and voice call it starts. */
 export function useComposerVoiceButton(input: {
   readonly target: ComposerVoiceTarget;
   /** A conversation runs in this thread. */
   readonly liveHere: boolean;
   readonly audioSupport: ComposerAudioSupport;
+  readonly fastSupport: LiveVoiceFastSupport;
   readonly canSend: boolean;
   /** Sending resumes without the user doing anything, such as after a send in flight. */
   readonly sendBlockClearsItself: boolean;
@@ -44,8 +49,10 @@ export function useComposerVoiceButton(input: {
   );
   const { isBusy: microphoneBusy } = useGlobalVoiceInput();
   const acceptsAudio = input.audioSupport === "supported";
+  const fastSupported = input.fastSupport === "supported";
   const liveCanStart = connection !== null && acceptsAudio && input.canSend && !microphoneBusy;
   const liveAvailable = liveCanStart || (acceptsAudio && input.sendBlockClearsItself);
+  const liveFastAvailable = liveAvailable && fastSupported;
   const { effectiveMode, showSwitcher } = resolveComposerVoiceMode({
     preferredMode,
     dictationShown: dictation.shown,
@@ -53,6 +60,7 @@ export function useComposerVoiceButton(input: {
     dictationActive: dictation.active,
     liveVoiceAllowed: true,
     liveVoiceAvailable: liveAvailable,
+    liveVoiceFastAvailable: liveFastAvailable,
     activeLiveMode: null,
   });
   // The bar above the composer hangs up.
@@ -65,6 +73,15 @@ export function useComposerVoiceButton(input: {
     : connection !== null && input.audioSupport === "unsupported-model"
       ? m(msg("Current model does not support audio"))
       : m(msg("Unavailable right now"));
+  const fastUnavailable =
+    liveUnavailable ??
+    (input.fastSupport === "side-chat"
+      ? m(msg("Unavailable in side chats"))
+      : input.fastSupport === "no-fast-model"
+        ? m(msg("No fast agent model available"))
+        : input.fastSupport === "unavailable"
+          ? m(msg("Unavailable right now"))
+          : null);
   const items: ReadonlyArray<MenuItem> = [
     {
       id: "dictation",
@@ -85,6 +102,15 @@ export function useComposerVoiceButton(input: {
       disabled: liveUnavailable !== null,
     },
     {
+      id: "live-voice-fast",
+      title: m(msg("Live voice fast")),
+      subtitle: fastUnavailable ?? m(msg("Hands-free talk, fast text replies")),
+      systemImage: MODE_ICON["live-voice-fast"],
+      group: "",
+      on: effectiveMode === "live-voice-fast",
+      disabled: fastUnavailable !== null,
+    },
+    {
       id: "voice-call",
       title: m(msg("Voice call")),
       subtitle: liveUnavailable ?? m(msg("Hands-free talk, spoken replies")),
@@ -94,21 +120,26 @@ export function useComposerVoiceButton(input: {
       disabled: liveUnavailable !== null,
     },
   ];
+  const effectiveLiveCanStart =
+    effectiveMode === "live-voice-fast" ? liveCanStart && fastSupported : liveCanStart;
   return {
     mode: effectiveMode,
     icon: MODE_ICON[effectiveMode],
-    liveCanStart,
+    liveCanStart: effectiveLiveCanStart,
     menu:
       showSwitcher && !dictation.active
         ? {
             items,
-            onSelect: (id: string) =>
-              void savePreferences({ composerVoiceMode: id as ComposerVoiceMode }),
+            onSelect: (id: string) => {
+              if (isComposerVoiceMode(id)) {
+                void savePreferences({ composerVoiceMode: id });
+              }
+            },
           }
         : null,
     startLive: () => {
-      if (!liveCanStart || effectiveMode === "dictation") return;
-      liveVoiceSession.start(target, effectiveMode === "voice-call" ? "spoken" : "text");
+      if (!effectiveLiveCanStart || effectiveMode === "dictation") return;
+      liveVoiceSession.start(target, liveVoiceStartOptionsForMode(effectiveMode));
     },
   };
 }

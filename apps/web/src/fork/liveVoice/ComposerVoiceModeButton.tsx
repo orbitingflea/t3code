@@ -1,6 +1,10 @@
 import {
+  activeLiveVoiceModeOf,
+  isComposerVoiceMode,
+  liveVoiceStartOptionsForMode,
   resolveComposerVoiceMode,
   type ComposerVoiceMode,
+  type LiveVoiceFastSupport,
 } from "@t3tools/client-runtime/fork/composer-voice-mode";
 import { isLiveVoiceActiveIn } from "@t3tools/client-runtime/fork/live-voice-session";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
@@ -20,7 +24,12 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { resolveLiveVoiceAvailability, useComposerVoiceMode } from "./composerVoiceMode";
+import {
+  resolveLiveVoiceAvailability,
+  resolveLiveVoiceFastDisabledReason,
+  useComposerVoiceMode,
+} from "./composerVoiceMode";
+import { LiveVoiceFastIcon } from "./LiveVoiceFastIcon";
 import { liveVoiceSession } from "./liveVoiceSession";
 import { LiveVoiceToggleButton, type LiveVoiceToggleButtonProps } from "./LiveVoiceToggleButton";
 
@@ -43,10 +52,11 @@ export interface ComposerVoiceDictationProps {
 
 export interface ComposerVoiceLiveProps extends Omit<
   LiveVoiceToggleButtonProps,
-  "mode" | "tooltipHint" | "disabledReason"
+  "mode" | "fastAgent" | "tooltipHint" | "disabledReason"
 > {
   readonly allowed: boolean;
   readonly acceptsAudio: boolean;
+  readonly fastSupport?: LiveVoiceFastSupport | undefined;
   readonly createBlockReason: string | null;
   readonly sendDisabledReason: string | null;
   readonly blockClearsItself: boolean;
@@ -61,6 +71,7 @@ export interface ComposerVoiceModeButtonProps {
 const VOICE_MODE_ORDER: ReadonlyArray<ComposerVoiceMode> = [
   "dictation",
   "live-voice",
+  "live-voice-fast",
   "voice-call",
 ];
 
@@ -76,6 +87,10 @@ const VOICE_MODE_META: Record<
     label: "Live voice",
     description: "Hands-free talk, text replies",
   },
+  "live-voice-fast": {
+    label: "Live voice fast",
+    description: "Hands-free talk, fast text replies",
+  },
   "voice-call": {
     label: "Voice call",
     description: "Hands-free talk, spoken replies",
@@ -89,6 +104,10 @@ function VoiceModeOptionIcon(props: { readonly mode: ComposerVoiceMode }) {
     case "live-voice":
       return (
         <AudioLinesIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      );
+    case "live-voice-fast":
+      return (
+        <LiveVoiceFastIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       );
     case "voice-call":
       return <PhoneIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />;
@@ -106,13 +125,15 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
 
   const dictationActive = dictation.state.phase !== "idle" && dictation.state.phase !== "error";
   const activeLiveMode = isLiveVoiceActiveIn(snapshot, liveVoice.environmentId, liveVoice.threadId)
-    ? snapshot.mode === "spoken"
-      ? "voice-call"
-      : "live-voice"
+    ? activeLiveVoiceModeOf(snapshot)
     : null;
 
   const { disabledReason: liveVoiceDisabledReason, available: liveVoiceAvailable } =
     resolveLiveVoiceAvailability(liveVoice);
+  const fastSupport = liveVoice.fastSupport ?? "supported";
+  const liveVoiceFastDisabledReason =
+    liveVoiceDisabledReason ?? resolveLiveVoiceFastDisabledReason(fastSupport);
+  const liveVoiceFastAvailable = liveVoiceAvailable && fastSupport === "supported";
 
   const resolution = resolveComposerVoiceMode({
     preferredMode,
@@ -121,6 +142,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
     dictationActive,
     liveVoiceAllowed: liveVoice.allowed,
     liveVoiceAvailable,
+    liveVoiceFastAvailable,
     activeLiveMode,
   });
 
@@ -130,13 +152,14 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
 
   const effectiveMode = resolution.effectiveMode;
   const primaryIsActiveLive = activeLiveMode !== null && effectiveMode === activeLiveMode;
-  const liveToggleProps: Omit<LiveVoiceToggleButtonProps, "mode"> = {
+  const liveToggleProps: Omit<LiveVoiceToggleButtonProps, "mode" | "fastAgent"> = {
     environmentId: liveVoice.environmentId,
     threadId: liveVoice.threadId,
     ownerKey: liveVoice.ownerKey,
     label: liveVoice.label,
     draftTarget: liveVoice.draftTarget,
-    disabledReason: liveVoiceDisabledReason,
+    disabledReason:
+      effectiveMode === "live-voice-fast" ? liveVoiceFastDisabledReason : liveVoiceDisabledReason,
     modelSelection: liveVoice.modelSelection,
     lockedProvider: liveVoice.lockedProvider,
     runtimeMode: liveVoice.runtimeMode,
@@ -166,7 +189,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
     ) : (
       <LiveVoiceToggleButton
         {...liveToggleProps}
-        mode={effectiveMode === "voice-call" ? "spoken" : "text"}
+        {...liveVoiceStartOptionsForMode(effectiveMode)}
       />
     );
 
@@ -213,7 +236,7 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
             aria-label="Voice mode"
             value={effectiveMode}
             onValueChange={(value) => {
-              if (value === "dictation" || value === "live-voice" || value === "voice-call") {
+              if (isComposerVoiceMode(value)) {
                 setPreferredMode(value);
               }
             }}
@@ -227,7 +250,9 @@ export function ComposerVoiceModeButton(props: ComposerVoiceModeButtonProps) {
                   : "Unavailable"
                 : activeLiveMode === mode
                   ? null
-                  : liveVoiceDisabledReason;
+                  : mode === "live-voice-fast"
+                    ? liveVoiceFastDisabledReason
+                    : liveVoiceDisabledReason;
               const optionDisabled = disabledReason !== null;
               return (
                 <MenuRadioItem key={mode} value={mode} disabled={optionDisabled} closeOnClick>
