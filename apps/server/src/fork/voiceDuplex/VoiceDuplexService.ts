@@ -334,7 +334,8 @@ const make = Effect.gen(function* () {
           text: "The other agent has a draft for the user.",
           attachments: [],
           context: draftVoiceContext(replyMode, draft.update),
-          dispatchMode: { type: "queue_after_active" },
+          deliveryIntent: "auto",
+          dispatchMode: { type: "start_immediately" },
           createdBy: "system",
           creationSource: "server",
         });
