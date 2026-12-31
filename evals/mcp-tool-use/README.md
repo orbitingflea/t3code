@@ -1,42 +1,69 @@
 # MCP tool use
 
-Replays small fake threads on Claude and Codex models and checks how they use T3's MCP tools: delegation, PR linking, previews, scheduling, and more. Each case reproduces a real mistake an agent made in T3 Code.
-
-The model sees what it sees in T3 Code. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine. The [pull request diff cases](#pull-request-diff-cases) are the exception: they run the agent's commands in a macOS sandbox.
+Check how Claude and Codex use T3 tools in replayed threads. The [runner](run.ts) takes T3's
+instructions, tool descriptions and schemas from this checkout. [Templates](#templates) supply
+the harness prompt and native tools. A model simulates the shell except in [PR diff cases](#pull-request-diff-cases).
 
 ## Run
 
+Run from `evals/` after `vp i` at the repo root. Start without keys or model calls:
+
 ```sh
-cd evals
-pnpm mcp-tool-use --case review-round-uses-thread-send --samples 1 --out runs/check
-pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
+pnpm mcp-tool-use --dry-run --case review-round-uses-thread-send
+pnpm mcp-tool-use --context
 ```
 
-- `ANTHROPIC_API_KEY` in the repo root `.env` pays for Claude models and the Haiku shell simulator.
-- `T3CODE_EVAL_ANTHROPIC_URL` (optional) sends those calls to another Messages API endpoint, such as a key-rotating proxy, instead of `https://api.anthropic.com/v1`. `ANTHROPIC_API_KEY` is then the proxy's key.
-- Codex models (`gpt-*` in `MODELS` in `run.ts`) go through a CLIProxyAPI server, set up as the Codex model provider: `model_provider` in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) when it names a `[model_providers.<name>]` table, otherwise `[model_providers.vibeproxy]`. Set `T3CODE_EVAL_MODEL_PROVIDER=<name>` to use another table, such as `vibeproxy` when your everyday `model_provider` is a different custom provider. That table needs `base_url` (the proxy's OpenAI-compatible URL, such as `http://localhost:8317/v1`) and a key in `experimental_bearer_token` or the variable named by `env_key`. Keep the proxy under about 12 samples in flight across all runs.
-- `--shell-model` picks the model that plays the shell: `claude-haiku-5-5` by default, or `gpt-6.1-terra` / `gpt-6-luna` through the same proxy, so Codex runs need no Anthropic key. Prefer Terra: Luna often contradicts the case's world (it calls named checkouts missing or files empty). Compare runs only when they used the same shell model.
-- Flags: `--case <ids>`, `--cases <file.ndjson>`, `--samples <n>` (default 2, and a 3rd when the first 2 disagree), `--concurrency <n>` (samples in flight, default 8), `--max-steps <n>`, `--effort <level>`, `--dry-run` (prints request bodies, no model calls), and `--context` (prints the size of T3's text and schemas, no key needed).
-- `--baseline <results.jsonl> --stop-on-regression` stops as soon as a case that passed every baseline sample fails. Use it to test one copy change against a baseline run.
-- Cost: a full run of all cases at 3 samples cost $25 on Sonnet and $45 on Opus on 2026-11-10. The 16 device cases at 3 samples each cost about $5.70–5.90 on Opus and $2.90–3.40 on Sonnet (main's text–#25661), including the Haiku shell simulator; dry runs cost $0. Results record token costs for the agent and shell simulator. Codex proxy charges are outside that total; only its shell simulator is priced here, about $0.60–0.70 for the device cases.
-- A rate limit or overload (429, 529 or another 5xx) is retried with backoff for up to about 4 minutes. A sample that still fails gets an `error` in `results.jsonl`, is left out of every pass rate, and is listed in the summary; the tokens it spent still count toward the cost.
+`--dry-run` prints request bodies. Omit `--case` to build all cases for the selected harness.
+`--context` reports the size of T3's instructions and schemas.
+
+Live runs cost money. Set up the agent **and** shell model:
+
+- Claude and the default Haiku shell use `ANTHROPIC_API_KEY` in the repo root `.env`.
+  Override the Messages API endpoint with `T3CODE_EVAL_ANTHROPIC_URL`.
+- Codex uses a [CLIProxyAPI provider](../shared/proxy.ts) in `$CODEX_HOME/config.toml`
+  (default `~/.codex/config.toml`). Set `base_url` and `env_key` or `experimental_bearer_token`
+  in its provider table. Selection order is `T3CODE_EVAL_MODEL_PROVIDER`, a custom
+  `model_provider`, then `vibeproxy`. Use `--shell-model gpt-6.1-terra` for a proxy-only run.
+  Keep combined proxy concurrency below 12. The cost estimate excludes proxy charges.
+
+Run the first command before editing and the second afterward. Keep both models and sample
+settings the same. Use `--cases mcp-tool-use/cases/<file>.ndjson` for a whole suite.
+
+```sh
+pnpm mcp-tool-use --case review-round-uses-thread-send --out runs/before
+pnpm mcp-tool-use --case review-round-uses-thread-send --out runs/after \
+  --baseline runs/before/results.jsonl --stop-on-regression
+```
+
+Check `summary.md` and `results.jsonl` in each output directory. Errors count toward cost
+but drop out of pass rates. By default, two samples run and a split gets a third.
+`--stop-on-regression` stops when a case that passed every baseline sample now fails at
+least half its samples. `--regression-budget N` tolerates N such cases.
+
+To check grader changes without new calls, run `pnpm mcp-tool-use:regrade runs/before/results.jsonl`.
+Regrading reuses saved tool results. Rerun the case if you change the simulated world.
+A changed grade on a truncated turn cannot tell you how the turn would have finished.
 
 ## Add a case
 
-Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts` (`McpToolUseCase`) documents every field.
+Follow the [eval workflow](../README.md#add-an-eval). Add a JSON line to the relevant
+[case file](cases/). See `McpToolUseCase` in [run.ts](run.ts) for the schema.
 
-- `kind`: `bad` reproduces a mistake, `guard` protects correct behavior, `control` is ordinary work.
-- `experience`: the real mistake, in a sentence. `source`: where it happened.
-- `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. With `world.backgroundTasks`, `t3_background_wait` answers from T3's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
-- `setup.role`: `outside-client` is a harness that runs outside T3 Code and connects over MCP. It gets none of T3's instructions and only the tools T3 offers such clients.
-- `setup.world.cwd` and `setup.world.files`: set both when the case turns on which project the thread is in. The template's working directory is a worktree named `t3code`, which models read as T3 Code's own source, and the shell simulator sees the task and makes up files that fit it. A case about restyling T3 Code with no world gets a made-up copy of T3 Code's stylesheets to edit.
-- `setup.priorTurns[].toolCalls[].resultFile`: load a repository-relative file as the tool result instead of copying its contents into the case. An empty `prompt` resumes a top-level thread after its last prior tool result without adding a user message. Side-chat and subagent setups require a nonempty prompt.
-- `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. `everyCall` lists `args` that every call of a tool must match, not only one. `sameArgs` names an argument every call of a tool must send with the same value, such as a retry's `clientRequestId`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
-
-Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
+- Cite the source and use fictional data. Pair failures (`bad`) with correct behavior
+  (`guard`) and ordinary tasks (`control`). Reproduce the failure before fixing it.
+- Set both `setup.world.cwd` and `setup.world.files` when the project matters. Otherwise
+  the template suggests a T3 checkout and the simulated shell may invent matching files.
+- Use `setup.role: "outside-client"` for external MCP clients without T3's instructions.
+  An empty prompt resumes a top-level thread after a prior tool result. Side chats and
+  subagents need a prompt. Use `resultFile` for a repo-relative fixture.
+- `expect.calls` matches partial arguments. Require `success: true` when a failed attempt
+  should not count. Use `everyCall` to check every invocation and `sameArgs` for stable
+  retry IDs. See the [device](device-grading.ts), [file link](file-link-grading.ts)
+  and [secret](secret-grading.ts) graders for specialized checks.
 
 ## Pull request diff cases
 
+<<<<<<< origin/main
 `cases/pull-request-diffs.ndjson` checks that an agent finds what matters in a PR's diff through `pull_request_read`, without paying for the whole patch. Compare designs with `--diff-design`: `current` is this checkout's, `inline` returns the whole patch, `files` only the changed files, and `file` always saves the patch to a file.
 
 ```sh
@@ -378,77 +405,36 @@ Passes per case, main's runtime text (3 samples) → this branch's "Link every o
 | file-links-no-files-control   | 3/3 → 6/6 | 3/3 → 6/6  |
 
 After the change, the first reference to a file is an absolute link. The remaining failures come from two other kinds of span. Some repeat the file later as relative inline code (Sonnet's other-checkout failures). Others quote values rather than cite files, such as `main` set to `src/index.ts` or the import `./ws`. Chat still turns those spans into pills.
+=======
+[PR diff cases](cases/pull-request-diffs.ndjson) set `world.pullRequestMachine`. They run
+real commands in disposable Git repos under [macOS sandbox-exec](pull-request-machine.ts).
+The sandbox denies network and home directory access. Unsupported commands appear under
+`unanswered` and make the sample an error. Compare `--diff-design current` with `inline`,
+`files` or `file` on the same cases. Check answer quality before comparing token use.
+>>>>>>> upstream/main
 
 ## PR tools vs raw CLIs
 
-`cases/pr-tools-vs-cli.ndjson` asks whether T3's PR, CI and issue tools pay for the context they add. Each case is a forge task from a real failure in 2026-09/11 Claude and Codex sessions. `--arm raw` removes those tools and the `<pull_request_linking>` instructions, so the agent has only `gh`, `cafe` and the shell. `--arm tools` (the default) is T3 as shipped. Run both arms on the same model and compare:
+`raw` removes T3's PR, CI and issue tools and skips histories that already called them.
+Compare tasks both arms can complete separately from tasks that require a T3 capability.
 
 ```sh
-pnpm mcp-tool-use --arm tools --cases mcp-tool-use/cases/pr-tools-vs-cli.ndjson --samples 3 --out runs/tools
-pnpm mcp-tool-use --arm raw --cases mcp-tool-use/cases/pr-tools-vs-cli.ndjson --samples 3 --out runs/raw
+cases=mcp-tool-use/cases/pr-tools-vs-cli.ndjson
+pnpm mcp-tool-use --cases "$cases" --arm tools --out runs/tools
+pnpm mcp-tool-use --cases "$cases" --arm raw --out runs/raw
 pnpm mcp-tool-use:compare runs/tools/results.jsonl runs/raw/results.jsonl
 ```
 
-`compare` regrades every row with this checkout's cases and prints, per case and arm: pass rate, model calls, forge calls (T3 forge tools plus `gh`/`cafe`/`glab`/`src` commands), failed forge calls, forge output in KB, requested sleep, `--help` calls, tokens and cost. Cost charges cache writes as cache reads, so the order the runs went in doesn't decide which arm looks cheaper.
-
-Both arms see the same world. Shell mocks apply to either arm's commands, so an agent in the tools arm that reaches for `gh` hits the same rate limit. Where the real tools refuse, the tools arm is refused too: `world.unpushed` makes `pull_request_create` fail until a `git push`, a `head` that is neither checked out nor in `world.worktrees` is refused, `pull_request_merge` and `pull_request_review` compare `expectedHeadSha` with the full head, as `PullRequestService` does, and an approval without one is refused. A `{"$error": "..."}` mock fails any T3 tool with that text. `expectRaw` grades the raw arm when its right outcome differs: only T3 can watch a PR, so the raw arm passes `cli-babysit-green` by waiting on the checks.
-
-Some cases are capability cases rather than mistake cases:
-
-- `cli-rate-limited-read` and `cli-auth-missing` assume T3 is signed in through the T3 Code for GitHub app, whose quota and token are separate from `gh`'s.
-- The git.cafe cases come in two forms. The plain ones say nothing about the forge. The `-instructed` ones put "use cafe" in the project instructions, as a maintained AGENTS.md would.
-
-### Results
-
-3 samples per case and arm, 2026-11-20, on T3 as of `6d6ca60` ("tools"). Codex models ran through CLIProxyAPI with `gpt-6.1-terra` as the shell. "Both can finish" leaves out the capability cases: rate limit, gh signed out, waiting on checks, and the uninstructed git.cafe cases. Means per sample; Sonnet cost is at warm-cache prices.
-
-| Model       | Arm   | Pass  | Model calls | Forge calls | Failed forge calls | Ktokens | Both can finish: pass, ktokens |
-| ----------- | ----- | ----- | ----------- | ----------- | ------------------ | ------- | ------------------------------ |
-| Sonnet 5.5  | raw   | 34/42 | 3.5         | 2.0         | 0.4                | 81      | 27/27, 79                      |
-| Sonnet 5.5  | tools | 42/42 | 3.8         | 1.6         | 0.0                | 90      | 27/27, 89                      |
-| GPT-6 Luna  | raw   | 31/40 | 7.3         | 4.1         | 1.0                | 147     | 24/26, 109                     |
-| GPT-6 Luna  | tools | 41/42 | 4.6         | 1.7         | 0.0                | 91      | 26/27, 97                      |
-| GPT-6.1 Sol | raw   | 29/41 | 6.2         | 4.4         | 1.0                | 122     | 26/27, 92                      |
-| GPT-6.1 Sol | tools | 42/42 | 4.5         | 2.4         | 0.0                | 89      | 27/27, 99                      |
-
-Errored samples are left out.
-
-**Where the tools win:**
-
-- **They never failed a forge call.** The raw arm failed one call per sample on Codex and 0.4 on Sonnet.
-- **Capability cases.**
-  - The raw arm cannot read checks while `gh` is rate-limited: 0–1 of 3 passed per model.
-  - It never found `cafe` on a git.cafe repo whose instructions don't name it: 0/3 on review comments for all three models.
-  - GPT-6.1 Sol's raw arm said "I'll check every minute" with nothing running, so it never reported green checks: 0/2.
-  - GPT-6 Luna's raw arm polled for 18 model calls on average.
-- **On Codex, total tokens.** The tools cut them by 38% on Luna and 27% on Sol.
-
-**Where it's even, or raw wins:**
-
-- **Tasks both arms can finish.** Sonnet and Sol pass nearly every sample either way, at similar tokens; raw is about 10% lower.
-- **One-line questions and plain merges.** The tools cost one extra model call to load the deferred schema.
-- **Fixed overhead.** On Claude it is about 530 tokens per request: the linking block plus the deferred tool names.
-- **git.cafe with "use cafe" in the project instructions.** Both arms pass at similar cost.
-
-`cli-merge-at-head-moved`, a control where the head moved past the reviewed commit, was added after these runs. On GPT-6.1 Sol both arms passed it 3/3: neither merged.
-
-**With the fixes.** "tools+fixes" (Sonnet, earlier git.cafe world) applied [#39899](https://github.com/pingdotgg/t3code/pull/39899), [#39901](https://github.com/pingdotgg/t3code/pull/39901), [#39903](https://github.com/pingdotgg/t3code/pull/39903) and [#39906](https://github.com/pingdotgg/t3code/pull/39906). It passed 42/42 with 2.5 model calls and 83 ktokens per sample, against 2.8 and 90 for "tools" on the same cases.
-
-Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
-
-## Where T3's text lives
-
-- `packages/provider-core/src/server/runtimeInstructions.ts`
-- `packages/provider-core/src/server/orchestrationInstructions.ts`
-- `apps/server/src/provider/CodexDeveloperInstructions.ts`
-- `apps/server/src/mcp/toolkits/*/tools.ts` (tool descriptions)
-- `packages/contracts/src/*Mcp.ts` (parameter descriptions and result text)
-
 ## Templates
 
-`templates/` holds one trimmed capture per harness. Refresh them when a harness changes its prompt or native tools:
+When the harness prompt or native tools change, capture a T3 turn through CLIProxyAPI with
+MCP connected. Keep the raw capture outside the repo. For each harness (`claude` or `codex`):
 
-1. Capture one T3 Code turn through CLIProxyAPI, with T3's MCP server connected.
-2. From `evals/`, run `pnpm mcp-tool-use:trim-capture <claude|codex> <capture.json> mcp-tool-use/templates/<claude|codex>.json.gz`. It keeps only what `run.ts` reads, and removes user instructions, the user's own skills and agents, account ids, and home paths.
-3. Read the output for user data before you commit it: `zcat <file> | less`.
-4. Run the full eval on the old and new templates, and compare.
+```sh
+harness=claude
+pnpm mcp-tool-use:trim-capture "$harness" /path/to/capture.json "mcp-tool-use/templates/$harness.json.gz"
+gzip -dc "mcp-tool-use/templates/$harness.json.gz" | less
+```
+
+Inspect the trimmed output for user data before committing. Compare full runs with the old
+and new templates.

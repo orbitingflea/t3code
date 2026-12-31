@@ -81,7 +81,8 @@ const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
+// Match Expo's stack. Show the first 5 pt of each 12 pt icon and leave 1 pt before the next.
+export const HISTORY_ICON_LAYOUT = { width: 5, marginRight: 1, overflow: "hidden" } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
@@ -182,8 +183,6 @@ export interface ThreadRowItemContent {
   readonly titleDimmed?: boolean;
   /** The list's search; the title shows its matches bold. */
   readonly searchQuery?: string;
-  /** Draws the title at regular weight: the row is busy, or read with nothing new. */
-  readonly recede?: boolean;
   /** Dims the whole card while its thread is busy. */
   readonly fade?: boolean;
   readonly project: {
@@ -284,10 +283,25 @@ export function renderThreadRowToken(
         );
       if (!content.titlePrefix) return titleNode;
       return (
+<<<<<<< origin/main
         <View layout={TITLE_PREFIX_ROW_LAYOUT}>
           {content.titlePrefix}
           <View layout={TITLE_PREFIX_TEXT_LAYOUT}>{titleNode}</View>
         </View>
+=======
+        // One weight in every state: a heavier selected or unread title can wrap and resize the row.
+        <Text
+          fontSize={16}
+          lineHeight={TITLE_LINE_HEIGHT}
+          color={content.titleColor ?? foreground}
+          numberOfLines={token.form === "truncate" ? 1 : 2}
+          ellipsizeMode="tail"
+          {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
+          style={content.titleDimmed || fade ? FADE_STYLE : undefined}
+        >
+          {content.title}
+        </Text>
+>>>>>>> upstream/main
       );
     }
     case "projectIcon":

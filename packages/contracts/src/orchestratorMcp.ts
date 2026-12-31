@@ -72,7 +72,10 @@ import {
 } from "./fork/sessionViews.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
-const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+export const ORCHESTRATOR_MCP_TITLE_MAX_LENGTH = 512;
+const OrchestratorMcpTitle = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(ORCHESTRATOR_MCP_TITLE_MAX_LENGTH),
+);
 export const OrchestratorMcpClientRequestId = TrimmedNonEmptyString.check(Schema.isMaxLength(256))
   .check(
     Schema.makeFilter((value) =>
@@ -968,7 +971,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   /** A No project move carries its folder as a pending tar upload instead of a project. */
   projectId: Schema.optional(ProjectId),
   scratch: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
-  title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  title: OrchestratorMcpTitle,
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),

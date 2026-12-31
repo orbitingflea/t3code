@@ -1,5 +1,6 @@
 # T3 Code on Nitro UI
 
+<<<<<<< origin/main
 The mobile client on [Nitro UI](https://github.com/margelo/nitro-ui) `0.6.1`, Margelo's Hermes renderer
 with UIKit/AndroidX hosts. It will supersede `apps/mobile`, so every mobile change lands here too; see
 [Client parity](../../docs/internals/18_client-parity.md). React Native is not involved. The app reuses
@@ -74,84 +75,48 @@ Native modules in `Modules/`:
   x86_64 simulator slice, so the project excludes that architecture for the simulator. Output goes
   through `writeOutput`, never a prop; the view keeps its grid above the keyboard itself, and the
   key bar is the hidden field's `inputAccessoryView`.
+=======
+Ship mobile changes in [both clients](../../docs/internals/18_client-parity.md).
+Nitro uses [client-runtime](../../packages/client-runtime/README.md) with native UIKit and Android hosts.
+>>>>>>> upstream/main
 
 ## Installing a cached build
 
-A Debug build loads its JavaScript from `nitro-ui start`, so one native build serves every checkout
-whose native inputs match. Install it instead of building:
+From the repository root, install **before** starting the bundler. Choose one platform.
+A [cache miss](../mobile/README.md#development) can start a CI or local build.
 
 ```sh
 vp run mobile:install ios [simulator-udid] --app nitro
-# Or: vp run mobile:install android [emulator-or-phone-serial] --app nitro
-vp run start   # in apps/mobile-nitro
-xcrun simctl launch <udid> com.t3tools.nitrotrial.dev -NitroUIDevServerURL http://localhost:8081
+# or
+vp run mobile:install android [device-id] --app nitro
 ```
 
-It works like `apps/mobile`'s `mobile:install` (see that README for the cache, `--session`,
-`--prepare` and the `T3_NATIVE_CLIENT_*` switches), with this app's own fingerprint:
-`node scripts/native-fingerprint.ts <ios|android>` hashes `ios/` or `android/`, `Modules/` with the
-sources it links from `apps/mobile`, the SVGs under `src/` (a Debug app draws them from its own
-resources), `app.json`, the Nitro UI patches and the locked Nitro UI and Hermes versions. Any other
-change under `src/` or in a shared package keeps the fingerprint, and the installed app. On a miss the `Mobile Dev Client` workflow builds it once for everyone; a build on
-this machine goes to `.nitro/build`, so the next one is incremental.
-
-Release builds compile part of the JavaScript into the binary, so they are not shared this way.
-`vp run test` is a cached task: it replays when nothing it reads changed.
-
-## Building
-
-- The SDK's Hermes compilers are macOS arm64 only, so native builds need an Apple Silicon Mac with
-  Xcode 27 and Bun. Linux can type check and bundle: `vp run check` from the repo root, `vp run bundle:check`.
-- Run `nitro-ui prepare` after changing a `Modules/*/src/*.nitro.ts` spec.
-- Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
-  `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
-  `template`.
-- Clerk needs iOS 17. `patches/nitro-ui-cli@0.6.1.patch` raises the iOS 16 that the
-  CLI writes into its generated app package.
-- `patches/nitro-ui-renderer@0.6.1.patch` makes `List` re-measure a cell whose
-  content changed height (flow layout keeps a cell's first size otherwise) and caches text
-  measurement and cell portal updates. Native views whose height changes outside a React commit
-  (such as the markdown view after an image loads) call `View.invalidateLayout()` /
-  `ViewState.invalidateLayout()`. It also adds `TextInput.verbatim` and `TextInputEdit.replacement`,
-  whose generated bindings come from running `nitrogen` in the patched package. The same goes for `List`'s `onReorder`: rows with a
-  `reorderGroup` are dragged by `UICollectionView`'s interactive movement and Android's
-  `ItemTouchHelper`, and a snapshot that arrives during a drag waits for the drop.
-- Simulator builds: `nitro-ui ios --build-only` passes `CODE_SIGNING_ALLOWED=NO`. That drops
-  the simulator's linked entitlements, and Keychain reads then fail with `-34018`. Build with
-  xcodebuild instead:
-
-  ```sh
-  nitro-ui prepare
-  xcodebuild -project ios/ReactNitro.xcodeproj -scheme ReactNitro -configuration Debug \
-    -destination 'generic/platform=iOS Simulator' -derivedDataPath .nitro/build \
-    CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
-  ```
-
-- Android: the modules have Kotlin implementations, but secure storage and Clerk are stubs.
+Run `vp run start` in `apps/mobile-nitro`. Debug loads JS from this server. Reinstall when
+the [native fingerprint](scripts/native-fingerprint.ts) changes, including bundled SVG edits.
 
 ## Running against a dev server on another machine
 
-Debug builds load JS from `nitro-ui start`. `NITRO_DEV_SERVER_URL` sets its port. To point a
-simulator at it, launch with `-NitroUIDevServerURL http://<host>:<port>`. The error overlay is
-the only place JS errors show up, so it is the way to debug a device that does not stream logs.
+Relaunch the app with the **device-reachable** bundler URL (`-NitroUIDevServerURL <url>` on iOS,
+`--es NitroUIDevServerURL <url>` on Android). Follow the [device launch and pairing steps](../../.agents/skills/test-t3-mobile/SKILL.md#nitro-appsmobile-nitro).
+Paste the backend pairing URL into **Add environment → Address**.
+
+## Building
+
+- After changing a [native module](Modules/) spec, run `vp run prepare:native` in `apps/mobile-nitro`.
+  It vendors Markdown sources and generates the preview stream before Nitro bindings.
+  Avoid C++ keywords in specs. Invoke Swift callbacks with `callAndForget`.
+- Local iOS builds need Xcode 27 on Apple silicon. Use [mobile:install](../../scripts/mobile-native-client.ts)
+  for ad hoc simulator signing. `CODE_SIGNING_ALLOWED=NO` drops entitlements and breaks Keychain
+  reads with `-34018`.
+- Check the JS bundle with `vp run bundle:check` in `apps/mobile-nitro`.
 
 ## Runtime traps
 
-- `src/platform/globals.ts` must stay the first import. It installs the Nitro runtime, `crypto`
-  and `FormData`, and it captures `fetch`. The dev bundle is one unwrapped script, so
-  `effect/http`'s top-level `fetch` export overwrites `globalThis.fetch` when it loads.
-- Alpha.17's layout sizes a `ScrollView`'s content (and each auto-height container in it) to the
-  screen's height, so long content overflows a screen-tall scroll range and rows past it can't be
-  reached or tapped. Use `src/ui/ScrollPage.tsx`, which stacks a page's blocks in a `List`, whose
-  cells are measured unbounded. Short pages can keep `ScrollView`.
-- Native navigation options are only title and headerShown. `src/ui/NavigationBar.tsx`
-  (`T3UIKit`'s `NavigationBarItems`) configures the hosting screen's `navigationItem` like
-  apps/mobile's headers: inline title, a native search field (iOS 26 integrated button) and a
-  filter `UIMenu`. Tab roots sit in their own stacks so they have a navigation bar.
-- `ScrollView` children must be inside a `ScrollViewContent`. `UIScrollView` already insets its
-  content for the safe area, so don't pad scroll content by `useSafeAreaInsets()` as well.
-- `List` has no inverted mode or scroll-to-end. The thread list flips the list and each cell with
-  `scaleY: -1`. On iOS 26 the nav bar's scroll edge effect then blurs the whole list, so the screen
-  calls `T3UIKit.hideFlippedScrollEdgeEffects()` and draws its own gradient under the bar.
-- Pushing a screen inside a tab keeps the tab bar visible, and there is no option to hide it.
-  Screens that cover the tab bar (Thread) live on the root stack above the tabs.
+- Import [platform globals](src/platform/globals.ts) first in [the entry point](src/index.tsx).
+  The unwrapped dev bundle can overwrite `fetch` when `effect/http` loads.
+- Call `invalidateLayout()` when a native view changes height outside React, such as after
+  an image loads. Otherwise the list can keep the old cell size.
+- Let the native keyboard layout guide move the composer and list together. JS keyboard
+  events arrive late during interactive dismissal.
+- For push notifications, enable the capability on the app ID and use a relay APNs key
+  from the same team. The registered bundle ID is the topic.

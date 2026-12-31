@@ -1,53 +1,30 @@
 # Connection runtime
 
-Web, desktop, and mobile share one connection owner per environment in `packages/client-runtime`.
-Platform code supplies storage, credentials, network signals, and lifecycle events; React views
-consume the runtime. Keeping retry and session ownership here prevents competing reconnect loops.
+- Only the [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) retries transport.
+  Connect a better route before replacing a live one. Probe first on network changes.
+  After suspension a socket can die silently, so a slow probe may race a replacement.
+- Phone timers can stop at backgrounding. Send urgent updates on AppState changes.
+  Suspend retries unless [background work](../../packages/client-runtime/src/connection/backgroundUse.ts)
+  still needs the host.
+- Keep connection health separate from subscription freshness. HTTP renewal failures and
+  in-flight uploads are independent of sockets. Restore subscriptions on reconnect.
+  Never replay mutations automatically.
+- Disconnect preserves drafts, credentials and caches. Explicit removal clears them.
+  Account changes must spare independent pairings. Only a listing authenticated as the
+  current account may drop absent Connect routes. Preserve explicit removals across refresh.
+- Exclude connecting or retrying `alwaysOn: false` machines from fleet waits when another host
+  can connect. Keep explicit opens and blocked connections visible.
+  Missing means always on for waits. Automatic downloads require explicit true.
 
-## One transport retry owner
+## Replay and retention
 
-- The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
-  transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
-  failures use jittered, capped exponential backoff that a short-lived connection does not reset;
-  offline and auth failures wait for an explicit wakeup.
-- A better route connects beside the live session, which ends only once the new one is ready. That
-  is what makes it safe to reconnect over the last working route first, whatever the saved order:
-  otherwise a LAN address the device has left delays every reconnect.
-- Foregrounding, network changes, explicit retries, offline reports, and a request the socket
-  leaves unanswered probe the established session rather than blindly reconnecting (OS offline
-  reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died during suspension can give no close event. On mobile resume
-  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
-  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
-  Electron's resume event because the window can stay visible across sleep. Ordinary visibility
-  changes still give a busy host time to answer.
-- On phones, reconnects stop soon after the app goes to the background and resume when it is
-  opened. The system can cut a closed app's sockets whenever it suspends it, and reconnecting then
-  only costs battery and data. A move to a better route still goes through. Work that goes on in
-  the background and needs an environment, such as an unsent message or reading aloud, names it
-  with [`setBackgroundUse`](../../packages/client-runtime/src/connection/backgroundUse.ts).
-- React Native stops JS timers on Android while the app is in the background, and iOS runs them
-  only until it suspends the app, which without background audio is after a short grace. Pings,
-  debounces, and periodic checks go quiet there, so anything that must reach a host as the app
-  backgrounds is sent from the AppState event, not behind a timer. The Nitro app's timers keep
-  running on Android.
-- The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
-  environment. An involuntary disconnect keeps the registration and cached projections; explicit
-  removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
-  only to relay registrations and must never discard directly paired environments.
-- The [connection layer](../../packages/client-runtime/src/connection/layer.ts) saves every
-  compatible environment the T3 Connect account lists, so clients connect to all of them without
-  a manual step. It never adds a T3 Connect route to an environment saved over another route. The
-  catalog records each removal so a removed environment is not saved again; registering it by hand
-  or the sign-out cleanup forgets the record.
-- The same listing drops the T3 Connect route of every saved environment missing from it, and what
-  was learned through that route. Only a list that loaded with the signed-in account's own token
-  counts. This is not an explicit removal: other routes, caches and drafts stay, and a machine
-  linked again is saved again. The catalog remembers a dropped environment only so that sign-out
-  clears its data like that of the listed ones.
+Shell snapshots omit threads. Archive also emits `thread.removed`. Verify deletion before
+destroying data or worktrees. Send ancestors before children or replace the chain with a snapshot.
 
-## HTTP authorization vs. socket lifetime
+Commit applied state, sequence and `eventLogId` together. Restores reuse sequence numbers.
+Prevent cancelled or older scopes from overwriting newer data.
 
+<<<<<<< origin/main
 RPC sockets authenticate at upgrade, while HTTP requests pull current credentials from the
 [authorization service](../../packages/client-runtime/src/authorization/service.ts). Never tear down
 a healthy socket because an HTTP refresh failed—renewal failure belongs to the HTTP operation. Live
@@ -121,3 +98,8 @@ active connections stay manageable without extending the credential's lifetime.
   needs the connection.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.
+=======
+A subscription keeps a provider alive. [Background reads](../../packages/client-runtime/src/state/environmentThreads.ts)
+use bounded HTTP. Skip active readers, wait for pending saves and check freshness at write time.
+Preserve loaded history when refreshing the latest page.
+>>>>>>> upstream/main

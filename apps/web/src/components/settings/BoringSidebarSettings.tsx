@@ -15,7 +15,11 @@ export function BoringSidebarRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar")}
       devicePreference
+<<<<<<< origin/main
       description={AUTO_HIDE_COPY.boringSidebarDescription}
+=======
+      description={gt`Organize threads into project folders, similar to ${{ claudeCode: "Claude Code" }} and ${{ codex: "Codex" }}.`}
+>>>>>>> upstream/main
       control={
         <Switch
           checked={settings.boringSidebarEnabled}
@@ -43,7 +47,7 @@ function BoringSidebarMultilineRow() {
       {...searchableSetting("boring-sidebar-multiline")}
       devicePreference
       className="px-0 py-2 sm:px-0"
-      description={gt`Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.`}
+      description={gt`Show folder threads on two lines: title on top, Appearance details below.`}
       control={
         <Switch
           checked={settings.boringSidebarMultilineRows}

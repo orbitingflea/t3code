@@ -9,6 +9,7 @@ import {
   selectEnvironmentSpeechModel,
   speechModelDownloadErrorDetail,
   VoiceTranscriptionError,
+  voiceDestinationDisconnected,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
 import type {
@@ -203,6 +204,9 @@ export function useVoiceTranscriptionDestination() {
     environmentPresentationAtom,
     (presentation) => presentation?.entry.target.label ?? null,
   );
+  const disconnected = useAtomValue(environmentPresentationAtom, (presentation) =>
+    voiceDestinationDisconnected(presentation?.connection.phase),
+  );
   const clientHost = useIsClientHostEnvironment(environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryIsClientHost = useIsClientHostEnvironment(primaryEnvironmentId);
@@ -259,12 +263,21 @@ export function useVoiceTranscriptionDestination() {
     grantId: grant?.id ?? null,
     label: device
       ? APPLE_SPEECH_LABEL
+<<<<<<< origin/main
       : serverModel && environmentLabel !== null
         ? SERVER_MODEL_DICTATION_COPY.viaEnvironment(environmentLabel)
         : provider && environmentLabel !== null
           ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`
           : environmentLabel,
     prepared: supported && canDictate && (!serverModel || canRead) ? connection : null,
+=======
+      : provider && environmentLabel !== null
+        ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`
+        : environmentLabel,
+    prepared: supported && canDictate ? connection : null,
+    // Names the chosen environment while it is out of reach.
+    ...(disconnected && environmentLabel !== null ? { disconnectedLabel: environmentLabel } : {}),
+>>>>>>> upstream/main
   };
 }
 
@@ -698,8 +711,27 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   );
 
   const start = useStableCallback(async () => {
-    if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
+    if (session && voiceInputBlocksSubmission(session.state)) return;
+    if (!rawAudio && destination.disconnectedLabel !== undefined) {
+      // Never another machine: that would send audio somewhere the person did not choose.
+      // Shown even while disabled: a thread on that same machine disables its composer.
+      const notice = toastManager.add({
+        id: "voice-destination-disconnected",
+        type: "error",
+        title: m(msg`${{ environment: destination.disconnectedLabel }} is not connected.`),
+        description: m(
+          msg("Reconnect it, or choose another place to transcribe in Voice settings."),
+        ),
+        actionProps: {
+          children: m(msg("Voice settings")),
+          onClick: () => {
+            toastManager.close(notice);
+            void navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
+          },
+        },
+      });
       return;
+<<<<<<< origin/main
     const retryingRecording =
       rawAudio &&
       owns &&
@@ -709,6 +741,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       await session.start(createTarget());
       return;
     }
+=======
+    }
+    if (latestRef.current.input.disabled) return;
+>>>>>>> upstream/main
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
     if (rawAudio) {
       if (destinationSession) await destinationSession.start(createTarget());
@@ -839,6 +875,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       ? Boolean(destination.localDefaultEnvironmentId) ||
         (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false)
       : onDevice ||
+        destination.disconnectedLabel !== undefined ||
         (prepared !== null &&
           (cloudProvider !== undefined ||
             serverModel ||
@@ -854,6 +891,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,
+    /** A press only explains that the chosen machine is not connected; it never records. */
+    ...(!rawAudio && destination.disconnectedLabel !== undefined
+      ? { destinationDisconnected: true }
+      : {}),
     setup: {
       ...setupState,
       open: setup.open && !rawAudio,

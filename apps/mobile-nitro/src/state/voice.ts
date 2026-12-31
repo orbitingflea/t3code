@@ -18,6 +18,7 @@ import {
   transcribeServerModelPcm,
   unloadEnvironmentSpeechModel,
   VoiceTranscriptionError,
+  voiceDestinationDisconnected,
 } from "@t3tools/client-runtime/voice-input";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -324,6 +325,19 @@ function makeEnvironmentTranscriber(
       ).text,
   });
 }
+
+/** Names the granted environment while it is out of reach, so the mic stays and can say so. */
+export const disconnectedVoiceDestinationAtom = Atom.make((get) => {
+  if (!get(preferencesAtom).dictationEnabled) return null;
+  const grant = get(voiceGrantAtom);
+  if (!grant) return null;
+  const environment = get(
+    environmentPresentations.presentationAtom(grant.destination.environmentId),
+  );
+  return environment && voiceDestinationDisconnected(environment.connection.phase)
+    ? environment.entry.target.label
+    : null;
+}).pipe(Atom.withLabel("nitro:voice-disconnected-destination"));
 
 // null selects on-device; a grant with no usable transcriber must never fall back silently.
 export const voiceRouteAtom = Atom.make((get) => {

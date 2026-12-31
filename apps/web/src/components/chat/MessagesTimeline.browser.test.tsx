@@ -3316,6 +3316,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
     <div style={{ position: "relative", height: "240px", width: "200px" }}>
       <TimelineMinimap
         ref={ref}
+        environmentId={ENVIRONMENT_ID}
         hasPersistentGutter
         hitStrip={{ left: 0, width: 24 }}
         items={items}
@@ -3362,6 +3363,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
           <div style={{ position: "relative", height: "240px", width: "200px" }}>
             <TimelineMinimap
               ref={createRef()}
+              environmentId={ENVIRONMENT_ID}
               hasPersistentGutter
               hitStrip={{ left: 0, width: 24 }}
               items={items}

@@ -94,6 +94,17 @@ private constructor(
       hostView.setMediaPlaybackRequiresUserAction(value)
     }
 
+  private var fullscreenVideo: FullscreenVideoChromeClient? = null
+
+  override var allowsFullscreenVideo: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      fullscreenVideo?.exit()
+      fullscreenVideo = if (value) FullscreenVideoChromeClient(webView) else null
+      webView.webChromeClient = fullscreenVideo
+    }
+
   override fun afterUpdate() {
     nativeState.afterUpdate()
     if (!dirtySource) return

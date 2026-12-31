@@ -67,6 +67,7 @@ import {
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import {
   antigravitySteerWasRead,
+  readAntigravityTurnUsage,
   watchAntigravityPromptOutcome,
 } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
@@ -592,6 +593,7 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
+<<<<<<< origin/main
           watchPromptOutcome: (sessionId, turnStart, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (state) =>
               watchAntigravityPromptOutcome(state, sessionId, turnStart),
@@ -600,6 +602,11 @@ export function makeAntigravityAcpAdapterFlavor(
             Effect.flatMap(resolveLiveState(runtime), (state) =>
               readAntigravityPromptHistoryEpoch(state, sessionId, mode),
             ),
+=======
+          watchPromptOutcome: (sessionId, turnStart) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          readTurnUsage: readAntigravityTurnUsage,
+>>>>>>> upstream/main
           steerWasRead: antigravitySteerWasRead,
           subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
             function* ({

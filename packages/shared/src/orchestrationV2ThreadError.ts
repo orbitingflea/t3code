@@ -115,7 +115,7 @@ export function usageLimitBlockedRun(
   return summary.lastErrorClass === "usage_limit" ? executed : null;
 }
 
-const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
+export const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
 
 // Covers pre-reset retries (including pre-upgrade chains) plus post-reset backoffs while bounding cycles.
 export const MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS = 32;
@@ -200,6 +200,17 @@ export function usageLimitRecoveryResetAt(
 function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
   const minutes = REFUSED_CONTINUATION_BACKOFF_MINUTES[refusals - 1];
   return minutes === undefined ? null : DateTime.formatIso(DateTime.add(endedAt, { minutes }));
+}
+
+/** Whether `resetAt` is a backoff after the provider refused `run`, not a reset it reported. */
+export function isRefusedContinuationRetry(run: OrchestrationV2Run, resetAt: string): boolean {
+  return (
+    run.usageLimitContinuationOfRunId !== undefined &&
+    REFUSED_CONTINUATION_BACKOFF_MINUTES.some(
+      (_, index) =>
+        refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, index + 1) === resetAt,
+    )
+  );
 }
 
 /**

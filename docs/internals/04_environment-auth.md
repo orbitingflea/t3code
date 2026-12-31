@@ -1,12 +1,12 @@
 # Environment authentication
 
-The environment issues its own sessions and enforces their capabilities. Cloud identity and relay
-credentials belong to a separate trust boundary, described in [T3 Connect](./06_t3-connect.md). A relay
-token is never an environment login. See [SECURITY.md](../../SECURITY.md) for the overall threat
-model.
+[The environment](../../SECURITY.md) owns authorization. Neither a [relay](06_t3-connect.md)
+login nor a socket handshake authorizes an RPC. Check each method in
+[RpcAuthorization](../../apps/server/src/auth/RpcAuthorization.ts).
 
 ## Scoped sessions and delegation
 
+<<<<<<< origin/main
 - **Narrowing only.** Pairing delegates a set of scopes. Exchanging a bootstrap credential can
   narrow a grant, never widen it. Client labels and device metadata have no authorization role.
 - **`access:write` hands out what the session holds and revokes anything.** Every route that
@@ -208,34 +208,67 @@ model.
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather
   than an MCP tool. The same route mints a code that links another environment at a chosen access
   level, and the linking side's RPC requires the caller to hold that level's scopes.
+=======
+- Exchange can only narrow grants. Ignore retired scopes, reject empty results before consuming
+  a link and never expand stored grants on upgrade. Preserve legacy scopes alongside exact permissions.
+- Issuing credentials requires `access:write` **and every delegated scope**, including guest reads.
+  Revocation and Connect device approval need only `access:write`. Execution scopes already confer
+  OS-user authority. Return raw credentials only on creation.
+- Device keys group listings across environments but prove nothing about another host.
+  Revoke only on confirmed hosts, covering all sessions bound to that key there.
+- Invalid DPoP proofs never fall back to bearer. Keep RPC tickets proof-bound. Never put
+  long-lived credentials in URLs. Only send upgrade headers on verified direct routes when
+  pending connections can be cancelled on network change. Start ticket fallback concurrently.
+  Plain pairings renew in place. CLI and Connect sessions cannot self-renew.
+- Saving or using a secret reference requires `providers:manage` in addition to the method grant.
+  Hide the picker without it. Plain typed answers need only the method grant.
+- Saving project scripts requires both `settings:write` and
+  `orchestration:operate` on every path. Keep gate scripts out of MCP scheduling.
+
+## Non-standard principals
+
+- [Guest shares](../../apps/server/src/guest/GuestShareService.ts) never authorize sessions, RPC,
+  sockets or MCP. Require the active share and a hostname still served by Connect.
+  Closing, replacing or archiving invalidates every token.
+- [Outside MCP](../../apps/server/src/auth/McpOAuth.ts) uses PKCE and stateless registration.
+  Reject this audience outside `/mcp` except dedicated [peer routes](05_remote.md#peer-links).
+  Declare [tool access](../../apps/server/src/mcp/McpToolAccess.ts) and enforce thread-only access
+  in handlers. Workflows choose their own modes, so mutations and webhook paths require the
+  highest mode allowed here. Narrower callers may read runs.
+- Local MCP credentials belong to one current provider session. Worktrees share discovery files.
+  Never write credentials, arguments or environment settings there.
+- [Layout commands](../../apps/server/src/workspace/TaskFolders.ts) require human approval of
+  exact text per project via a `terminal:operate` client. Recheck caller, policy, file and approval
+  after waiting. Never run cleanup for a refused creation. Below Full access, agents get neither
+  layout nor setup scripts. Missing threads and modes above the administrative ceiling fail closed.
+- Below Full access keep Git hooks disabled throughout PR creation except for a human-approved
+  push. Cover configured and file hooks, including known shim inputs. Recheck the digest immediately
+  before push. Ask again on changes and fail on unreadable inputs. Isolate approved launchers outside
+  checkouts and verify executability where supported. Approval covers named inputs only.
+- [Elicitation](../../apps/server/src/mcp/McpClientInput.ts) can restart a sessionless tool.
+  Consume the reply before side effects. Decline or cancellation always stops the push.
+  Where the app asks the person, require their recorded one-use answer for that exact request
+  and state. Never accept an adapter's substitute. Without elicitation keep hooks off.
+>>>>>>> upstream/main
 
 ### Desktop frontend selection
 
-The [native picker](../../apps/desktop/src/window/DesktopFrontendPicker.ts) authorizes code and future edits to run with the desktop bridge and the existing app origin. Keep this decision outside renderer IPC, synced settings, deep links and agent tools. The desktop preference pins a canonical build folder or a development server origin and worktree public key. A URL alone cannot establish which checkout now owns a port.
-
-The [Vite plugin](../../apps/web/vite/desktopFrontend.ts) keeps its signing key outside the served tree. The [desktop proxy](../../apps/desktop/src/electron/FrontendServer.ts) verifies fresh proofs for the connection and assets before serving them on the desktop origin. Vite hot reload notifications use the normal WebSocket, so use a trusted network. After a disconnect, the desktop keeps the override and reconnects only to the same pinned key. Once it installs the new instance, new requests reject the old one; per-request challenges already stop replayed proofs. The renderer can check whether an override is active and restore the bundled frontend. Only the native picker can select a new source.
+Only the [native picker](../../apps/desktop/src/window/DesktopFrontendPicker.ts) may grant bridge access
+to a new source. Pin a canonical folder or origin plus worktree key. A port can change hands.
+[Verify fresh proofs](../../apps/desktop/src/electron/FrontendServer.ts) for connections and assets.
+Keep signing keys outside the served tree. The renderer may restore the bundled frontend.
 
 ### Reusable dev credential
 
-Web development servers can accept a fixed `T3CODE_DEV_AUTH_TOKEN` across worktrees and ports on one
-hostname (see the [development runbook](../operations/00_development.md#reusable-dev-credential)). It
-grants administrative access and is ignored by desktop and non-development servers.
-
-Each environment hashes the value into its own database record and keeps independent SQLite state,
-signing keys, and revocation state. Normal credentials always take precedence: a rejected normal
-credential never falls back to the reusable dev credential.
+The [dev token](../operations/00_development.md#reusable-dev-credential) grants admin access on
+web dev servers only. Keep signing and revocation independent per host. Never fall back to it
+after another credential fails.
 
 ## The environment is the filesystem boundary
 
-Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading
-any file the server's OS user can read (for example, artifacts an agent writes in a temp directory,
-or a folder a worktree links in from outside it). Writes stay inside the workspace root, symlinks
-included; see [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
+`filesystem:read` covers the OS user's readable files. [Writes](../../apps/server/src/workspace/WorkspaceFileSystem.ts)
+must stay under the workspace root after resolving symlinks.
 
-Signed asset URLs are bearer credentials for a single canonical file, rechecked by device/inode
-identity on serve ([`AssetAccess.ts`](../../apps/server/src/assets/AssetAccess.ts)). They never
-grant access to sibling files, with one exception: the URL of an HTML page opened from a workspace
-also serves the files that page loads (styles, scripts, images, media, fonts and other pages) from
-the page's own folder and the folders below it. It serves no hidden file, and no file that a link
-in that folder points to outside it. Because `filesystem:read` is checked only at mint time, an
-issued URL remains valid until it expires even if the session or grant is revoked.
+[Signed assets](../../apps/server/src/assets/AssetAccess.ts) remain valid until expiry after revocation.
+Recheck canonical file identity on serve. Only workspace HTML may load additional files beneath
+its folder. Exclude hidden paths and links escaping the folder.

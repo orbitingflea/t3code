@@ -77,6 +77,12 @@ export function workingThreadPopout(
   return state.popouts.find((popout) => popout.key === state.workingKey);
 }
 
+/** `useWorkingThreadPopout` for code outside render. */
+export function workingThreadPopout(): ThreadPopout | undefined {
+  const { popouts, workingKey } = useThreadPopoutStore.getState();
+  return popouts.find((popout) => popout.key === workingKey);
+}
+
 let watchingMainWindowFocus = false;
 function watchMainWindowFocus(): void {
   if (watchingMainWindowFocus) return;

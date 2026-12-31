@@ -17,10 +17,7 @@ import {
   overflowNavigationTabs,
   type NavigationTab,
 } from "../../navigation/navigationTabs.ts";
-import {
-  type SelectedSplitDetail,
-  useSelectedSplitDetail,
-} from "../../navigation/rootNavigation.ts";
+import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import {
   selectSplitDetail,
   type SplitRole,
@@ -42,6 +39,7 @@ import { dismissKeyboard } from "../../ui/uikit.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
+import { selectedSettingsRowId } from "./selectedSettingsRow.ts";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
@@ -83,6 +81,7 @@ const openPage =
 const serverPage = (page: SettingsRoutes["ServerSettings"]["page"]) =>
   openPage("ServerSettings", { page });
 
+<<<<<<< origin/main
 function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | null {
   if (detail === null) return null;
   switch (detail.name) {
@@ -189,6 +188,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
   }
 }
 
+=======
+>>>>>>> upstream/main
 const OVERFLOW_ROUTE: Readonly<
   Record<
     NavigationTab,
@@ -613,6 +614,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`submodules`,
             msg({ context: "settings search keyword" })`start from remote`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
+            msg({ context: "settings search keyword" })`clone cache`,
           ],
           open: serverPage("worktrees"),
         },

@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   configLoaded: true,
   configAtom: null as unknown,
   hasServerThread: true,
+  trackedFolders: [] as string[],
   statusAtom: null as unknown,
   refsAtom: null as unknown,
   commitHook: Promise.withResolvers<{ createdBranch?: string }>(),
@@ -98,6 +99,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
             title: state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain",
             workspaceRoot: state.workspaceRoot,
             scripts: [],
+            trackedFolders: state.trackedFolders,
           }) as never,
     useProjects: (() => []) as never,
     useQuietThreadShell: threadShell as never,
@@ -177,7 +179,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
     ...actual,
     vcsEnvironment: {
       ...actual.vcsEnvironment,
-      status: (() => state.statusAtom ?? notARepo) as never,
+      status: vi.fn(() => state.statusAtom ?? notARepo) as never,
       listRefs: (() => state.refsAtom) as never,
       refreshLocalStatusForPicker: {
         ...actual.vcsEnvironment.refreshLocalStatusForPicker,
@@ -223,6 +225,8 @@ import {
   __setClientSettingsForTests,
 } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { vcsEnvironment } from "../../state/vcs";
+import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { GitActionsControl } from "../GitActionsControl";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -267,6 +271,7 @@ function setup(input: {
   );
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
+  state.trackedFolders = [];
   state.pullRequests = input.pullRequests ?? [];
   state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
@@ -321,6 +326,7 @@ function setup(input: {
   return {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
+    openChanges: vi.fn(),
     [Symbol.dispose]: () => {
       __resetClientSettingsPersistenceForTests();
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
@@ -411,6 +417,7 @@ function Panel({
           startFromOrigin={false}
           onStartFromOriginChange={noop}
           onComposerFocusRequest={noop}
+          onOpenChanges={fixture.openChanges}
           onRunProjectScript={noop}
           onAddProjectScript={scriptResult}
           onUpdateProjectScript={scriptResult}
@@ -477,6 +484,36 @@ it("updates the draft base branch instead of checking out a previous worktree wh
   });
 });
 
+it("opens uncommitted changes from a pinned checkout under a plain folder", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work",
+    folder: "/work",
+    repo: { currentBranch: "five-circuits", refs: [] },
+    workingTree: { insertions: 84, deletions: 2, files: ["viewer.c"] },
+  });
+  const repositoryPath = "/work/tracks";
+  const status = vi.mocked(vcsEnvironment.status).mockClear();
+  state.trackedFolders = ["/work/main", repositoryPath];
+  const pins = useThreadRepositoryPinsStore.getState();
+  pins.pin(threadRef, { repositoryPath, name: "tracks" });
+  try {
+    await using _screen = await render(<Panel fixture={fixture} worktreePath={null} />);
+    const row = page.getByRole("group", { name: "Repository tracks" });
+    await row.getByRole("button", { name: "tracks five-circuits", exact: true }).click();
+    const changes = row.getByRole("button", { name: /^Changes/ });
+    await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+    expect(
+      status.mock.calls.some(
+        ([{ input }]) => input.cwd === repositoryPath && input.includeRemote !== false,
+      ),
+    ).toBe(false);
+    await changes.click();
+    expect(fixture.openChanges).toHaveBeenCalledWith(repositoryPath, "unstaged");
+  } finally {
+    pins.unpin(threadRef, repositoryPath);
+  }
+});
+
 it("names the Changes row's line counts in words for screen readers", async () => {
   using fixture = setup({
     workspaceRoot: "/work/repo",
@@ -485,14 +522,20 @@ it("names the Changes row's line counts in words for screen readers", async () =
       currentBranch: "feature",
       refs: [{ name: "feature", current: true, isDefault: false, worktreePath: "/work/repo" }],
     },
+<<<<<<< origin/main
     workingTree: { insertions: 84, deletions: 2 },
     threadDetailsItems: { changes: true },
+=======
+    workingTree: { insertions: 9_999, deletions: 10_000 },
+>>>>>>> upstream/main
   });
 
   await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
 
   const changes = page.getByRole("button", { name: /^Changes/ });
-  await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+  await expect.element(changes.getByText("+9,999")).toBeVisible();
+  await expect.element(changes.getByText("-10k")).toBeVisible();
+  await expect.element(changes).toHaveAccessibleName(/9,?999 additions, 10,?000 deletions/);
 });
 
 it("keeps the message and left-out files of a commit that fails after you left the folder", async () => {
