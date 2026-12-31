@@ -58,9 +58,10 @@ import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-wid
 import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
-import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { usageAccessPendingAtom, useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
@@ -173,11 +174,14 @@ function UsageScreen(props: {
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
+  const showingLimits = view === "limits";
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const accessPending = useAtomValueWhileVisible(usageAccessPendingAtom, !headerOnly && tabActive);
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
     hiddenProviders,
-    !headerOnly,
+    !headerOnly && (!showingLimits || accessPending),
   );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
@@ -215,7 +219,6 @@ function UsageScreen(props: {
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const showingLimits = view === "limits";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
@@ -290,7 +293,9 @@ function UsageScreen(props: {
         id: `environment:${environment.environmentId}`,
         title: environment.label,
         icon: symbolOf(environment.environmentId),
-        subtitle: usageEnvironmentStatus(environment, refreshingUsage, m),
+        subtitle: showingLimits
+          ? undefined
+          : usageEnvironmentStatus(environment, refreshingUsage, m),
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
         onPress: () =>

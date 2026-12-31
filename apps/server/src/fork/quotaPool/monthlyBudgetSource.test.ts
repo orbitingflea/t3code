@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -98,5 +99,76 @@ describe("monthlyBudgetSource", () => {
       const { source } = yield* makeSource([ok(leap)]);
       expect((yield* source.getBudgets({})).budgets[0]?.error).toBeUndefined();
     }),
+  );
+
+  it.effect("serves stale budgets immediately while refreshing once in the background", () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      let calls = 0;
+      const runner = {
+        run: () =>
+          Effect.gen(function* () {
+            calls += 1;
+            if (calls === 1) return ok(payload({ label: "Initial" }));
+            yield* Deferred.await(gate);
+            return ok(payload({ label: "Refreshed" }));
+          }),
+      } as unknown as ProcessRunner.ProcessRunner["Service"];
+      const source = yield* makeMonthlyBudgetSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(HostProcess.Environment, {
+              T3CODE_QUOTA_FORECAST_BUDGET_COMMAND: "budget",
+            }),
+            Layer.succeed(ProcessRunner.ProcessRunner, runner),
+          ),
+        ),
+      );
+      yield* TestClock.setTime(Date.parse("2026-12-15T12:00:00.000Z"));
+      expect((yield* source.getBudgets({})).budgets[0]?.label).toBe("Initial");
+      expect(calls).toBe(1);
+
+      yield* TestClock.setTime(Date.parse("2026-12-15T12:06:00.000Z"));
+      const stale1 = yield* source.getBudgets({});
+      const stale2 = yield* source.getBudgets({});
+      expect(stale1.budgets[0]?.label).toBe("Initial");
+      expect(stale2.budgets[0]?.label).toBe("Initial");
+
+      yield* Deferred.succeed(gate, undefined);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      expect(calls).toBe(2);
+      expect((yield* source.getBudgets({})).budgets[0]?.label).toBe("Refreshed");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("surfaces background refresh errors on subsequent stale reads until recovery", () =>
+    Effect.gen(function* () {
+      const { source } = yield* makeSource([
+        ok(payload({ label: "Initial" })),
+        fail(2),
+        ok(payload({ label: "Recovered" })),
+      ]);
+      yield* TestClock.setTime(Date.parse("2026-12-15T12:00:00.000Z"));
+      expect((yield* source.getBudgets({})).budgets[0]?.error).toBeUndefined();
+
+      yield* TestClock.setTime(Date.parse("2026-12-15T12:06:00.000Z"));
+      expect((yield* source.getBudgets({})).budgets[0]?.label).toBe("Initial");
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      const afterBgFail = (yield* source.getBudgets({})).budgets[0]!;
+      expect(afterBgFail.label).toBe("Initial");
+      expect(afterBgFail.error).toContain("code 2");
+
+      yield* TestClock.setTime(Date.parse("2026-12-15T12:08:00.000Z"));
+      yield* source.getBudgets({});
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      const recovered = (yield* source.getBudgets({})).budgets[0]!;
+      expect(recovered.label).toBe("Recovered");
+      expect(recovered.error).toBeUndefined();
+    }).pipe(Effect.scoped),
   );
 });

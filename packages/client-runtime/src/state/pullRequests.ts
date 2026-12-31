@@ -890,6 +890,7 @@ function actionPatchedQuery<Input, A, E>(
               environmentId,
               queryPersistenceKey(options.label, target.input),
               next,
+              target.input,
             );
           }
         },

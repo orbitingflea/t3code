@@ -68,7 +68,7 @@ function makePresentations(
 }
 
 function makeHarness(
-  getHistory: () => Effect.Effect<GetQuotaForecastHistoryResult>,
+  getHistory: (input?: unknown) => Effect.Effect<GetQuotaForecastHistoryResult>,
   records: Map<string, string>,
   phase: SupervisorConnectionState["phase"] = "connected",
 ) {
@@ -78,7 +78,7 @@ function makeHarness(
     const supervisorState = yield* SubscriptionRef.make(connectionState(phase));
     const session = {
       client: {
-        [QUOTA_FORECAST_WS_METHODS.getHistory]: () => getHistory(),
+        [QUOTA_FORECAST_WS_METHODS.getHistory]: (input?: unknown) => getHistory(input),
       },
     } as unknown as RpcSession.RpcSession;
     const supervisorSession = yield* SubscriptionRef.make(
@@ -111,6 +111,7 @@ function makeHarness(
         ),
       );
     const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+      entries: yield* SubscriptionRef.make(new Map()),
       run,
       followStream,
       stateChanges: () => SubscriptionRef.changes(supervisorState),
@@ -756,4 +757,88 @@ describe("quotaForecastQueries", () => {
       refreshingRegistry.dispose();
     }
   });
+
+  it.effect(
+    "retains persisted history up to half its lookback and sends force on manual refresh",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const presentations = makePresentations({
+          "pool-1": { kind: "pool", url: "http://pool-1.test", enabled: true },
+        });
+        const seenInputs: Array<{ readonly force?: boolean }> = [];
+        const records = new Map<string, string>();
+        const makeResult = (nowSec: number): GetQuotaForecastHistoryResult => ({
+          now: nowSec,
+          sources: [
+            {
+              sourceId: UsageLimitSourceId.make("pool-1"),
+              label: "Pool 1",
+              truncated: false,
+              points: [{ ts: nowSec - 60, accounts: [] }],
+            },
+          ],
+        });
+        const shortInput = { lookbackSeconds: 18_000, stepSeconds: 60 } as const;
+
+        const online = yield* makeHarness(
+          (input) =>
+            Effect.gen(function* () {
+              seenInputs.push((input ?? {}) as { readonly force?: boolean });
+              return makeResult((yield* Clock.currentTimeMillis) / 1000);
+            }),
+          records,
+          "connected",
+        );
+        const registry = AtomRegistry.make();
+        try {
+          const longAtom = online.queries.historyAtom(presentations, ENV_ID, QUERY_INPUT);
+          const shortAtom = online.queries.historyAtom(presentations, ENV_ID, shortInput);
+          const unmountLong = registry.mount(longAtom);
+          const unmountShort = registry.mount(shortAtom);
+          try {
+            yield* awaitAtomResult(registry, longAtom);
+            yield* Queue.take(online.saved);
+            yield* awaitAtomResult(registry, shortAtom);
+            yield* Queue.take(online.saved);
+            expect(seenInputs.every((entry) => entry.force !== true)).toBe(true);
+
+            online.queries.refreshHistory(registry, presentations, ENV_ID);
+            yield* Queue.take(online.saved);
+            yield* Queue.take(online.saved);
+            expect(seenInputs.slice(-2).every((entry) => entry.force === true)).toBe(true);
+          } finally {
+            unmountShort();
+            unmountLong();
+          }
+        } finally {
+          registry.dispose();
+        }
+
+        yield* TestClock.setTime(NOW_MS + 6 * 3_600_000);
+        const offlineAfterSixHours = yield* makeHarness(
+          () => Effect.die("unexpected RPC"),
+          records,
+          "offline",
+        );
+        const offlineSixRegistry = AtomRegistry.make();
+        try {
+          const restoredLong = yield* awaitAtomResult(
+            offlineSixRegistry,
+            offlineAfterSixHours.queries.historyAtom(presentations, ENV_ID, QUERY_INPUT),
+          );
+          expect(restoredLong.sources[0]?.points).toHaveLength(1);
+
+          const expiredShortExit = yield* Effect.exit(
+            awaitAtomResult(
+              offlineSixRegistry,
+              offlineAfterSixHours.queries.historyAtom(presentations, ENV_ID, shortInput),
+            ),
+          );
+          expect(expiredShortExit._tag).toBe("Failure");
+        } finally {
+          offlineSixRegistry.dispose();
+        }
+      }),
+  );
 });

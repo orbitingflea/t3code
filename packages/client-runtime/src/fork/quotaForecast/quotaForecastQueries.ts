@@ -18,6 +18,7 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type * as EnvironmentRegistry from "../../connection/registry.ts";
+import * as EnvironmentSupervisor from "../../connection/supervisor.ts";
 import { errorDisplayMessage } from "../../errors/translatable.ts";
 import { request } from "../../rpc/client.ts";
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
@@ -30,7 +31,7 @@ const GLOBAL_RESETS_STALE_TIME_MS = 5 * 60_000;
 const GLOBAL_RESETS_REFRESH_INTERVAL_MS = 10 * 60_000;
 const IDLE_TTL_MS = 30 * 60_000;
 const REFRESH_INTERVAL_MS = 5 * 60_000;
-const PERSIST_MAX_AGE_SECONDS = 30 * 60;
+const PERSIST_MAX_AGE_SECONDS = 24 * 60 * 60;
 const HISTORY_LIMIT = 2_000;
 
 export interface QuotaForecastHistoryQueryKey {
@@ -61,19 +62,18 @@ export interface QuotaForecastBudgets {
   readonly loading: boolean;
 }
 
-function persistRecent<A extends { readonly now: number }, I>(
+function persistRecent<A extends { readonly now: number }, I, Input = unknown>(
   schema: Schema.Codec<A, I>,
   isComplete: (value: A) => boolean,
-): QueryPersistence<A> {
+  maxAgeSecondsForInput: (input: Input | undefined) => number = () => PERSIST_MAX_AGE_SECONDS,
+): QueryPersistence<A, Input> {
   const base = persistQuery(schema);
   return {
-    load: Effect.fn("quotaForecastPersistence.load")(function* (environmentId, key) {
+    load: Effect.fn("quotaForecastPersistence.load")(function* (environmentId, key, input) {
       const stored = yield* base.load(environmentId, key);
       const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
-      return Option.filter(
-        stored,
-        (value) => Math.abs(nowSeconds - value.now) <= PERSIST_MAX_AGE_SECONDS,
-      );
+      const maxAgeSeconds = maxAgeSecondsForInput(input);
+      return Option.filter(stored, (value) => Math.abs(nowSeconds - value.now) <= maxAgeSeconds);
     }),
     save: (environmentId, key, value) =>
       isComplete(value) ? base.save(environmentId, key, value) : Effect.void,
@@ -138,14 +138,20 @@ export function createQuotaForecastQueries<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>>,
 ) {
+  const forcedHistoryRefreshKeys = new Set<string>();
   const forcedBudgetRefreshEnvs = new Set<EnvironmentId>();
   const forcedGlobalResetsEnvs = new Set<EnvironmentId>();
   const trackedHistoryInputs = new Map<string, QuotaForecastHistoryQueryKey>();
 
   const historyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:quota-forecast:history",
-    persistence: persistRecent(GetQuotaForecastHistoryResult, (value) =>
-      value.sources.every((source) => source.error === undefined),
+    persistence: persistRecent(
+      GetQuotaForecastHistoryResult,
+      (value) => value.sources.every((source) => source.error === undefined),
+      (input: QuotaForecastHistoryQueryKey | undefined) =>
+        input === undefined
+          ? PERSIST_MAX_AGE_SECONDS
+          : Math.min(PERSIST_MAX_AGE_SECONDS, Math.floor(input.lookbackSeconds / 2)),
     ),
     staleTimeMs: HISTORY_STALE_TIME_MS,
     idleTtlMs: IDLE_TTL_MS,
@@ -153,12 +159,17 @@ export function createQuotaForecastQueries<R, ER>(
     execute: Effect.fn("quotaForecastHistory.execute")(function* (
       input: QuotaForecastHistoryQueryKey & { readonly poolSources: ReadonlyArray<string> },
     ) {
+      const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const force = forcedHistoryRefreshKeys.delete(
+        `${target.environmentId}:${input.lookbackSeconds}:${input.stepSeconds}`,
+      );
       const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       return yield* request(QUOTA_FORECAST_WS_METHODS.getHistory, {
         since: nowSeconds - input.lookbackSeconds,
         until: nowSeconds + 60,
         stepSeconds: input.stepSeconds,
         limit: HISTORY_LIMIT,
+        ...(force ? { force: true } : {}),
       });
     }),
   });
@@ -328,6 +339,9 @@ export function createQuotaForecastQueries<R, ER>(
         return;
       }
       for (const input of trackedHistoryInputs.values()) {
+        forcedHistoryRefreshKeys.add(
+          `${target.environmentId}:${input.lookbackSeconds}:${input.stepSeconds}`,
+        );
         get.refresh(historyAtom(target.presentations, target.environmentId, input));
       }
     },
