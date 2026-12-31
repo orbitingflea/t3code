@@ -28,7 +28,7 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { fileContextReference } from "../../lib/composerContextRecords";
-import { randomUUID } from "../../lib/utils";
+import { isWindowsPlatform, randomUUID } from "../../lib/utils";
 import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
@@ -53,11 +53,13 @@ import { createBrowserSpokenCallPlaybackDeps } from "./browserSpokenCallPlayback
 import type { LiveVoiceTarget } from "./liveVoiceSession";
 import { createSileroVadClient } from "./sileroVadClient";
 
-const SPOKEN_CALL_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
-  echoCancellation: true,
+// "all" also cancels other apps' sound. Windows 10 and other browsers treat it as true.
+// macOS ends the microphone when "all" lacks the system audio permission.
+const liveVoiceAudioConstraints = (): MediaTrackConstraints => ({
+  echoCancellation: isWindowsPlatform(navigator.platform) ? "all" : true,
   noiseSuppression: true,
   autoGainControl: true,
-};
+});
 
 const connectSpokenCallBridge = createSpokenCallBridge({
   runtime: connectionAtomRuntime,
@@ -206,10 +208,10 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
     }),
     randomUUID,
     createVadClient: createSileroVadClient,
-    startCapture: async ({ mode, ...input }) => {
+    startCapture: async (input) => {
       const stream = await prepareBrowserPcmStream({
         ...input,
-        ...(mode === "spoken" ? { audioConstraints: SPOKEN_CALL_AUDIO_CONSTRAINTS } : {}),
+        audioConstraints: liveVoiceAudioConstraints(),
         getMicrophoneId: chooseRecordingMicrophone,
       });
       stream.start();
