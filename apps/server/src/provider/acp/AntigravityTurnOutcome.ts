@@ -17,6 +17,7 @@ import {
   resolveAntigravityConversationRoot,
   type AntigravityStateLocation,
 } from "../../fork/antigravityCliRuntime/antigravityStateContainer.ts";
+import { antigravityPayloadTooLargeOutcome } from "../../fork/antigravityCliRuntime/antigravityPayloadTooLarge.ts";
 import { antigravityTransportTimeoutFailure } from "../../fork/antigravityCliRuntime/antigravityTransportTimeout.ts";
 import {
   decodeAntigravityStepMetadataUsage,
@@ -406,6 +407,8 @@ function turnFailure(
       }),
     );
   }
+  const payloadTooLarge = antigravityPayloadTooLargeOutcome(text, apiError?.[1]);
+  if (payloadTooLarge !== undefined) return payloadTooLarge;
   if (apiError === null) {
     const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
     if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {

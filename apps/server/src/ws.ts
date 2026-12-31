@@ -172,6 +172,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
@@ -3276,6 +3277,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
         | DocumentText.DocumentText
+        | ChildProcessSpawner.ChildProcessSpawner
         | VoiceDuplexService
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
@@ -3480,6 +3482,7 @@ const layerWsRpc = (
           | ServerConfig.ServerConfig
           | ServerSettings.ServerSettingsService
           | DocumentText.DocumentText
+          | ChildProcessSpawner.ChildProcessSpawner
           | VoiceDuplexService
         >();
         const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;

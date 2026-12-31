@@ -1,5 +1,4 @@
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { CommandId } from "@t3tools/contracts/baseSchemas";
@@ -22,6 +21,7 @@ import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { remapClaimedContext } from "../fork/voiceCompression/voiceCompression.ts";
 import { withoutVoiceDuplex } from "../fork/voiceDuplex/voiceDuplexContext.ts";
 import { withVoiceDuplex } from "../fork/voiceDuplex/voiceDuplexIntake.ts";
 import { checkSealedBeforeAttachments } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
@@ -307,11 +307,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   }
   const claimed = claim.success;
   const context = command.context
-    ? remapComposerContextAttachments(
-        command.context,
-        command.attachments ?? [],
-        claimed.attachments,
-      )
+    ? remapClaimedContext(command.context, command.attachments ?? [], claimed.attachments)
     : undefined;
   return yield* withVoiceDuplex(
     command.type === "message.dispatch"
@@ -481,7 +477,7 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
       attachments: claimed.attachments,
       ...(input.initialMessage.context
         ? {
-            context: remapComposerContextAttachments(
+            context: remapClaimedContext(
               input.initialMessage.context,
               input.initialMessage.attachments,
               claimed.attachments,

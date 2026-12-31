@@ -130,6 +130,7 @@ import { parseSemver } from "@t3tools/shared/semver";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import * as CodexClient from "effect-codex-app-server/client";
@@ -5255,7 +5256,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (audio === undefined) continue;
             oversizedAudio ||= audio.size > codexAudioFileBudget;
             audioBytes += audio.size;
-            decodedAudioBytes += audio.decoded;
+            // A recording's name gives its duration; the size of an M4A does not.
+            decodedAudioBytes += Math.max(
+              audio.decoded,
+              (voiceMessageDuration(attachment) ?? 0) * 48_000,
+            );
             inputItems.push({ type: "localAudio", path });
           }
           // Send audio natively only when every clip and the request as a whole fit Codex's limits.

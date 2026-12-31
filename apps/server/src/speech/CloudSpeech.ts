@@ -52,6 +52,7 @@ import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
 import { makeForkCloudSpeechBackends } from "../fork/speechSynthesis/forkCloudSpeechBackends.ts";
+import { makeVoiceCompressor, toVoiceUpload } from "../fork/voiceCompression/voiceCompression.ts";
 
 const isSynthesisError = Schema.is(SpeechSynthesisError);
 
@@ -321,6 +322,7 @@ export const layer = Layer.effect(
     const resolver = yield* SecretResolver.SecretResolver;
     const http = yield* HttpClient.HttpClient;
     const scope = yield* Effect.scope;
+    const { compress } = yield* makeVoiceCompressor;
     const credentials = settings.getSettings.pipe(
       Effect.map((value) => value.cloudSpeechCredentials),
     );
@@ -827,9 +829,9 @@ export const layer = Layer.effect(
         if (provider === "openrouter" && (!model || !isModelId(model)))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         // PCM16 goes straight into the WAV container without a Float32 widening round-trip.
-        const audio =
+        const { audioBytes: audio, mimeType } =
           encoding === "m4a"
-            ? pcm
+            ? { audioBytes: pcm, mimeType: "audio/mp4" }
             : yield* Effect.try({
                 try: () => {
                   if (encoding === "pcm16") {
@@ -844,7 +846,11 @@ export const layer = Layer.effect(
                     byteLength: pcm.byteLength,
                     message: "Invalid PCM audio.",
                   }),
-              });
+              }).pipe(
+                Effect.flatMap((wav) =>
+                  compress(wav).pipe(Effect.map((m4a) => toVoiceUpload(wav, m4a))),
+                ),
+              );
         const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
         if (provider === "openrouter" && !(yield* models).some((entry) => entry.id === model))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
@@ -852,7 +858,7 @@ export const layer = Layer.effect(
           source,
           (reason, cause) => new CloudSpeechError({ provider, reason, cause }),
         );
-        const format = encoding === "m4a" ? "m4a" : "wav";
+        const format = mimeType === "audio/mp4" ? "m4a" : "wav";
         const file = () =>
           new File(
             [
@@ -861,7 +867,7 @@ export const layer = Layer.effect(
                 : Uint8Array.from(audio),
             ],
             `dictation.${format}`,
-            { type: format === "m4a" ? "audio/mp4" : "audio/wav" },
+            { type: mimeType },
           );
         const request = HttpClientRequest.post(endpoints[provider].url).pipe(
           authorize(provider, key),

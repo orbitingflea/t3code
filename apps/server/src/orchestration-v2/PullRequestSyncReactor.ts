@@ -24,6 +24,7 @@ import {
   isChangeRequestCloseCommand,
   sourceControlDefinitions,
 } from "../sourceControl/sourceControlDefinitions.ts";
+import { isSourceControlUnavailableCause } from "../sourceControl/sourceControlUnavailable.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -754,7 +755,9 @@ export const make = Effect.gen(function* () {
                     ? Effect.sync(() => retryStacks.add(key)).pipe(
                         Effect.andThen(Effect.failCause(cause)),
                       )
-                    : Effect.logWarning("pull request stack lookup failed", {
+                    : (isSourceControlUnavailableCause(cause)
+                        ? Effect.logDebug
+                        : Effect.logWarning)("pull request stack lookup failed", {
                         key,
                       }).pipe(Effect.as(null)),
               ),
@@ -811,7 +814,7 @@ export const make = Effect.gen(function* () {
       );
     }, Effect.withSpan("PullRequestSyncReactor.syncGroup"));
 
-    const skips = new Map<string, { count: number; readonly key: string }>();
+    const skips = new Map<string, { count: number; readonly key: string; unavailable: boolean }>();
     const readGroup = (key: string, entries: ReadonlyArray<LinkEntry>, pauseKey: string) =>
       syncGroup(key, entries).pipe(
         Effect.catchCause((cause) => {
@@ -828,9 +831,13 @@ export const make = Effect.gen(function* () {
             failedReads.set(key, { retryAtMs: nowMs + backoffMs, backoffMs });
           }
           const reason = skipReason(cause);
+          const unavailable = isSourceControlUnavailableCause(cause);
           const skip = skips.get(reason);
-          if (skip === undefined) skips.set(reason, { count: 1, key });
-          else skip.count += 1;
+          if (skip === undefined) skips.set(reason, { count: 1, key, unavailable });
+          else {
+            skip.count += 1;
+            skip.unavailable &&= unavailable;
+          }
           return Effect.void;
         }),
       );
@@ -892,8 +899,12 @@ export const make = Effect.gen(function* () {
       },
       { concurrency: "unbounded", discard: true },
     );
-    for (const [reason, { count, key }] of skips) {
-      yield* Effect.logWarning("pull request sync skipped", { count, key, reason });
+    for (const [reason, { count, key, unavailable }] of skips) {
+      yield* (unavailable ? Effect.logDebug : Effect.logWarning)("pull request sync skipped", {
+        count,
+        key,
+        reason,
+      });
     }
   });
 

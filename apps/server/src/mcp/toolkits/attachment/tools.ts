@@ -16,6 +16,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -52,7 +53,12 @@ const AttachmentDiscardTool = Tool.make("t3_attachment_discard", {
 }).annotate(Tool.Destructive, true);
 const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   ...shared,
-  dependencies: [...shared.dependencies, DocumentText.DocumentText, Digest.Digest],
+  dependencies: [
+    ...shared.dependencies,
+    DocumentText.DocumentText,
+    ChildProcessSpawner.ChildProcessSpawner,
+    Digest.Digest,
+  ],
   description:
     "Send attachments within your mode limits. Retry with the same `clientRequestId`. Success: T3 accepted it.",
   parameters: Schema.Struct({
