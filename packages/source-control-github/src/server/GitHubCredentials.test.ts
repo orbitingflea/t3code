@@ -42,7 +42,7 @@ function harness(
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   activeLogin: string | null = "personal",
-  tokenFailure?: "timeout" | "--hostname" | "--user",
+  tokenFailure?: "timeout" | "--hostname" | "--user" | "broker",
   loginAtDefaultLookup = activeLogin,
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
@@ -54,6 +54,16 @@ function harness(
           exitCode: ChildProcessSpawner.ExitCode(0),
           stdout: activeLogin === null ? "" : `${activeLogin}\n`,
           stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        };
+      }
+      if (tokenFailure === "broker") {
+        return {
+          exitCode: ChildProcessSpawner.ExitCode(1),
+          stdout: "",
+          stderr:
+            "gh (host credential broker): this gh command is not available here. Available: auth status, repo view, pr list, pr view\n",
           stdoutTruncated: false,
           stderrTruncated: false,
         };
@@ -398,4 +408,62 @@ describe("GitHubCredentials", () => {
       expect(calls).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "stops calling gh after a credential broker forbids auth token while still honoring Settings",
+    () => {
+      const { layer, calls } = harness({}, [], {}, "personal", "broker");
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+
+        const firstError = yield* Effect.flip(credentials.get("github.com"));
+        expect(firstError._tag).toBe("GitHubCliTokenUnavailableError");
+        expect(calls).toEqual([
+          ["config", "get", "user", "--host", "github.com"],
+          ["auth", "token", "--hostname", "github.com"],
+        ]);
+
+        yield* TestClock.adjust("1 hour");
+        expect((yield* Effect.flip(credentials.get("github.com")))._tag).toBe(
+          "GitHubCliTokenUnavailableError",
+        );
+        expect((yield* Effect.flip(credentials.get("ghe.example.test")))._tag).toBe(
+          "GitHubCliTokenUnavailableError",
+        );
+        yield* credentials.invalidate("github.com");
+        expect((yield* Effect.flip(credentials.get("github.com", "acme/web")))._tag).toBe(
+          "GitHubCliTokenUnavailableError",
+        );
+        expect(calls).toHaveLength(2);
+
+        yield* settings.update({
+          sourceControlHosts: { github: { tokens: { "github.com": "saved-token" } } },
+        });
+        const saved = yield* credentials.get("github.com");
+        expect(Redacted.value(saved.token)).toBe("saved-token");
+        expect(saved.source).toBe("settings");
+        expect(calls).toHaveLength(2);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "aborts account fallback immediately when a credential broker forbids auth token",
+    () => {
+      const { layer, calls } = harness(
+        { "github.com": { account: "work", owners: { acme: "org" } } },
+        [],
+        {},
+        "personal",
+        "broker",
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const error = yield* Effect.flip(credentials.get("github.com", "acme/web"));
+        expect(error._tag).toBe("GitHubCliTokenUnavailableError");
+        expect(calls).toEqual([["auth", "token", "--hostname", "github.com", "--user", "org"]]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

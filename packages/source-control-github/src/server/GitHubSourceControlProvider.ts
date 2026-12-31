@@ -324,6 +324,7 @@ export const makeDiscovery = Effect.gen(function* () {
         Effect.as(true),
         Effect.catchTags({
           GitHubCliMissingError: () => Effect.succeed(false),
+          GitHubCliTokenUnavailableError: () => Effect.succeed(false),
           GitHubHostDisabledError: () => Effect.succeed(true),
           GitHubNotSignedInError: () => Effect.succeed(false),
         }),
@@ -410,6 +411,7 @@ function fromGitHubApiError(
         "missing-tool",
       );
     case "GitHubNotSignedInError":
+    case "GitHubCliTokenUnavailableError":
     case "GitHubHostDisabledError":
     case "SettingsSecretUnresolvedError":
       return failure(error.message, error, "unauthenticated");
