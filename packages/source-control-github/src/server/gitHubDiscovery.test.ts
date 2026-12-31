@@ -41,6 +41,7 @@ it.effect.each([
   { name: "a credential", credential: "found", claimed: true },
   { name: "a host turned off in Settings", credential: "disabled", claimed: true },
   { name: "no credential", credential: "missing", claimed: false },
+  { name: "a brokered CLI without auth token", credential: "brokered", claimed: false },
 ] as const)("claims a custom-host remote with $name", (scenario) =>
   Effect.gen(function* () {
     const hosts: Array<string> = [];
@@ -50,7 +51,9 @@ it.effect.each([
         ? Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:fingerprint` })
         : scenario.credential === "disabled"
           ? Effect.fail(new GitHubCredentials.GitHubHostDisabledError({ host }))
-          : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host }));
+          : scenario.credential === "brokered"
+            ? Effect.fail(new GitHubCredentials.GitHubCliTokenUnavailableError({ host }))
+            : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host }));
     });
     if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
     const provider = yield* discovery.refineUnknownRemote({

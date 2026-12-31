@@ -17,6 +17,10 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -24,6 +28,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -588,6 +593,69 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
       assert.deepEqual(settled, [owner, missingTime, stack]);
     }).pipe(Effect.provide(dependencies));
   }),
+);
+
+it.effect(
+  "skips warning logs when automatic settlement branch lookup fails with unauthenticated provider",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const lookedUp = yield* Deferred.make<void>();
+        const warnings: Array<unknown> = [];
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(message);
+        });
+        const dependencies = Layer.mergeAll(
+          PendingSettleScripts.layer,
+          pullRequestServiceTestLayer(),
+          gitManagerTestLayer({
+            branchPullRequest: (input) =>
+              Deferred.succeed(lookedUp, undefined).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new SourceControlProviderError({
+                      provider: SourceControlProviderKind.make("github"),
+                      operation: "listChangeRequests",
+                      cwd: input.cwd,
+                      reason: "unauthenticated",
+                      detail: "No GitHub credential for github.com",
+                    }),
+                  ),
+                ),
+              ),
+          }),
+        ).pipe(
+          Layer.provideMerge(
+            makeMcpTestBaseLayer({
+              settings: {
+                sidebarAutoSettleOnMerge: true,
+                sidebarAutoSettleAfterDays: null,
+                sidebarAutoSettleKeepPullRequests: true,
+              },
+            }),
+          ),
+          Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
+        );
+
+        yield* Effect.gen(function* () {
+          const projects = yield* ProjectService.ProjectService;
+          const fs = yield* FileSystem.FileSystem;
+          yield* projects.create({
+            projectId: ProjectId.make("project:settlement"),
+            commandId: CommandId.make("settlement:unauth:project"),
+            title: "Unauth",
+            workspaceRoot: yield* fs.makeTempDirectoryScoped(),
+          });
+          yield* createThread("unauth-branch", { branch: "feature/unauth" });
+          const service = yield* ThreadSettlementService.make;
+          yield* service.start();
+          yield* Deferred.await(lookedUp);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        assert.deepEqual(warnings, []);
+      }),
+    ),
 );
 
 it.effect("sql: lists only active threads with pull request links, oldest first", () =>

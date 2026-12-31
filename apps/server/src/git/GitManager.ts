@@ -80,6 +80,7 @@ import {
   threadPullRequestKeyOf,
 } from "../sourceControl/threadPullRequests.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { isSourceControlUnavailableError } from "../sourceControl/sourceControlUnavailable.ts";
 
 import {
   historicalMessage,
@@ -1922,6 +1923,7 @@ export const make = Effect.gen(function* () {
   const warnedPauseRetryAt = new Map<string, number>();
   // Every branch hits the same pause on every status poll; only a new or extended pause warns.
   const prLookupFailureLogLevel = (error: unknown) => {
+    if (isSourceControlUnavailableError(error)) return "Debug";
     if (!isSourceControlProviderError(error) || !isRateLimitPausedError(error.cause)) return "Warn";
     const { provider, host, resource = "", retryAt } = error.cause;
     const key = [provider, host, resource].join("\u0000");

@@ -18,7 +18,10 @@ import type {
   OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -27,6 +30,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -1204,5 +1208,52 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           : [],
       );
     }),
+  );
+
+  it.effect(
+    "does not log warnings when branch pull request lookup fails because GitHub is unauthenticated",
+    () =>
+      Effect.gen(function* () {
+        const thread = makeThread("unauthenticated-branch-thread", {
+          branch: "feature/unauth",
+        });
+        const project = defaultProject({ id: thread.projectId });
+        const activation = yield* Deferred.make<void>();
+        const sweeps = yield* Queue.unbounded<void>();
+        const warnings: Array<unknown> = [];
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(message);
+        });
+        const dependencies = makeHarnessLayer({
+          projects: [project],
+          threads: [thread],
+          onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
+          gitManager: {
+            branchPullRequest: () =>
+              Effect.fail(
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "listChangeRequests",
+                  cwd: project.workspaceRoot,
+                  reason: "unauthenticated",
+                  detail: "No GitHub credential for github.com",
+                }),
+              ),
+          },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
+          activation: Deferred.await(activation),
+        }).pipe(Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })));
+
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Queue.take(sweeps);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        expect(warnings).toEqual([]);
+      }),
   );
 });

@@ -49,6 +49,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { makeForegroundWorkTracker } from "./foregroundWork.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { isSourceControlUnavailableCause } from "../sourceControl/sourceControlUnavailable.ts";
 import {
   legacyThreadPullRequestKey,
   resolveThreadPullRequestChains,
@@ -906,10 +907,13 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("automatic thread settlement skipped", {
-                threadIds: group.map((thread) => thread.id),
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.andThen(settleDeferred(group))),
+              (isSourceControlUnavailableCause(cause) ? Effect.logDebug : Effect.logWarning)(
+                "automatic thread settlement skipped",
+                {
+                  threadIds: group.map((thread) => thread.id),
+                  cause: Cause.pretty(cause),
+                },
+              ).pipe(Effect.andThen(settleDeferred(group))),
           ),
         ),
       { concurrency: 8, discard: true },

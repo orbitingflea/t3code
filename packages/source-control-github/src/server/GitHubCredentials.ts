@@ -126,6 +126,20 @@ export class GitHubNotSignedInError extends Schema.TaggedError<GitHubNotSignedIn
   }
 }
 
+export class GitHubCliTokenUnavailableError extends Schema.TaggedError<GitHubCliTokenUnavailableError>()(
+  "GitHubCliTokenUnavailableError",
+  { host: Schema.String },
+) {
+  override get message(): string {
+    const variables = isGitHubDotCom(this.host) ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN and GH_HOST";
+    return `The GitHub CLI on the server does not allow \`gh auth token\` for ${this.host}. Set ${variables} or save a token in ${SETTINGS}.`;
+  }
+
+  get userFacingDetail(): string {
+    return this.message;
+  }
+}
+
 export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabledError>()(
   "GitHubHostDisabledError",
   { host: Schema.String },
@@ -169,6 +183,7 @@ export class GitHubCliTimeoutError extends Schema.TaggedError<GitHubCliTimeoutEr
 export type GitHubCredentialUnavailableError =
   | GitHubCliMissingError
   | GitHubNotSignedInError
+  | GitHubCliTokenUnavailableError
   | GitHubHostDisabledError
   | GitHubCliFailedError
   | GitHubCliOutdatedError
@@ -229,6 +244,10 @@ export function environmentToken(
   return null;
 }
 
+/** Credential-broker wrappers forbid `gh auth token` rather than lacking a login. */
+const GH_AUTH_TOKEN_FORBIDDEN =
+  /\b(?:this gh command|auth token|command)\s+(?:is\s+)?(?:not\s+(?:available|allowed|permitted|supported)|disabled|forbidden)\b/iu;
+
 /** @public */
 export const make = Effect.gen(function* () {
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
@@ -236,6 +255,8 @@ export const make = Effect.gen(function* () {
   const crypto = yield* Digest.Digest;
   const environment = yield* HostProcess.Environment;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
+  // Once a brokered `gh` wrapper forbids `auth token`, stop spawning `gh` for raw tokens on every sweep.
+  let ghAuthTokenUnavailable = false;
 
   const fingerprintOf = (host: string, token: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(token)).pipe(
@@ -243,8 +264,11 @@ export const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  const fromGh = (host: string, account: string | undefined) =>
-    process
+  const fromGh = (host: string, account: string | undefined) => {
+    if (ghAuthTokenUnavailable) {
+      return Effect.fail(new GitHubCliTokenUnavailableError({ host }));
+    }
+    return process
       .run({
         operation: "GitHubCredentials.get",
         command: "gh",
@@ -279,12 +303,21 @@ export const make = Effect.gen(function* () {
               : new GitHubCliFailedError({ host, cause: error }),
         ),
         Effect.flatMap(
-          (output): Effect.Effect<string, GitHubCliOutdatedError | GitHubNotSignedInError> => {
+          (
+            output,
+          ): Effect.Effect<
+            string,
+            GitHubCliOutdatedError | GitHubCliTokenUnavailableError | GitHubNotSignedInError
+          > => {
             const token = output.stdout.trim();
             if (output.exitCode === 0 && token !== "") return Effect.succeed(token);
             // gh before 2.17 has no `auth token`, and before 2.40 no `--user`; its parser rejects the flag.
             if (output.exitCode !== 0 && output.stderr.includes("unknown flag: --")) {
               return Effect.fail(new GitHubCliOutdatedError({ host }));
+            }
+            if (output.exitCode !== 0 && GH_AUTH_TOKEN_FORBIDDEN.test(output.stderr)) {
+              ghAuthTokenUnavailable = true;
+              return Effect.fail(new GitHubCliTokenUnavailableError({ host }));
             }
             // gh exits non-zero with "no oauth token" when it has no login for the host.
             return Effect.fail(
@@ -293,6 +326,7 @@ export const make = Effect.gen(function* () {
           },
         ),
       );
+  };
 
   /** The login gh uses for `host` when none is asked for, read from its config without a request. */
   const activeAccount = (host: string) =>
@@ -314,6 +348,9 @@ export const make = Effect.gen(function* () {
   // A named lookup can stall on a locked keyring. Let gh check its config first and
   // drop the account label if the active login changes during the lookup.
   const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (host: string) {
+    if (ghAuthTokenUnavailable) {
+      return yield* new GitHubCliTokenUnavailableError({ host });
+    }
     const login = yield* activeAccount(host);
     const token = yield* fromGh(host, undefined);
     const account =
@@ -381,14 +418,13 @@ export const make = Effect.gen(function* () {
     capacity: 32,
     // A timeout is remembered like a missing login: a gh that hangs once (e.g. on a stuck
     // keyring) hangs for the next reader too, and each retry holds a gh slot for the full timeout.
-    timeToLive: (exit) =>
-      Exit.isSuccess(exit)
-        ? TOKEN_TTL
-        : Exit.findErrorOption(exit).pipe(
-              Option.exists((error) => error._tag === "GitHubCliFailedError"),
-            )
-          ? Duration.zero
-          : MISSING_TTL,
+    timeToLive: (exit) => {
+      if (Exit.isSuccess(exit)) return TOKEN_TTL;
+      const error = Option.getOrUndefined(Exit.findErrorOption(exit));
+      if (error?._tag === "GitHubCliFailedError") return Duration.zero;
+      if (error?._tag === "GitHubCliTokenUnavailableError") return Duration.infinity;
+      return MISSING_TTL;
+    },
   });
 
   const saved = Effect.fn("GitHubCredentials.saved")(function* (rawHost: string) {

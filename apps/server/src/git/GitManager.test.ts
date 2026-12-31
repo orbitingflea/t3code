@@ -40,6 +40,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
@@ -4818,5 +4819,47 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         }),
       ]);
     }),
+  );
+
+  it.effect(
+    "logs status PR lookup at debug instead of warn when the source control provider is unauthenticated",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-unauth-");
+        yield* initRepo(repoDir);
+        const originDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/unauth-status"]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "feature/unauth-status"]);
+
+        const warnings: Array<unknown> = [];
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(message);
+        });
+        const { service: github } = createFakeSourceControlProvider();
+        const { manager } = yield* makeManager({
+          sourceControlProvider: {
+            ...github,
+            listChangeRequests: (input) =>
+              Effect.fail(
+                new SourceControlProviderFailure({
+                  provider: github.kind,
+                  operation: "listChangeRequests",
+                  cwd: input.cwd,
+                  reason: "unauthenticated",
+                  detail: "No GitHub credential for github.com",
+                }),
+              ),
+          },
+        });
+
+        const remote = yield* manager
+          .remoteStatus({ cwd: repoDir })
+          .pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+
+        expect(remote?.pr).toBeNull();
+        expect(warnings).toEqual([]);
+      }),
   );
 });
