@@ -8659,6 +8659,10 @@
     ]
   ],
   "2869d245c9a96df1": [["status", "select", { "completed": "読み上げました", "declined": "読み上げは拒否されました", "failed": "読み上げられませんでした", "inProgress": "読み上げています", "other": "読み上げています", "stopped": "読み上げを中止しました" }]],
+  "d23427d111136c5d": [
+    ["status", "select", { "completed": "音声の下書きを伝えました", "declined": "音声の下書きを伝えることは拒否されました", "failed": "音声の下書きを伝えられませんでした", "inProgress": "音声の下書きを伝えています", "other": "音声の下書きを伝えています", "stopped": "音声の下書きを伝えるのを中止しました" }]
+  ],
+  "be400ff4e6664f5b": [["status", "select", { "completed": "音声メモを共有しました", "declined": "音声メモの共有は拒否されました", "failed": "音声メモを共有できませんでした", "inProgress": "音声メモを共有しています", "other": "音声メモを共有しています", "stopped": "音声メモの共有を中止しました" }]],
   "b56819de748cab4f": [
     [
       "status",

@@ -1,0 +1,165 @@
+import type { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  VOICE_FAST_ID_PREFIX,
+  type VoiceDuplexTrack,
+  type VoiceDuplexUpdate,
+  type VoiceDuplexUpdateKind,
+} from "@t3tools/contracts/fork/voiceDuplex";
+import { SPOKEN_CALL_SILENT_REPLY } from "@t3tools/shared/fork/liveVoicePrompt";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+const MAX_ACTIVITY_MESSAGE_CHARS = 2_000;
+const MAX_ACTIVITY_CHARS = 8_000;
+const MAX_ACTIVITY_MESSAGES = 20;
+const MAX_ACTIVITY_FILES = 20;
+
+interface StoredUpdate {
+  readonly seq: number;
+  readonly update: VoiceDuplexUpdate;
+}
+
+interface UpdateRow {
+  readonly seq: number;
+  readonly kind: VoiceDuplexUpdateKind;
+  readonly text: string;
+  readonly heard: string | null;
+}
+
+const draftIdOf = (seq: number) => `draft-${seq}`;
+
+const updateFromRow = ({ seq, kind, text, heard }: UpdateRow): StoredUpdate => ({
+  seq,
+  update: {
+    kind,
+    text,
+    ...(heard === null ? {} : { heard }),
+    ...(kind === "draft" ? { draftId: draftIdOf(seq) } : {}),
+  },
+});
+
+const excerpt = (text: string) =>
+  text.length <= MAX_ACTIVITY_MESSAGE_CHARS
+    ? text
+    : `${text.slice(0, MAX_ACTIVITY_MESSAGE_CHARS - 1)}…`;
+
+export const ensureVoiceDuplexSchema = Effect.fn("VoiceDuplexStore.ensureSchema")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_voice_duplex_updates (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      thread_id TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      text TEXT NOT NULL,
+      heard TEXT,
+      delivered INTEGER NOT NULL DEFAULT 0
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS fork_voice_duplex_updates_recipient_idx
+      ON fork_voice_duplex_updates (thread_id, recipient, delivered, seq)
+  `;
+});
+
+/** What each of the two voice agents still has to be told about the other, kept across restarts. */
+export const makeVoiceDuplexStore = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const add = Effect.fn("VoiceDuplexStore.add")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly recipient: VoiceDuplexTrack;
+    readonly kind: VoiceDuplexUpdateKind;
+    readonly text: string;
+    readonly heard?: string | undefined;
+  }) {
+    const rows = yield* sql<UpdateRow>`
+      INSERT INTO fork_voice_duplex_updates (thread_id, recipient, kind, text, heard)
+      VALUES (${input.threadId}, ${input.recipient}, ${input.kind}, ${input.text}, ${input.heard ?? null})
+      RETURNING seq, kind, text, heard
+    `;
+    return updateFromRow(rows[0]!);
+  });
+
+  const undelivered = (threadId: ThreadId, recipient: VoiceDuplexTrack) =>
+    sql<UpdateRow>`
+      SELECT seq, kind, text, heard FROM fork_voice_duplex_updates
+      WHERE thread_id = ${threadId} AND recipient = ${recipient} AND delivered = 0
+      ORDER BY seq
+    `.pipe(Effect.map((rows) => rows.map(updateFromRow)));
+
+  const markDelivered = (updates: ReadonlyArray<StoredUpdate>) =>
+    updates.length === 0
+      ? Effect.void
+      : sql`
+          UPDATE fork_voice_duplex_updates SET delivered = 1
+          WHERE seq IN ${sql.in(updates.map(({ seq }) => seq))}
+        `.pipe(Effect.asVoid);
+
+  const draftText = (threadId: ThreadId, draftId: string) =>
+    sql<{ readonly text: string }>`
+      SELECT text FROM fork_voice_duplex_updates
+      WHERE thread_id = ${threadId} AND recipient = 'fast' AND kind = 'draft'
+        AND ('draft-' || seq) = ${draftId}
+    `.pipe(Effect.map((rows) => rows[0]?.text));
+
+  const messageRun = (messageId: MessageId) =>
+    sql<{ readonly run_id: RunId | null }>`
+      SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ${messageId}
+    `.pipe(Effect.map((rows) => rows[0]?.run_id ?? undefined));
+
+  /** What the chat showed after the fast agent's last message: what it did not hear itself, answers, edited files. */
+  const activitySince = Effect.fn("VoiceDuplexStore.activitySince")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly fastThreadId: ThreadId;
+    readonly messageId: MessageId;
+  }) {
+    const since = (yield* sql<{ readonly created_at: string | null }>`
+      SELECT MAX(created_at) AS created_at FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${input.fastThreadId} AND role = 'user'
+    `.pipe(NodeSqliteClient.readOnly))[0]?.created_at;
+    if (since == null) return undefined;
+    const messages = yield* sql<{ readonly role: string; readonly text: string }>`
+      SELECT role, json_extract(payload_json, '$.text') AS text
+      FROM orchestration_v2_projection_messages AS message
+      WHERE thread_id = ${input.threadId} AND updated_at > ${since} AND streaming = 0
+        AND message_id <> ${input.messageId}
+        AND (
+          role = 'assistant'
+          OR (role = 'user' AND json_extract(payload_json, '$.createdBy') = 'user')
+        )
+        AND trim(replace(json_extract(payload_json, '$.text'), ${SPOKEN_CALL_SILENT_REPLY}, '')) <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages AS heard
+          WHERE heard.message_id = ${VOICE_FAST_ID_PREFIX} || message.message_id
+        )
+      ORDER BY created_at DESC, message_id DESC
+      LIMIT ${MAX_ACTIVITY_MESSAGES}
+    `.pipe(NodeSqliteClient.readOnly);
+    const files = yield* sql<{ readonly file_name: string }>`
+      SELECT DISTINCT json_extract(payload_json, '$.fileName') AS file_name
+      FROM orchestration_v2_projection_turn_items
+      WHERE thread_id = ${input.threadId} AND type = 'file_change' AND status = 'completed'
+        AND updated_at > ${since}
+      LIMIT ${MAX_ACTIVITY_FILES}
+    `.pipe(NodeSqliteClient.readOnly);
+    const lines: Array<string> = [];
+    let length = 0;
+    for (const { role, text } of messages) {
+      const line = `${role === "user" ? "User" : "Written answer"}: ${excerpt(text)}`;
+      length += line.length;
+      if (length > MAX_ACTIVITY_CHARS) break;
+      lines.unshift(line);
+    }
+    if (files.length > 0) {
+      lines.push(`Files changed: ${files.map(({ file_name }) => file_name).join(", ")}`);
+    }
+    return lines.length === 0 ? undefined : lines.join("\n");
+  });
+
+  return { add, undelivered, markDelivered, draftText, messageRun, activitySince };
+});
+
+export type VoiceDuplexStore = Effect.Success<typeof makeVoiceDuplexStore>;

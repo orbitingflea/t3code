@@ -12525,6 +12525,8 @@
     ]
   ],
   "2869d245c9a96df1": [["status", "select", { "completed": "음성으로 말하기 완료", "declined": "음성으로 말하기 거부됨", "failed": "음성으로 말하기 실패", "inProgress": "음성으로 말하는 중", "other": "음성으로 말하는 중", "stopped": "음성으로 말하기 중지됨" }]],
+  "d23427d111136c5d": [["status", "select", { "completed": "음성 초안 전달 완료", "declined": "음성 초안 전달 거부됨", "failed": "음성 초안 전달 실패", "inProgress": "음성 초안 전달 중", "other": "음성 초안 전달 중", "stopped": "음성 초안 전달 중지됨" }]],
+  "be400ff4e6664f5b": [["status", "select", { "completed": "음성 메모 공유 완료", "declined": "음성 메모 공유 거부됨", "failed": "음성 메모 공유 실패", "inProgress": "음성 메모 공유 중", "other": "음성 메모 공유 중", "stopped": "음성 메모 공유 중지됨" }]],
   "b56819de748cab4f": [["status", "select", { "completed": "대시보드 읽기 완료", "declined": "대시보드 읽기 거부됨", "failed": "대시보드 읽기 실패", "inProgress": "대시보드 읽는 중", "other": "대시보드 읽는 중", "stopped": "대시보드 읽기 중지됨" }]],
   "061e95b96fbb3548": [["status", "select", { "completed": "대시보드 업데이트 완료", "declined": "대시보드 업데이트 거부됨", "failed": "대시보드 업데이트 실패", "inProgress": "대시보드 업데이트 중", "other": "대시보드 업데이트 중", "stopped": "대시보드 업데이트 중지됨" }]],
   "6127c5f251cf2f79": "녹음이 취소되었습니다",

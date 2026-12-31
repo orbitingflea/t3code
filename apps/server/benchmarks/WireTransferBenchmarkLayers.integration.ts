@@ -66,6 +66,7 @@ import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as VoiceDuplexTestkit from "../src/fork/voiceDuplex/voiceDuplex.testkit.ts";
 import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
@@ -264,6 +265,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
   const stageBaseServices = Layer.mergeAll(
     Keybindings.layer,
     DocumentText.layer,
+    VoiceDuplexTestkit.layerSingleAgent,
     OrchestrationEventStore.layer,
     OrchestrationCommandReceipts.layer,
     ProjectStore.layer,

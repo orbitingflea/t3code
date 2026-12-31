@@ -19,6 +19,7 @@ import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
+import * as VoiceDuplexTestkit from "../src/fork/voiceDuplex/voiceDuplex.testkit.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as GitWorkflow from "../src/git/GitWorkflowService.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
@@ -164,6 +165,7 @@ const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrche
  */
 export const layerMcpToolkitSupport = ScheduledTaskService.layer.pipe(
   Layer.provideMerge(layerLaunch),
+  Layer.provideMerge(VoiceDuplexTestkit.layerSingleAgent),
 );
 
 const defaultEnvironmentDescriptor: ExecutionEnvironmentDescriptor = {

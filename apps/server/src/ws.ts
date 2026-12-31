@@ -287,6 +287,7 @@ import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtoco
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
+import { VoiceDuplexService } from "./fork/voiceDuplex/VoiceDuplexService.ts";
 import { type ForkWsRpcHandlers, makeForkWsRpcHandlers } from "./fork/wsRpcHandlers.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as ExternalBrowserGateway from "./preview/ExternalBrowserGateway.ts";
@@ -3274,6 +3275,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
         | DocumentText.DocumentText
+        | VoiceDuplexService
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -3477,6 +3479,7 @@ const layerWsRpc = (
           | ServerConfig.ServerConfig
           | ServerSettings.ServerSettingsService
           | DocumentText.DocumentText
+          | VoiceDuplexService
         >();
         const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
         const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -5345,6 +5348,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const voiceDuplex = yield* VoiceDuplexService;
     const forkHandlers = yield* makeForkWsRpcHandlers;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
@@ -5398,6 +5402,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(Layer.succeed(VoiceDuplexService, voiceDuplex)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

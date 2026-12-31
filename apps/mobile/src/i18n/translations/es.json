@@ -8632,6 +8632,12 @@
     ]
   ],
   "2869d245c9a96df1": [["status", "select", { "completed": "Habló en voz alta", "declined": "Se rechazó hablar en voz alta", "failed": "No se pudo hablar en voz alta", "inProgress": "Hablando en voz alta", "other": "Hablando en voz alta", "stopped": "Se dejó de hablar en voz alta" }]],
+  "d23427d111136c5d": [
+    ["status", "select", { "completed": "Borrador de voz entregado", "declined": "Se rechazó entregar un borrador de voz", "failed": "No se pudo entregar un borrador de voz", "inProgress": "Entregando un borrador de voz", "other": "Entregando un borrador de voz", "stopped": "Se dejó de entregar un borrador de voz" }]
+  ],
+  "be400ff4e6664f5b": [
+    ["status", "select", { "completed": "Notas de voz compartidas", "declined": "Se rechazó compartir notas de voz", "failed": "No se pudieron compartir notas de voz", "inProgress": "Compartiendo notas de voz", "other": "Compartiendo notas de voz", "stopped": "Se dejaron de compartir notas de voz" }]
+  ],
   "b56819de748cab4f": [["status", "select", { "completed": "Leyó el panel", "declined": "Se rechazó leer el panel", "failed": "No se pudo leer el panel", "inProgress": "Leyendo el panel", "other": "Leyendo el panel", "stopped": "Se dejó de leer el panel" }]],
   "061e95b96fbb3548": [["status", "select", { "completed": "Actualizó el panel", "declined": "Se rechazó actualizar el panel", "failed": "No se pudo actualizar el panel", "inProgress": "Actualizando el panel", "other": "Actualizando el panel", "stopped": "Se dejó de actualizar el panel" }]]
 }

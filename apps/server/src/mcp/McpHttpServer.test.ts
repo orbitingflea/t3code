@@ -16,6 +16,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -1571,7 +1572,7 @@ it.effect("gives outside clients an upload URL on the origin their request reach
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("offers agent feedback tools only while the setting is on, to every client", () =>
+it.effect("offers feedback tools only while the setting is on, never to the fast voice agent", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const registryContext = yield* Layer.build(layerSessionRegistry);
@@ -1582,6 +1583,12 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
         capabilities: new Set(["orchestration"]),
       });
       const agentToken = agentIssued.config.authorizationHeader.slice("Bearer ".length);
+      const fastVoiceIssued = yield* registry.issue({
+        threadId: voiceFastThreadIdOf(ThreadId.make("thread-feedback")),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["orchestration"]),
+      });
+      const fastVoiceToken = fastVoiceIssued.config.authorizationHeader.slice("Bearer ".length);
       // Any OAuth client can register under the label `t3 feedback` signs in with.
       const cliScope: McpInvocationContext.McpInvocationScope = {
         environmentId,
@@ -1686,6 +1693,13 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual(["t3_feedback"]);
       }
+
+      expect(yield* listed(fastVoiceToken)).toEqual([]);
+      expect(yield* report(fastVoiceToken)).toMatchObject({ error: { code: -32602 } });
+      const viaToolCall = { name: "t3_feedback", arguments: {} };
+      expect(
+        yield* rpc(fastVoiceToken, "tools/call", { name: "tool_call", arguments: viaToolCall }),
+      ).toMatchObject({ error: { code: -32602 } });
 
       yield* settings.updateSettings({ agentFeedback: { mode: "off" } });
       expect(yield* found).toEqual([]);

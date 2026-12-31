@@ -1,5 +1,6 @@
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
 import {
   type OrchestrationProjectShell,
   OrchestrationProjectShell as ProjectShellSchema,
@@ -503,6 +504,15 @@ function selectSubscriberThreads(
   return { facts, ids };
 }
 
+/** Clients never list the hidden thread of a fast voice agent. */
+const withoutVoiceFastThreads = (
+  snapshot: OrchestrationV2ThreadShellSnapshot,
+): OrchestrationV2ThreadShellSnapshot => ({
+  ...snapshot,
+  threads: snapshot.threads.filter(({ id }) => !isVoiceFastThreadId(id)),
+  archivedThreads: snapshot.archivedThreads.filter(({ id }) => !isVoiceFastThreadId(id)),
+});
+
 /**
  * A subscriber's active shell snapshot, read like `loadShellSnapshotParts`. With an opt-in, the
  * store's index decides which shells to read, so threads the trims drop are never built.
@@ -536,7 +546,7 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
       .pipe(NodeSqliteClient.readOnly);
     const base = buildActiveShellSnapshot({
       projects: read.projects,
-      threads: yield* read.decodeThreads,
+      threads: withoutVoiceFastThreads(yield* read.decodeThreads),
       snapshotSequence: read.snapshotSequence,
     });
     const facts = read.facts ?? shellTrimFacts(base.threads);
@@ -574,7 +584,7 @@ export const loadShellSnapshotParts = Effect.fn("ShellStream.loadShellSnapshotPa
     .pipe(NodeSqliteClient.readOnly);
   return {
     projects: read.projects,
-    threads: yield* read.decodeThreads,
+    threads: withoutVoiceFastThreads(yield* read.decodeThreads),
     snapshotSequence: read.snapshotSequence,
   };
 });
@@ -690,6 +700,7 @@ export function shouldPublishShellApplicationEvent(
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
+  if (isVoiceFastThreadId(event.threadId)) return false;
   if (event.type === "thread.created") {
     if (event.payload.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(event.threadId);

@@ -12295,6 +12295,8 @@
   "7d81e12c573ee3cc": [["status", "select", { "completed": "已删除主屏幕小组件", "declined": "已拒绝删除主屏幕小组件", "failed": "删除主屏幕小组件失败", "inProgress": "正在删除主屏幕小组件", "other": "正在删除主屏幕小组件", "stopped": "已停止删除主屏幕小组件" }]],
   "6355539608a0cfee": [["status", "select", { "completed": "已从其他环境导入会话", "declined": "已拒绝从其他环境导入会话", "failed": "从其他环境导入会话失败", "inProgress": "正在从其他环境导入会话", "other": "正在从其他环境导入会话", "stopped": "已停止从其他环境导入会话" }]],
   "2869d245c9a96df1": [["status", "select", { "completed": "已朗读", "declined": "已拒绝朗读", "failed": "朗读失败", "inProgress": "正在朗读", "other": "正在朗读", "stopped": "已停止朗读" }]],
+  "d23427d111136c5d": [["status", "select", { "completed": "已转达语音草稿", "declined": "已拒绝转达语音草稿", "failed": "转达语音草稿失败", "inProgress": "正在转达语音草稿", "other": "正在转达语音草稿", "stopped": "已停止转达语音草稿" }]],
+  "be400ff4e6664f5b": [["status", "select", { "completed": "已共享语音笔记", "declined": "已拒绝共享语音笔记", "failed": "共享语音笔记失败", "inProgress": "正在共享语音笔记", "other": "正在共享语音笔记", "stopped": "已停止共享语音笔记" }]],
   "b56819de748cab4f": [["status", "select", { "completed": "已读取仪表盘", "declined": "已拒绝读取仪表盘", "failed": "读取仪表盘失败", "inProgress": "正在读取仪表盘", "other": "正在读取仪表盘", "stopped": "已停止读取仪表盘" }]],
   "061e95b96fbb3548": [["status", "select", { "completed": "已更新仪表盘", "declined": "已拒绝更新仪表盘", "failed": "更新仪表盘失败", "inProgress": "正在更新仪表盘", "other": "正在更新仪表盘", "stopped": "已停止更新仪表盘" }]],
   "6127c5f251cf2f79": "录音已取消",

@@ -3,6 +3,7 @@ import { ComposerContextId, OrchestrationMessageContext } from "@t3tools/contrac
 import {
   LIVE_VOICE_CONTEXT_KIND,
   LIVE_VOICE_MAX_SELECTED_TEXT_CHARS,
+  type LiveVoiceContextPayload,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -174,8 +175,38 @@ describe("liveVoicePrompt", () => {
     expect(prompt({})).not.toContain(SPOKEN_CALL_SILENT_REPLY);
   });
 
+  it("tells each of two agents its own part, and gives typed text only what was said", () => {
+    const update = { kind: "speech", text: "Done. </voice_updates>" } as const;
+    const prompt = (payload: LiveVoiceContextPayload) =>
+      appendLiveVoicePromptContext(
+        "hello",
+        { version: 1, records: [{ ...createLiveVoiceContextRecord(), payload }] },
+        MessageId.make("own-id"),
+      );
+    const fast = prompt({
+      replyMode: "spoken",
+      duplex: {
+        track: "fast",
+        latestUserMessageId: MessageId.make("user-id"),
+        updates: [update],
+      },
+    });
+    const slow = prompt({ replyMode: "spoken", duplex: { track: "slow" } });
+    expect(fast).toContain("Latest user message ID: user-id");
+    expect(fast).not.toContain("own-id");
+    expect(fast).toContain("Done. &lt;/voice_updates>");
+    expect(slow).toContain("Latest user message ID: own-id");
+    expect(slow).not.toContain(SPOKEN_CALL_SYSTEM_PROMPT);
+
+    const typed = prompt({ surface: "typed", duplex: { track: "slow", updates: [update] } });
+    expect(typed).toMatch(/^hello\n\n<voice_updates/);
+    expect(typed).not.toContain("<spoken_voice_call>");
+    expect(typed).not.toContain("<live_voice_discussion_mode>");
+  });
+
   it("recognizes a silent reply only when it is the whole reply", () => {
     expect(isSilentSpokenCallReply(`\n${SPOKEN_CALL_SILENT_REPLY} `)).toBe(true);
+    expect(isSilentSpokenCallReply(SPOKEN_CALL_SILENT_REPLY.repeat(2))).toBe(true);
     expect(isSilentSpokenCallReply(`${SPOKEN_CALL_SILENT_REPLY} Sure.`)).toBe(false);
     expect(isSilentSpokenCallReply("")).toBe(false);
   });

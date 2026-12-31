@@ -99,6 +99,7 @@ import {
   type PullRequestWatchUntil,
   ThreadLinkedPullRequest,
 } from "@t3tools/contracts/threadPullRequest";
+import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
 import { VOICE_TRANSCRIPTION_FAILED_ERROR_CODE } from "@t3tools/contracts/fork/voiceTranscription";
 import {
   latestExecutedRun,
@@ -12157,7 +12158,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: command.threadId,
               providerInstanceId: modelSelection.instanceId,
               capabilities: forkCapabilities,
+              // The fast voice agent runs in another folder, which a native fork cannot move to.
               sameProvider:
+                !isVoiceFastThreadId(command.threadId) &&
                 pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
               hasStrongNativeSource:
                 sourceProviderThread?.nativeThreadRef?.strength === "strong" &&

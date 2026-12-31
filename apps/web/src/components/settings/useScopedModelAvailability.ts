@@ -54,7 +54,7 @@ function lacksModel(
   },
   clientSettings: ClientSettings,
 ): boolean {
-  if (key === "voiceTranscriptionModelSelection") {
+  if (key === "voiceTranscriptionModelSelection" || key === "voiceDuplexFastModelSelection") {
     if (!providers) return false;
     const provider = providers.find((candidate) => candidate.instanceId === instanceId);
     return (

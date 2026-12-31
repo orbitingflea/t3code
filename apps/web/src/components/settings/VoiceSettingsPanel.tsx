@@ -104,6 +104,7 @@ import {
 import { SERVER_MODEL_DICTATION_COPY } from "../../fork/forkCopy";
 import { VoiceCallSettingsSection } from "../../fork/liveVoice/VoiceCallSettingsSection";
 import { ServerModelDictationSummary } from "../../fork/voiceTranscription/ServerModelDictationSummary";
+import { VoiceDuplexSettingsSection } from "../../fork/voiceDuplex/VoiceDuplexSettingsSection";
 import { VoiceTranscriptionModelSetting } from "../../fork/voiceTranscription/VoiceTranscriptionModelSetting";
 import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -2202,6 +2203,8 @@ export function VoiceSettingsPanel() {
       </SettingsSection>
       <ReadAloudSettingsSection />
       <VoiceCallSettingsSection />
+
+      <VoiceDuplexSettingsSection />
     </SettingsPageContainer>
   );
 }

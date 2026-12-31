@@ -2315,6 +2315,40 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Deliver\nDelivering\nDelivered\na voice draft",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Delivering a voice draft",
+            completed: "Delivered a voice draft",
+            failed: "Failed to deliver a voice draft",
+            declined: "Declined to deliver a voice draft",
+            stopped: "Stopped delivering a voice draft",
+            other: "Delivering a voice draft",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Share\nSharing\nShared\nvoice notes",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Sharing voice notes",
+            completed: "Shared voice notes",
+            failed: "Failed to share voice notes",
+            declined: "Declined to share voice notes",
+            stopped: "Stopped sharing voice notes",
+            other: "Sharing voice notes",
+          },
+        )}`,
+    },
+  ],
+  [
     "Read\nReading\nRead\nthe Dashboard",
     {
       detail: ({ status }: { status: string }) =>

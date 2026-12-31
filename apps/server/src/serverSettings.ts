@@ -320,6 +320,7 @@ const NULLABLE_MODEL_SELECTION_KEYS = [
   "reviewGuideModelSelection",
   "speechPostProcessingModelSelection",
   "voiceTranscriptionModelSelection",
+  "voiceDuplexFastModelSelection",
 ] as const satisfies ReadonlyArray<keyof ServerSettings>;
 
 const PROJECT_MODEL_SELECTION_KEYS = [

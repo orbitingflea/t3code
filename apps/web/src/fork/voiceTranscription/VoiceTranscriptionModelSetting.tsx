@@ -28,12 +28,31 @@ import { deriveProviderInstanceEntries } from "~/providerInstances";
 import { useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "~/state/server";
 
+interface AudioModelSettingProps {
+  readonly id: "voice-transcription-model" | "voice-duplex-fast-model";
+  readonly settingKey: "voiceTranscriptionModelSelection" | "voiceDuplexFastModelSelection";
+  readonly name: string;
+  readonly description: string;
+}
+
 export function VoiceTranscriptionModelSetting() {
+  return (
+    <AudioModelSetting
+      id="voice-transcription-model"
+      settingKey="voiceTranscriptionModelSelection"
+      name="voice transcription model"
+      description="Sends recordings (and recent conversation context when available) here for voice messages, non-audio fallback, and server dictation. Default uses an available audio-capable Antigravity account."
+    />
+  );
+}
+
+/** Chooses a model that can hear a recording, for transcription or for the fast voice agent. */
+export function AudioModelSetting({ id, settingKey, name, description }: AudioModelSettingProps) {
   const setting = useSearchableSetting();
   const { environment, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const mixed = useScopedSettingsMixed(["voiceTranscriptionModelSelection"]);
+  const mixed = useScopedSettingsMixed([settingKey]);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const activeEnvironment = environment ?? connectedEnvironments[0];
   const providers =
@@ -42,12 +61,15 @@ export function VoiceTranscriptionModelSetting() {
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
 
   const { voiceProviders, selection, savedAvailable, defaultOptions } =
-    resolveVoiceTranscriptionPickerState(settings, providers);
+    resolveVoiceTranscriptionPickerState(
+      { ...settings, voiceTranscriptionModelSelection: settings[settingKey] },
+      providers,
+    );
   const instanceEntries = deriveProviderInstanceEntries(voiceProviders);
   const hasProvider = voiceProviders.some((provider) =>
     isProviderEnabledForVoiceTranscription(provider),
   );
-  const saved = settings.voiceTranscriptionModelSelection;
+  const saved = settings[settingKey];
   const instanceEntry = selection
     ? instanceEntries.find((entry) => entry.instanceId === selection.instanceId)
     : undefined;
@@ -61,49 +83,45 @@ export function VoiceTranscriptionModelSetting() {
       ),
     ]),
   );
-  const modelDisabledReason = useScopedModelDisabledReason(
-    "voiceTranscriptionModelSelection",
-    settings,
-    instanceEntries,
-  );
+  const modelDisabledReason = useScopedModelDisabledReason(settingKey, settings, instanceEntries);
 
   const saveSelection = (next: ModelSelection) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
       toastManager.add({
         type: "error",
-        title: "Voice transcription model not saved",
+        title: `Could not save the ${name}`,
         description: reason,
       });
       return;
     }
-    updateSettings({ voiceTranscriptionModelSelection: next });
+    updateSettings({ [settingKey]: next });
   };
 
   return (
     <SettingsRow
       serverScoped
-      settingKeys={["voiceTranscriptionModelSelection"]}
-      {...setting("voice-transcription-model")}
-      description="Sends recordings (and recent conversation context when available) here for voice messages, non-audio fallback, and server dictation. Default uses an available audio-capable Antigravity account."
+      settingKeys={[settingKey]}
+      {...setting(id)}
+      description={description}
       resetAction={
         connectedEnvironments.length > 0 && (saved !== null || mixed) ? (
           <SettingResetButton
-            ariaLabel="Reset voice transcription model to default"
-            onClick={() => updateSettings({ voiceTranscriptionModelSelection: null })}
+            ariaLabel={`Reset ${name} to default`}
+            onClick={() => updateSettings({ [settingKey]: null })}
           />
         ) : null
       }
       control={
         connectedEnvironments.length === 0 ? (
           <span className="text-sm text-muted-foreground">
-            Connect an environment to choose its voice transcription model.
+            Connect an environment to choose its {name}.
           </span>
         ) : !hasProvider || selection === null ? (
           <span className="text-sm text-muted-foreground">
             {saved !== null
               ? `${saved.model} (unavailable)`
-              : "No voice transcription providers available."}
+              : "No models that accept audio are available."}
           </span>
         ) : (
           <div className="flex flex-wrap items-center justify-end gap-1.5">

@@ -31,6 +31,7 @@ import {
   resolveAttachmentPath,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as VoiceDuplexTestkit from "../fork/voiceDuplex/voiceDuplex.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -58,6 +59,7 @@ const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
 }).pipe(
   Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(VoiceDuplexTestkit.layerSingleAgent),
 );
 
 function makeIntakeRuntime(captured: Array<OrchestrationV2ServerCommand>) {

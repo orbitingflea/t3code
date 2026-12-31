@@ -241,6 +241,12 @@ describe("Antigravity Auto", () => {
         // call_mcp_tool is titled for the tool it calls.
         request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
       ]) {
+        expect(
+          antigravityPermissionDisposition(
+            { ...policy, approvalPolicy: "never", sandboxPolicy: { type: "readOnly" } },
+            otherCall,
+          ),
+        ).toBe("deny");
         expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
       }
     },

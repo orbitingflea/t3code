@@ -1,5 +1,6 @@
 import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
+import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isHiddenThread } from "@t3tools/contracts/fork/sidebarHidden";
 import {
@@ -343,6 +344,7 @@ const waitingUser = (thread: AgentAwarenessThread | null) =>
 
 const hasSideChatResult = (environmentId: EnvironmentId, thread: AgentAwarenessThread) =>
   thread.lineage.sideChat === true &&
+  !isVoiceFastThreadId(thread.id) &&
   thread.archivedAt === null &&
   projectThreadAwarenessV2({ environmentId, project: { title: "" }, thread }) !== null;
 

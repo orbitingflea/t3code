@@ -8658,6 +8658,16 @@
     ]
   ],
   "2869d245c9a96df1": [["status", "select", { "completed": "Lu à voix haute", "declined": "Refus de lire à voix haute", "failed": "Impossible de lire à voix haute", "inProgress": "Lecture à voix haute", "other": "Lecture à voix haute", "stopped": "Arrêt de la lecture à voix haute" }]],
+  "d23427d111136c5d": [
+    [
+      "status",
+      "select",
+      { "completed": "Brouillon vocal transmis", "declined": "Refus de transmettre un brouillon vocal", "failed": "Impossible de transmettre un brouillon vocal", "inProgress": "Transmission d’un brouillon vocal", "other": "Transmission d’un brouillon vocal", "stopped": "Arrêt de la transmission d’un brouillon vocal" }
+    ]
+  ],
+  "be400ff4e6664f5b": [
+    ["status", "select", { "completed": "Notes vocales partagées", "declined": "Refus de partager des notes vocales", "failed": "Impossible de partager des notes vocales", "inProgress": "Partage de notes vocales", "other": "Partage de notes vocales", "stopped": "Arrêt du partage de notes vocales" }]
+  ],
   "b56819de748cab4f": [["status", "select", { "completed": "Tableau de bord lu", "declined": "Refus de lire le tableau de bord", "failed": "Impossible de lire le tableau de bord", "inProgress": "Lecture du tableau de bord", "other": "Lecture du tableau de bord", "stopped": "Arrêt de la lecture du tableau de bord" }]],
   "061e95b96fbb3548": [
     [

@@ -56,9 +56,13 @@ interface SpokenCallSpeakInput {
   readonly threadId: ThreadId;
   readonly text: string;
   readonly afterMessageId: MessageId;
+  /** Runs once the client is told to play. */
+  readonly started?: Effect.Effect<void> | undefined;
+  /** Ends the playback when it completes, and still waits for the client to say what was heard. */
+  readonly cancelled?: Effect.Effect<void> | undefined;
 }
 
-interface SpokenCallSpeakResult {
+export interface SpokenCallSpeakResult {
   readonly spokenMessage: SpokenCallMessageResult;
   readonly message: string;
 }
@@ -78,6 +82,9 @@ export class SpokenCallService extends Context.Service<
     readonly speak: (
       input: SpokenCallSpeakInput,
     ) => Effect.Effect<SpokenCallSpeakResult, SpokenCallError>;
+    readonly latestUserMessageId: (
+      threadId: ThreadId,
+    ) => Effect.Effect<MessageId | undefined, SpokenCallError>;
   }
 >()("t3/fork/spokenCall/SpokenCallService") {}
 
@@ -363,7 +370,18 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
         sentences: sentenceTexts,
       });
       const cancel = Queue.offer(subscriber.queue, { type: "cancel", utteranceId });
+      yield* input.started ?? Effect.void;
+      const cancelledResolution = (input.cancelled ?? Effect.never).pipe(
+        Effect.andThen(cancel),
+        Effect.andThen(
+          Effect.succeed<PlaybackResolution>({
+            outcome: "interrupted",
+            spokenSentenceCount: 0,
+          }).pipe(Effect.delay(FINAL_REPORT_GRACE)),
+        ),
+      );
       return yield* Deferred.await(deferred).pipe(
+        Effect.raceFirst(cancelledResolution),
         Effect.timeoutOrElse({
           duration: "5 minutes",
           orElse: () =>
@@ -425,6 +443,7 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
     reportClientState,
     reportPlayback,
     speak,
+    latestUserMessageId: resolveLatestUserMessageId,
   });
 });
 
@@ -445,6 +464,7 @@ const unavailableService = SpokenCallService.of({
   reportClientState: failUnavailable,
   reportPlayback: failUnavailable,
   speak: failUnavailable,
+  latestUserMessageId: failUnavailable,
 });
 
 export const orUnavailable: Effect.Effect<SpokenCallService["Service"]> = Effect.serviceOption(

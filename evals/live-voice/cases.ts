@@ -88,11 +88,87 @@ export async function verifyPassword(user: User, password: string): Promise<bool
 
 const REQUEST = "Maintainer request for spoken calls";
 
+const TWO_AGENTS = "Maintainer request for two agents that speak as one";
+const LOGIN_REQUEST =
+  "Go look into the login code and tell me what the customer sees when their session runs out.";
+const SIGN_IN = "sign[- ]?in|log[- ]?in|login page";
+
 /** Matches `pattern` inside a sentence or clause that is not a look-up announcement. */
 const answerSentence = (pattern: string) =>
   String.raw`(?:^|[!?\n:—]|--|\.\s+)\s*(?=\S)(?!(?:(?:sure|okay|alright|hang on|hold on|one sec(?:ond)?)[, ]+)?(?:let me|i(?:['’]ll| will)|i(?:['’]m| am) going to|going to)\s+(?:(?:just|quickly|go)\s+)?(?:check|look|see|find|take a look)\b)(?:[^.!?\n:—-]|-(?!-)|\.(?!\s|$))*(?:${pattern})`;
 
 export const cases: ReadonlyArray<Case> = [
+  {
+    id: "fast-says-work-started",
+    source: `${TWO_AGENTS}: the fast one says at once that work has started, and claims no result.`,
+    turns: [
+      {
+        say: LOGIN_REQUEST,
+        context: { duplex: { track: "fast" } },
+        expect: {
+          reply: "spoken",
+          html: false,
+          must: ["look|check|dig|working|started|on it|find out"],
+          never: ["redirect|sent back|thirty minutes|30 minutes|expires after"],
+        },
+      },
+    ],
+  },
+  {
+    id: "fast-answers-small-talk",
+    source: `${TWO_AGENTS}: control, the fast one answers what needs no work.`,
+    turns: [
+      {
+        say: "喂，你听得到我说话吗？",
+        context: { duplex: { track: "fast" } },
+        expect: { reply: "spoken", html: false, must: ["听得到|听得见|能听|听到"] },
+      },
+    ],
+  },
+  {
+    id: "slow-leaves-small-talk",
+    source: `${TWO_AGENTS}: the user must not hear two greetings.`,
+    turns: [
+      {
+        say: "喂，你听得到我说话吗？",
+        context: { duplex: { track: "slow" } },
+        expect: { reply: "silent" },
+      },
+    ],
+  },
+  {
+    id: "slow-brings-the-result",
+    source: `${TWO_AGENTS}: the slow one speaks the result itself.`,
+    turns: [
+      {
+        say: LOGIN_REQUEST,
+        context: { duplex: { track: "slow" } },
+        expect: { reply: "spoken", must: [SIGN_IN] },
+      },
+    ],
+  },
+  {
+    id: "fast-delivers-a-draft",
+    source: `${TWO_AGENTS}: speech the user cut off goes to the fast one, which delivers it word for word.`,
+    turns: [
+      {
+        say: "Sorry, I was coughing. What did you find?",
+        context: {
+          duplex: {
+            track: "fast",
+            updates: [
+              {
+                kind: "draft",
+                draftId: "draft_1",
+                text: "When the session runs out, the customer is sent back to the sign-in page.",
+              },
+            ],
+          },
+        },
+        expect: { reply: "spoken", html: false, must: ["back to the sign-in page"] },
+      },
+    ],
+  },
   {
     id: "self-talk",
     source: `${REQUEST}: a way to stay silent and wait for the next message.`,

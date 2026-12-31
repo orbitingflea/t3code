@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { MessageId } from "../baseSchemas.ts";
+import { VoiceDuplexContext } from "./voiceDuplex.ts";
 
 export const VOICE_TURN_ENDPOINT_HTTP_PATH = "/api/fork/voice/turn-endpoint" as const;
 export const VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH =
@@ -27,6 +28,9 @@ export const LiveVoiceContextPayload = Schema.Struct({
   utteranceId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/))),
   /** Messages carrying the earlier parts of the same utterance, in spoken order. */
   precedingMessageIds: Schema.optionalKey(Schema.Array(MessageId)),
+  /** Set when the message does not come from the app's own microphone. A typed one only carries updates. */
+  surface: Schema.optionalKey(Schema.Literals(["meeting", "typed"])),
+  duplex: Schema.optionalKey(VoiceDuplexContext),
 });
 export type LiveVoiceContextPayload = typeof LiveVoiceContextPayload.Type;
 

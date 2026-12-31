@@ -60,6 +60,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
+import * as VoiceDuplexTestkit from "../fork/voiceDuplex/voiceDuplex.testkit.ts";
 import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
@@ -310,6 +311,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
   HandoffImport.layer,
   ThreadIssueService.layer,
   BackgroundJobService.layer,
+  VoiceDuplexTestkit.layerSingleAgent,
 ).pipe(Layer.provideMerge(layerPeerForwarding));
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(

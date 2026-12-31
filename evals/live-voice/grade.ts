@@ -19,7 +19,10 @@ export interface Expectation {
 
 export interface Turn {
   readonly say: string;
-  readonly context?: Pick<LiveVoiceContextPayload, "chunkRole" | "utteranceId" | "selectedText">;
+  readonly context?: Pick<
+    LiveVoiceContextPayload,
+    "chunkRole" | "utteranceId" | "selectedText" | "duplex"
+  >;
   /** Typed in the chat box, so sent without the call's instructions. */
   readonly typed?: true;
   readonly expect: Expectation;
@@ -39,6 +42,8 @@ export interface TurnResult {
   /** `voice_speak` calls that played nothing. */
   readonly refusedSpeech: number;
   readonly pages: ReadonlyArray<string>;
+  /** Notes handed to the quicker agent in a two-agent call. */
+  readonly notes?: ReadonlyArray<string>;
   readonly changed: ReadonlyArray<string>;
   /** How long the user waited to hear anything, when they did. */
   readonly firstSeconds?: number;

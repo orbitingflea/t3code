@@ -1,4 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
 import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2AppThread,
@@ -360,14 +361,21 @@ export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.read
 
 /** Oldest first; raw parent items are summarized only until the context cap is reached. */
 export function makeSideChatContext(input: {
+  readonly threadId?: ThreadId;
   readonly parentThreadId: ThreadId;
   readonly digest: ReadonlyArray<string | OrchestrationV2TurnItem>;
 }): string {
-  const framing =
-    "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
-  const header = "Main thread activity since this side chat's starting point:";
+  const voiceFast = input.threadId !== undefined && isVoiceFastThreadId(input.threadId);
+  const framing = voiceFast
+    ? "Another agent does the work in this conversation and may still be running. You talk with the user. Do not continue or redo that work."
+    : "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
+  const header = voiceFast
+    ? "The other agent's activity since the history above:"
+    : "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
-  const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
+  const footer = voiceFast
+    ? "Later messages carry its newer activity."
+    : `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
   const kept: Array<string> = [];
   let omitted = false;
   // The cap covers the whole block, so the fixed lines are reserved before any digest line.
@@ -894,6 +902,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         status: "ready",
         summaryMessageId: null,
         summaryText: makeSideChatContext({
+          threadId: input.threadId,
           parentThreadId: input.parentThreadId,
           digest: input.parentItems,
         }),

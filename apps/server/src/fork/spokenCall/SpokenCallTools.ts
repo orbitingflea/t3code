@@ -3,7 +3,6 @@ import {
   SpokenCallMessageResult,
   VOICE_SPEAK_MAX_TEXT_LENGTH,
   VOICE_SPEAK_TOOL_NAME,
-  type SpokenCallError,
 } from "@t3tools/contracts/fork/spokenCall";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
@@ -16,7 +15,8 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { nonSubagentThreadsOnly, refuseSendToUserForSubagent } from "../subagentSendToUserGuard.ts";
-import * as SpokenCallService from "./SpokenCallService.ts";
+import { VoiceDuplexService } from "../voiceDuplex/VoiceDuplexService.ts";
+import { mapSpokenCallError } from "./spokenCallFailure.ts";
 
 const VoiceSpeakTool = Tool.make(VOICE_SPEAK_TOOL_NAME, {
   description:
@@ -50,23 +50,10 @@ const VoiceSpeakTool = Tool.make(VOICE_SPEAK_TOOL_NAME, {
 
 export const SpokenCallToolkit = Toolkit.make(VoiceSpeakTool);
 
-const mapSpokenCallError = (error: SpokenCallError) =>
-  new OrchestratorMcpFailure({
-    code:
-      error.code === "empty_text" ||
-      error.code === "already_speaking" ||
-      error.code === "unread_user_message" ||
-      error.code === "user_speaking" ||
-      error.code === "no_active_call"
-        ? "invalid_request"
-        : "orchestration_error",
-    message: error.message,
-  });
-
 export const layerHandlers = McpToolAccess.toLayer(
   SpokenCallToolkit,
   Effect.gen(function* () {
-    const spokenCall = yield* SpokenCallService.orUnavailable;
+    const duplex = yield* VoiceDuplexService;
     return {
       [VOICE_SPEAK_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
         Effect.gen(function* () {
@@ -76,9 +63,9 @@ export const layerHandlers = McpToolAccess.toLayer(
             scope,
             VOICE_SPEAK_TOOL_NAME,
           );
-          return yield* spokenCall
+          return yield* duplex
             .speak({
-              threadId: caller.thread.threadId,
+              callerThreadId: caller.thread.threadId,
               text: params.text,
               afterMessageId: params.afterMessageId,
             })
