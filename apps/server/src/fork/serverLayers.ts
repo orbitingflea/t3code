@@ -12,6 +12,7 @@ import * as HostFilesHttp from "./hostFiles/http.ts";
 import * as HostMonitor from "./hostMonitor/HostMonitorService.ts";
 import * as OpenInClientAppHttp from "./openInClientApp/http.ts";
 import * as QuotaForecast from "./quotaPool/QuotaForecastService.ts";
+import * as SecretDeliveryService from "./secretDelivery/SecretDeliveryService.ts";
 import * as SessionViewHttp from "./sessionViews/sessionViewHttp.ts";
 import * as SpokenCallService from "./spokenCall/SpokenCallService.ts";
 import * as SshIdentitiesHttp from "./sshIdentities/http.ts";
@@ -58,4 +59,5 @@ export const layerRouteServices = Layer.mergeAll(
     ),
   ),
   ChatVoiceTranscriptionService.layer.pipe(Layer.provideMerge(TreeChatService.layer)),
+  SecretDeliveryService.layer,
 );

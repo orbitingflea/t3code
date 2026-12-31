@@ -7,6 +7,7 @@ import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
+import { SecretDeliveryCard } from "../../fork/secretDelivery/SecretDeliveryCard";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
@@ -52,6 +53,15 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   if (item.type === "secret_request") {
     return (
       <SecretRequestCard
+        environmentId={ctx.activeThreadEnvironmentId}
+        item={item}
+        visibility={visibility}
+      />
+    );
+  }
+  if (item.type === "secret_delivery") {
+    return (
+      <SecretDeliveryCard
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
         visibility={visibility}

@@ -6,6 +6,7 @@ import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
 import { orchestrationSectionsFor } from "./fork/nativeSubagents.ts";
 import { withPlaywrightVerify } from "./fork/playwrightVerify.ts";
+import { withSecretDelivery } from "./fork/secretDeliveryInstructions.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.
@@ -67,7 +68,7 @@ export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   options?: T3CodeOrchestrationOptions,
 ): ReadonlyArray<string> =>
-  withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options));
+  withSecretDelivery(withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options)));
 
 const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
 

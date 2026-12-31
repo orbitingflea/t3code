@@ -165,6 +165,7 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { buildInitialVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
 import * as ChatVoiceTranscriptCommands from "../fork/voiceTranscription/ChatVoiceTranscriptCommands.ts";
+import { dispatchSecretDeliveryRecord } from "../fork/secretDelivery/dispatchSecretDeliveryRecord.ts";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
@@ -1107,6 +1108,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.created.record":
       return command.parentThreadId;
     case "secret_request.record":
+    case "secret_delivery.record":
     case "link_request.record":
     case "feedback_request.record":
     case "handoff_request.record":
@@ -21934,6 +21936,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
+        break;
+      case "secret_delivery.record":
+        yield* dispatchSecretDeliveryRecord({
+          command,
+          projectionStore,
+          nextTurnItemOrdinal,
+          providerTurnForRun,
+          emit: emit(events, command),
+          onProjectionError: (cause) =>
+            new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          onDispatchError: (cause) =>
+            new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause,
+            }),
+        });
         break;
       case "feedback_request.record":
         yield* dispatchFeedbackRequestRecord(command, events);

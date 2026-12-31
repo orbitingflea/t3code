@@ -568,6 +568,13 @@ export function isSecretRequestActivityGroup(entry: ThreadFeedActivityGroup): bo
   );
 }
 
+export function isSecretDeliveryActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  return (
+    entry.activities.length === 1 &&
+    entry.activities[0]?.projectedItem.item.type === "secret_delivery"
+  );
+}
+
 export function isFeedbackRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return (
     entry.activities.length === 1 &&
@@ -630,6 +637,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
+    item.type === "secret_delivery" ||
     item.type === "feedback_request" ||
     item.type === "handoff_request" ||
     item.type === "link_request"
@@ -753,6 +761,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "thread_created":
       return "zap";
     case "secret_request":
+    case "secret_delivery":
       return "lock";
     case "feedback_request":
       return "message";
@@ -833,6 +842,7 @@ function itemSummary(
     case "thread_created":
       return resolve(msg("Thread created"));
     case "secret_request":
+    case "secret_delivery":
       return item.label;
     case "feedback_request":
       return resolve(msg("Feedback for the T3 team"));
@@ -913,6 +923,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
     case "thread_created":
       return item.targetThreadId;
     case "secret_request":
+    case "secret_delivery":
     case "link_request":
       return item.reason || null;
     case "feedback_request":

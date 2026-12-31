@@ -24,6 +24,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AnytaskBoard from "./anytask/AnytaskBoard.ts";
 import * as HostMonitor from "./hostMonitor/HostMonitorService.ts";
 import * as QuotaForecast from "./quotaPool/QuotaForecastService.ts";
+import * as SecretDelivery from "./secretDelivery/SecretDeliveryService.ts";
 import * as SpokenCall from "./spokenCall/SpokenCallService.ts";
 import * as TreeChat from "./treeChat/TreeChatService.ts";
 import * as ChatVoiceTranscription from "./voiceTranscription/ChatVoiceTranscriptionService.ts";
@@ -76,6 +77,7 @@ export const makeForkWsRpcHandlers = Effect.gen(function* () {
     [QUOTA_FORECAST_WS_METHODS.getGlobalResets]: (input: GetQuotaGlobalResetsInput) =>
       quotaForecast.getGlobalResets(input),
     ...SpokenCall.makeSpokenCallWsRpcHandlers(yield* SpokenCall.orUnavailable),
+    ...SecretDelivery.makeSecretDeliveryWsRpcHandlers(yield* SecretDelivery.orUnavailable),
     ...TreeChat.makeTreeChatWsRpcHandlers(yield* TreeChat.orUnavailable),
     ...ChatVoiceTranscription.makeVoiceTranscriptionWsRpcHandlers(
       yield* ChatVoiceTranscription.orUnavailable,

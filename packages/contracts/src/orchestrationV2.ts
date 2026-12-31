@@ -60,6 +60,10 @@ import {
   VoiceMessageTranscripts,
 } from "./fork/voiceTranscription.ts";
 import { HiddenThreadCreateFields } from "./fork/sidebarHidden.ts";
+import {
+  OrchestrationV2SecretDeliveryFields,
+  OrchestrationV2SecretDeliveryRecordCommand,
+} from "./fork/secretDelivery.ts";
 import { SessionRecovery } from "./fork/recoveryHandoff.ts";
 import { ThreadSendCommandFields } from "./fork/threadSendOptions.ts";
 import { DelegateTaskRootContextCommandFields } from "./fork/sessionViews.ts";
@@ -2615,6 +2619,10 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     }),
     Schema.Struct({
       ...base,
+      ...OrchestrationV2SecretDeliveryFields,
+    }),
+    Schema.Struct({
+      ...base,
       ...OrchestrationV2LinkRequestFields,
     }),
     Schema.Struct({
@@ -4648,6 +4656,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),
+  OrchestrationV2SecretDeliveryRecordCommand,
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({
     type: Schema.Literal("feedback_request.record"),
