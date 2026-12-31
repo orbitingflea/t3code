@@ -1,11 +1,12 @@
 import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { isChatVoiceAttachment } from "@t3tools/shared/fork/voiceTranscription";
 import { findVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
 import { m4aRecordingName, voiceMessageDuration } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -19,7 +20,6 @@ const VOICE_M4A_MIME_TYPE = "audio/mp4";
  */
 export const makeVoiceCompressor = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   const compressFile = Effect.fn("VoiceCompressor.compressFile")(
@@ -27,8 +27,8 @@ export const makeVoiceCompressor = Effect.gen(function* () {
       const executable = yield* findVoiceDecoder;
       if (!executable) return Option.none<Uint8Array>();
       // The MP4 index moves to the front on close, so the output must be a seekable file.
-      const m4aPath = path.join(yield* fs.makeTempDirectoryScoped(), "voice.m4a");
-      const args = ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file"];
+      const m4aPath = yield* fs.makeTempFileScoped({ suffix: ".m4a" });
+      const args = ["-nostdin", "-y", "-v", "error", "-xerror", "-protocol_whitelist", "file"];
       args.push(
         "-f",
         "wav",
@@ -135,3 +135,20 @@ export const storeCompressedVoice = Effect.fn("voiceCompression.storeCompressedV
     );
   },
 );
+
+/** Points a message's context at its claimed files, including the new name and type of a compressed recording. */
+export function remapClaimedContext(
+  context: OrchestrationMessageContext,
+  before: ReadonlyArray<ChatAttachment>,
+  claimed: ReadonlyArray<ChatAttachment>,
+): OrchestrationMessageContext | undefined {
+  const remapped = remapComposerContextAttachments(context, before, claimed);
+  if (remapped === undefined) return undefined;
+  const records = remapped.records.map((record) => {
+    if (record.kind !== "file" || !("attachmentId" in record)) return record;
+    const file = claimed.find(({ id }) => id === record.attachmentId);
+    if (file?.mimeType !== VOICE_M4A_MIME_TYPE) return record;
+    return { ...record, name: file.name, mimeType: file.mimeType, sizeBytes: file.sizeBytes };
+  });
+  return { ...remapped, records };
+}

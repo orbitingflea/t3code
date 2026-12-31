@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ChatAttachmentId, type ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { findVoiceDecoder, makeVoiceDecoder } from "@t3tools/shared/m4a";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -15,7 +16,7 @@ import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { claimPendingAttachments } from "../../orchestration-v2/AttachmentClaims.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
-import { makeVoiceCompressor } from "./voiceCompression.ts";
+import { makeVoiceCompressor, remapClaimedContext } from "./voiceCompression.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-voice-compression-" })),
@@ -85,6 +86,30 @@ describe("voice compression", () => {
         (yield* fs.readFile(claimed.claimedPaths[0]!)).byteLength,
         stored?.sizeBytes,
       );
+
+      const { type: _, id, ...file } = recording;
+      const base = { version: 1 as const, contextId: ComposerContextId.make("file-1") };
+      const record = {
+        ...base,
+        kind: "file" as const,
+        label: file.name,
+        attachmentId: id,
+        ...file,
+      };
+      const context = remapClaimedContext(
+        { version: 1, records: [record] },
+        [recording],
+        claimed.attachments,
+      );
+      assert.deepStrictEqual(context?.records, [
+        {
+          ...record,
+          attachmentId: stored!.id,
+          name: stored!.name,
+          mimeType: "audio/mp4",
+          sizeBytes: stored!.sizeBytes,
+        },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
