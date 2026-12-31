@@ -62,7 +62,7 @@ jobs:
   # Always runs, and only reads: a fork archive ships only when the fork's own CI built it.
   fork_archives:
     name: Fork archives
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Checkout
