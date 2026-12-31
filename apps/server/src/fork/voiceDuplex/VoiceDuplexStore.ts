@@ -135,6 +135,18 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
           SELECT 1 FROM orchestration_v2_projection_messages AS heard
           WHERE heard.message_id = ${VOICE_FAST_ID_PREFIX} || message.message_id
         )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs AS run
+          WHERE run.run_id = message.run_id
+            AND (
+              run.status IN ('queued', 'rolled_back')
+              OR (
+                run.status = 'cancelled'
+                AND json_extract(run.payload_json, '$.startedAt') IS NULL
+                AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
+              )
+            )
+        )
       ORDER BY created_at DESC, message_id DESC
       LIMIT ${MAX_ACTIVITY_MESSAGES}
     `.pipe(NodeSqliteClient.readOnly);
