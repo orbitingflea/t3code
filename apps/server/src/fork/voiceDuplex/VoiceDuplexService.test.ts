@@ -456,18 +456,20 @@ describe("VoiceDuplexService", () => {
         );
         yield* storeRun("run-running", 1, "running", { startedAt: "2026-01-01T00:00:02.000Z" });
         yield* storeRun("run-queued", 2, "queued");
-        yield* storeRun("run-cancelled", 3, "cancelled");
-        yield* storeRun("run-rolled-back", 4, "rolled_back");
-        yield* storeRun("run-started-cancelled", 5, "cancelled", {
+        yield* storeRun("run-starting", 3, "starting");
+        yield* storeRun("run-cancelled", 4, "cancelled");
+        yield* storeRun("run-rolled-back", 5, "rolled_back");
+        yield* storeRun("run-started-cancelled", 6, "cancelled", {
           startedAt: "2026-01-01T00:00:06.000Z",
         });
-        yield* storeRun("run-continuation-cancelled", 6, "cancelled", {
+        yield* storeRun("run-continuation-cancelled", 7, "cancelled", {
           startedAt: null,
           restartContinuationOfRunId: "run-running",
         });
 
         yield* storeMessage("steered", THREAD, "2026-01-01T00:00:02.000Z", "run-running");
         yield* storeMessage("queued", THREAD, "2026-01-01T00:00:03.000Z", "run-queued");
+        yield* storeMessage("starting", THREAD, "2026-01-01T00:00:03.500Z", "run-starting");
         yield* storeMessage("cancelled", THREAD, "2026-01-01T00:00:04.000Z", "run-cancelled");
         yield* storeMessage("rolled-back", THREAD, "2026-01-01T00:00:05.000Z", "run-rolled-back");
         yield* storeMessage(
@@ -494,6 +496,24 @@ describe("VoiceDuplexService", () => {
             ].join("\n"),
           },
         ]);
+
+        yield* storeMessage(voiceFastMessageIdOf(QUESTION), FAST, "2026-01-01T00:00:08.000Z");
+        yield* sql`
+          UPDATE orchestration_v2_projection_runs
+          SET status = 'running',
+              payload_json = ${JSON.stringify({ id: "run-queued", startedAt: "2026-01-01T00:00:09.000Z" })}
+          WHERE run_id = 'run-queued'
+        `;
+
+        const followUp = MessageId.make("follow-up");
+        yield* send(followUp, spoken);
+        expect(duplexOf(yield* fast)?.updates).toEqual([
+          { kind: "activity", text: "User: Text of queued" },
+        ]);
+
+        yield* storeMessage(voiceFastMessageIdOf(followUp), FAST, "2026-01-01T00:00:10.000Z");
+        yield* send(MessageId.make("after"), spoken);
+        expect(duplexOf(yield* fast)?.updates).toBeUndefined();
       }).pipe(Effect.scoped, Effect.provide(layer())),
   );
 });
