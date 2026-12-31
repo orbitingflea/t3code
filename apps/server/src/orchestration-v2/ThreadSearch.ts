@@ -50,6 +50,7 @@ import {
   plainSearchText,
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
+import { isQueueOnlyInputSql } from "./queueOnlyInput.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { silentTriggerIndexedMessageGuardSql } from "../fork/threadSend/silentGuestShare.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
@@ -628,7 +629,7 @@ export const messageHitsQuery = (
                   AND json_extract(items.payload_json, '$.messageId') = +messages.message_id
                   AND items.run_id = runs.run_id
                   AND (
-                    json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
+                    (${isQueueOnlyInputSql(sql, sql`items`)}) IS NOT 1
                     OR json_extract(runs.payload_json, '$.startedAt') IS NOT NULL
                   )
               )

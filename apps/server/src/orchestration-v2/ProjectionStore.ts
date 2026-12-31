@@ -200,6 +200,7 @@ import {
   type ThreadHistoryPrefix,
   type TurnFoldCandidateRun,
 } from "./threadHistoryPaging.ts";
+import { isQueueOnlyInputSql } from "./queueOnlyInput.ts";
 import { resumingMessageCondition } from "./resumingMessage.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -3525,6 +3526,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         OrchestrationV2TurnItem,
         { type: "user_message" }
       >["inputIntent"];
+      readonly shownWhileQueued?: true;
       readonly createdBy?: "user" | "agent" | "system";
       readonly messageId?: MessageId;
       readonly runStatus?: string | undefined;
@@ -4880,8 +4882,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       -- Read the intent through a second cursor. Naming item.payload_json in this
                       -- filter stops the window index of migration 139 from covering a scan.
                       AND (
-                        SELECT json_extract(input.payload_json, '$.inputIntent') = 'queued_turn'
-                          AND json_extract(input.payload_json, '$.shownWhileQueued') IS NULL
+                        SELECT ${isQueueOnlyInputSql(sql, sql`input`)}
                         FROM orchestration_v2_projection_turn_items AS input
                         WHERE input.rowid = item.rowid
                       )
@@ -11212,6 +11213,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 readonly rowid: number;
                 readonly parent_item_id: string | null;
                 readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
+                readonly shown_while_queued: number | null;
                 readonly created_by: "user" | "agent" | "system" | null;
                 readonly message_id: string | null;
               }>,
@@ -11220,6 +11222,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly rowid: number;
               readonly parent_item_id: string | null;
               readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
+              readonly shown_while_queued: number | null;
               readonly created_by: "user" | "agent" | "system" | null;
               readonly message_id: string | null;
             }>`
@@ -11227,6 +11230,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 item.rowid AS rowid,
                 CASE WHEN item.type = 'error' AND item.status = 'failed' THEN item.parent_item_id END AS parent_item_id,
                 CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
+                CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.shownWhileQueued') END AS shown_while_queued,
                 CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
                 CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
               FROM json_each(${encodeRowIdList(metaRowIds)}) AS wanted
@@ -11380,6 +11384,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           attemptStatus: attempt?.status ?? null,
           persistentOutput: options.includePersistentOutput && row.persistent_output === 1,
           ...(meta?.input_intent == null ? {} : { inputIntent: meta.input_intent }),
+          ...(meta?.shown_while_queued == null ? {} : { shownWhileQueued: true as const }),
           ...(meta?.created_by == null ? {} : { createdBy: meta.created_by }),
           ...(meta?.message_id == null ? {} : { messageId: MessageId.make(meta.message_id) }),
         };
@@ -11817,7 +11822,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 INDEXED BY orchestration_v2_projection_turn_items_queued_input_idx
               WHERE item.thread_id = ${threadId}
                 AND item.type = 'user_message' AND json_valid(item.payload_json)
-                AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+                AND ${isQueueOnlyInputSql(sql, sql`item`)}
                 AND item.run_id IN (SELECT value FROM json_each(${encodeIdList(heldInput)}))
               UNION ALL
               SELECT ${candidateColumns}
@@ -11898,9 +11903,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         run_id: string | null;
         node_id: string | null;
         input_intent: NonNullable<TimelineIndexItem["inputIntent"]>;
+        shown_while_queued: number | null;
       }>`
         SELECT item.run_id, item.node_id,
-          json_extract(item.payload_json, '$.inputIntent') AS input_intent
+          json_extract(item.payload_json, '$.inputIntent') AS input_intent,
+          json_extract(item.payload_json, '$.shownWhileQueued') AS shown_while_queued
         FROM orchestration_v2_projection_turn_items AS item
           INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
         WHERE item.thread_id = ${local.records.thread.id} AND item.type = 'user_message'
@@ -11916,6 +11923,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               runId: row.run_id === null ? null : RunId.make(row.run_id),
               nodeId: row.node_id === null ? null : NodeId.make(row.node_id),
               inputIntent: row.input_intent,
+              ...(row.shown_while_queued === null ? {} : { shownWhileQueued: true as const }),
             }),
           ),
         ),
@@ -13376,7 +13384,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND NOT (
           ${row}.type = 'user_message'
           AND COALESCE(${run}.status IN ('queued', 'cancelled'), 0)
-          AND json_extract(${row}.payload_json, '$.inputIntent') = 'queued_turn'
+          AND ${isQueueOnlyInputSql(sql, row)}
           AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
         )`;
       // The prompt must start the turn the window is inside. A later turn start, such as a
@@ -14027,7 +14035,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE held.run_id = counts.run_key
         AND held.type = 'user_message'
         AND json_valid(held.payload_json)
-        AND json_extract(held.payload_json, '$.inputIntent') = 'queued_turn'
+        AND ${isQueueOnlyInputSql(sql, sql`held`)}
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_runs AS started
           WHERE started.run_id = held.run_id

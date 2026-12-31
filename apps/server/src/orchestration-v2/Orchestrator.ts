@@ -113,6 +113,7 @@ import {
   usageLimitRecoveryReset,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import { isQueueOnlyInput } from "@t3tools/shared/orchestrationV2Timeline";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { ForegroundCommands } from "../fork/backgroundJobs/ForegroundCommands.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -3114,7 +3115,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         itemId: idAllocator.derive.userTurnItem({ messageId: run.userMessageId }),
       })
       .pipe(mapDispatchError(command));
-    if (item?.type !== "user_message" || item.status !== "pending" || item.runId !== run.id) return;
+    if (
+      item?.type !== "user_message" ||
+      item.status !== "pending" ||
+      item.runId !== run.id ||
+      isQueueOnlyInput(item)
+    )
+      return;
     yield* emit(
       events,
       command,

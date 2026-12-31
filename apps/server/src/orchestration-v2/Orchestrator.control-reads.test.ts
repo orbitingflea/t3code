@@ -24,6 +24,7 @@ import {
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -5854,11 +5855,25 @@ it.effect("keeps a message for both voice agents in the transcript while it wait
       inputIntent: "queued_turn",
       status: "pending",
     });
-    const opened = yield* projections.getThreadSnapshotWindow(threadId, { rowLimit: 50 });
-    assert.include(
-      opened.projection.visibleTurnItems.map((row) => row.sourceItemId),
-      item!.id,
-    );
+    // Each limit takes its own query path, and all of them must agree on what the transcript holds.
+    const readers = Effect.gen(function* () {
+      const opened = yield* projections.getThreadSnapshotWindow(threadId, { rowLimit: 50 });
+      const pages = yield* Effect.forEach([50, Number.POSITIVE_INFINITY], (limit) =>
+        projections.getTimelinePage(threadId, { limit }),
+      );
+      const shell = yield* projections.getThreadShell(threadId);
+      return {
+        shown: [opened.projection.visibleTurnItems, ...pages.map((page) => page.items)].map(
+          (rows) => rows.map((row) => row.sourceItemId),
+        ),
+        count: shell?.itemCount,
+      };
+    });
+    const whileWaiting = yield* readers;
+    for (const shown of whileWaiting.shown) {
+      assert.include(shown, item!.id);
+      assert.lengthOf(shown, whileWaiting.count!);
+    }
 
     yield* orchestrator.dispatch({
       type: "queued-run.cancel",
@@ -5867,6 +5882,54 @@ it.effect("keeps a message for both voice agents in the transcript while it wait
       runId: run.id,
     });
     assert.equal((yield* waiting).item?.status, "cancelled");
+    assert.deepEqual(yield* readers, whileWaiting);
+
+    // Only the queue shows an ordinary message that came back to it, so its cancel changes no item.
+    const plainId = MessageId.make("msg:plain-wait");
+    yield* orchestrator.dispatch({
+      ...send,
+      commandId: CommandId.make("send:plain-wait"),
+      messageId: plainId,
+      text: "later",
+      dispatchMode: { type: "queue_after_active" },
+    });
+    const queued = (yield* projections.getThreadRecords(threadId, ["runs"])).runs.find(
+      (candidate) => candidate.userMessageId === plainId,
+    )!;
+    const { shownWhileQueued: _, ...ordinary } = item as Extract<
+      OrchestrationV2TurnItem,
+      { type: "user_message" }
+    >;
+    const returned = {
+      ...ordinary,
+      id: IdAllocator.derive.userTurnItem({ messageId: plainId }),
+      messageId: plainId,
+      runId: queued.id,
+      nodeId: queued.rootNodeId,
+      ordinal: ordinary.ordinal + 1_000_000,
+    };
+    const eventSink = yield* EventSink.EventSinkV2;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:plain-wait"),
+          type: "turn-item.updated",
+          threadId,
+          runId: queued.id,
+          occurredAt: returned.updatedAt,
+          payload: returned,
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel:plain-wait"),
+      threadId,
+      runId: queued.id,
+    });
+    const kept = yield* projections.getTurnItem({ threadId, itemId: returned.id });
+    assert.equal(kept?.status, "pending");
+    assert.deepEqual(yield* readers, whileWaiting);
   }).pipe(Effect.provide(layerTest)),
 );
 
