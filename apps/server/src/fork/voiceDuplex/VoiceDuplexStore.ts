@@ -122,20 +122,48 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
     `.pipe(NodeSqliteClient.readOnly))[0]?.created_at;
     if (since == null) return undefined;
     const messages = yield* sql<{ readonly role: string; readonly text: string }>`
-      SELECT role, json_extract(payload_json, '$.text') AS text
+      SELECT message.role, json_extract(message.payload_json, '$.text') AS text
       FROM orchestration_v2_projection_messages AS message
-      WHERE thread_id = ${input.threadId} AND updated_at > ${since} AND streaming = 0
-        AND message_id <> ${input.messageId}
+      LEFT JOIN orchestration_v2_projection_runs AS run
+        ON run.run_id = message.run_id
+      WHERE message.thread_id = ${input.threadId}
+        AND message.streaming = 0
+        AND message.message_id <> ${input.messageId}
         AND (
-          role = 'assistant'
-          OR (role = 'user' AND json_extract(payload_json, '$.createdBy') = 'user')
+          message.updated_at > ${since}
+          OR (
+            message.role = 'user'
+            AND json_extract(run.payload_json, '$.startedAt') > ${since}
+          )
         )
-        AND trim(replace(json_extract(payload_json, '$.text'), ${SPOKEN_CALL_SILENT_REPLY}, '')) <> ''
+        AND (
+          message.role = 'assistant'
+          OR (message.role = 'user' AND json_extract(message.payload_json, '$.createdBy') = 'user')
+        )
+        AND trim(replace(json_extract(message.payload_json, '$.text'), ${SPOKEN_CALL_SILENT_REPLY}, '')) <> ''
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages AS heard
           WHERE heard.message_id = ${VOICE_FAST_ID_PREFIX} || message.message_id
         )
-      ORDER BY created_at DESC, message_id DESC
+        AND (
+          run.run_id IS NULL
+          OR (
+            run.status NOT IN ('queued', 'preparing', 'starting', 'rolled_back')
+            AND NOT (
+              run.status = 'cancelled'
+              AND json_extract(run.payload_json, '$.startedAt') IS NULL
+              AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
+            )
+          )
+        )
+      ORDER BY
+        CASE
+          WHEN message.role = 'user' AND json_extract(run.payload_json, '$.startedAt') > message.updated_at
+            THEN json_extract(run.payload_json, '$.startedAt')
+          ELSE message.updated_at
+        END DESC,
+        message.created_at DESC,
+        message.message_id DESC
       LIMIT ${MAX_ACTIVITY_MESSAGES}
     `.pipe(NodeSqliteClient.readOnly);
     const files = yield* sql<{ readonly file_name: string }>`
