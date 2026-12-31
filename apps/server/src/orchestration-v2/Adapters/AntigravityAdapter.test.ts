@@ -432,6 +432,7 @@ interface OpenAgyOptions {
   readonly flavorOverrides?: Partial<AcpAdapterFlavor>;
   readonly enableContinuation?: boolean;
   readonly ensureThread?: boolean;
+  readonly disableForegroundIdleEarlyRelease?: boolean;
   readonly runtime?:
     | FakeAcpRuntimeOptions
     | ((index: number, input: AntigravityAdapterRuntimeInput) => FakeAcpRuntimeOptions);
@@ -513,21 +514,28 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   };
 
   const needsCustomFlavor =
-    options.flavorOverrides !== undefined || options.enableContinuation !== false;
+    options.flavorOverrides !== undefined ||
+    options.disableForegroundIdleEarlyRelease === true ||
+    options.enableContinuation !== false;
+  const makeCustomFlavor = Effect.gen(function* () {
+    const baseFlavor = makeAntigravityAcpAdapterFlavor({
+      ...adapterOptions,
+      random: yield* SecureRandom.SecureRandom,
+      fileSystem: yield* FileSystem.FileSystem,
+      path: yield* Path.Path,
+      host: yield* ProviderHost.ProviderHost,
+    });
+    if (options.disableForegroundIdleEarlyRelease) {
+      const { foregroundIdleEarlyRelease: _omitted, ...withoutEarlyRelease } = baseFlavor;
+      return { ...withoutEarlyRelease, ...options.flavorOverrides };
+    }
+    return { ...baseFlavor, ...options.flavorOverrides };
+  });
   const adapter = needsCustomFlavor
     ? yield* makeAcpAdapter({
         instanceId,
         selfInvocation,
-        flavor: {
-          ...makeAntigravityAcpAdapterFlavor({
-            ...adapterOptions,
-            random: yield* SecureRandom.SecureRandom,
-            fileSystem: yield* FileSystem.FileSystem,
-            path: yield* Path.Path,
-            host: yield* ProviderHost.ProviderHost,
-          }),
-          ...options.flavorOverrides,
-        },
+        flavor: yield* makeCustomFlavor,
         ...(adapterOptions.continuationRequests
           ? { continuationRequests: adapterOptions.continuationRequests }
           : {}),
@@ -601,11 +609,9 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly skipInitialUsage?: boolean;
     readonly firstPromptUsage?: EffectAcpSchema.Usage;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
-<<<<<<< origin/main
     readonly beforeSteerDispatch?: Effect.Effect<void>;
-=======
     readonly watchPromptOutcome?: AcpAdapterFlavor["watchPromptOutcome"];
->>>>>>> upstream/main
+    readonly disableForegroundIdleEarlyRelease?: boolean;
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -631,6 +637,9 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   const agy = yield* openAgyHarness({
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.agentVersion ? { agentVersion: options.agentVersion } : {}),
+    ...(options.disableForegroundIdleEarlyRelease
+      ? { disableForegroundIdleEarlyRelease: true }
+      : {}),
     flavorOverrides: {
       ...(options.hasPendingReply ? { hasPendingReply: () => options.hasPendingReply!() } : {}),
       ...(options.watchPromptOutcome ? { watchPromptOutcome: options.watchPromptOutcome } : {}),
@@ -5586,6 +5595,9 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
             agentVersion: "1.5.29",
             holdsFirstPrompt: true,
             skipInitialUsage: true,
+            // Fork's foregroundIdleEarlyRelease.inheritsHold intentionally pauses the 15-minute
+            // inactivity watchdog while an earlier turn's awaited command is still running.
+            ...(reason === "times out" ? { disableForegroundIdleEarlyRelease: true } : {}),
           },
         );
         const turn1 = yield* agy.thread.startTurn("turn 1");

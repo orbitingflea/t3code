@@ -1826,19 +1826,14 @@ private constructor(
             )
           }
           linkLabel != null && linkUrl != null -> {
-<<<<<<< origin/main
-            appendLink(sb, decodeLinkLabel(linkLabel), linkUrl, context)
-=======
             val variant = context.variantFor(linkUrl)
             val label = when {
               variant?.appLink == true -> SpannableStringBuilder().also {
                 appendInline(it, linkLabel, context, allowBlockImage = false, inLinkLabel = true)
               }
-              linkLabel.contains('\\') -> linkLabel.replace(ESCAPE_RE, "\$1")
-              else -> linkLabel
+              else -> decodeLinkLabel(linkLabel)
             }
             appendLink(sb, label, linkUrl, context, variant)
->>>>>>> upstream/main
           }
           bold != null -> {
             appendInline(sb, bold, context, false, inLinkLabel)

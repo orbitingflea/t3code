@@ -8309,7 +8309,6 @@
   "3943d8479dc44551": "Energiestatus des Hosts abfragen, wenn kein Client im Vordergrund aktiv ist.",
   "d13f97c11d2f322b": "Alle zurücksetzen",
   "cc310b2ec0179edf": "Hintergrundaktivität konfigurieren",
-  "27f6fc207e47123e": ["Ordne Threads in Projektordnern, ähnlich wie in ", ["claudeCode"], " und ", ["codex"], "."],
   "71747b820a61654d": "Zeige Ordner-Threads zweizeilig: oben der Titel, darunter Details aus Darstellung.",
   "f9808ed6776e5b04": "Statisches Präfix",
   "902116e86a4329e5": "Semantisches Präfix",

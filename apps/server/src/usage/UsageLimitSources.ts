@@ -14,15 +14,12 @@ import {
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-<<<<<<< origin/main
 import {
   filterAntigravityHubAccount,
   hubRoutes,
+  planUsageWindows,
   windowLimitsModel,
 } from "@t3tools/shared/usageLimits";
-=======
-import { hubRoutes, planUsageWindows, windowLimitsModel } from "@t3tools/shared/usageLimits";
->>>>>>> upstream/main
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

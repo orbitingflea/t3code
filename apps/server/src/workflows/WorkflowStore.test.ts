@@ -450,8 +450,7 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
           claim: yield* store.mailDeliver(selected!, "r1", "go", { expired: false, value: 1 }),
           waitOpen: (yield* store.waitAt({ runId: "r1", wait: "go" })) !== undefined,
           receipt: yield* store.signalSeen("first"),
-<<<<<<< origin/main
-          senderVisible: (yield* store.mailSender("first")) !== undefined,
+          senderVisible: (yield* store.mailKept("first")) !== undefined,
           rowPresent:
             (yield* sql`SELECT 1 FROM workflow_mail WHERE signal_id = 'first'`).length > 0,
         },
@@ -472,11 +471,6 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
               senderVisible: false,
               rowPresent: true,
             },
-=======
-        },
-        live
-          ? { next: "first", claim: "delivered", waitOpen: false, receipt: true }
-          : { next: "second", claim: "gone", waitOpen: true, receipt: false },
       );
       if (live) return;
       // Expired, the id is free before the sweep: kept again, it is another signal, and a wait
@@ -488,7 +482,13 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
         valueJson: "3",
         expiresAt: "1970-01-01T00:00:09.000Z",
       };
-      assert.isTrue(yield* store.mailPut({ ...again, sender }));
+      const replacementSender = {
+        answeredBy: "other",
+        answeredBySession: "session-2",
+        answeredAt: "1970-01-01T00:00:02.000Z",
+      };
+      assert.isTrue(yield* store.mailPut({ ...again, sender: replacementSender }));
+      assert.deepStrictEqual((yield* store.mailKept("first"))?.sender, replacementSender);
       assert.equal(
         yield* store.mailDeliver(selected!, "r1", "go", { expired: false, value: 1 }),
         "gone",
@@ -506,29 +506,7 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
       assert.equal(
         yield* store.mailDeliver(again, "r1", "go", { expired: false, value: 3 }),
         "delivered",
->>>>>>> upstream/main
       );
-      if (!live) {
-        // Re-buffering the same id after expiry replaces the stale row before mailExpire runs.
-        const replacementSender = {
-          answeredBy: "other",
-          answeredBySession: "session-2",
-          answeredAt: "1970-01-01T00:00:02.000Z",
-        };
-        yield* store.mailPut({
-          signalId: "first",
-          address,
-          valueJson: "3",
-          expiresAt: "1970-01-01T00:00:05.000Z",
-          sender: replacementSender,
-        });
-        assert.deepStrictEqual(yield* store.mailSender("first"), replacementSender);
-        assert.equal((yield* store.mailNext([address], new Set(["second"])))?.valueJson, "3");
-        assert.equal(
-          yield* store.mailDeliver("first", "r1", "go", { expired: false, value: 3 }),
-          "delivered",
-        );
-      }
     }),
   ),
 );

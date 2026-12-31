@@ -60,18 +60,13 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
   }, [draft.ownerKey, isFocused]);
 
   const isOwner = global.ownerKey === draft.ownerKey;
-<<<<<<< origin/main
   const { state, rawAudio } = resolveVoiceStartMode(global, {
     ownerKey: draft.ownerKey,
     acceptsRawAudio: draft.recordingHandler !== null,
   });
-  const isAvailable = global.isBusy ? isOwner : global.isAvailable || rawAudio;
-=======
-  const state = isOwner ? global.state : IDLE_STATE;
   const isAvailable = global.isBusy
     ? isOwner
-    : global.isAvailable || disconnectedDestination !== null || !!draft.recordingHandler;
->>>>>>> upstream/main
+    : global.isAvailable || disconnectedDestination !== null || rawAudio;
   const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useEffect(() => {
@@ -94,14 +89,11 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
-<<<<<<< origin/main
       const { rawAudio } = resolveVoiceStartMode(snapshot, {
         ownerKey: captured.ownerKey,
         acceptsRawAudio: captured.recordingHandler !== null,
       });
-      void globalVoiceSession.start(rawAudio ? captured : { ...captured, recordingHandler: null });
-=======
-      if (!captured.recordingHandler && disconnectedDestination !== null) {
+      if (!rawAudio && disconnectedDestination !== null) {
         // Never another machine or this device: the person chose where their audio goes.
         void showAlert(
           m(msg`${{ environment: disconnectedDestination }} is not connected.`),
@@ -112,8 +104,7 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         });
         return;
       }
-      void globalVoiceSession.start(captured);
->>>>>>> upstream/main
+      void globalVoiceSession.start(rawAudio ? captured : { ...captured, recordingHandler: null });
     },
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),

@@ -145,17 +145,13 @@ import {
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
-<<<<<<< origin/main
 import { resolveReusableProviderSessionId } from "../fork/launchHook/launchHook.ts";
 import * as SidebarHidden from "../fork/sidebarHidden/SidebarHidden.ts";
-import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
-=======
 import {
   BACKGROUND_WORK_REFUSALS,
   SKILL_REQUIRES_NEW_TURN,
   userFacingDispatchErrorMessage,
 } from "./UserFacingErrors.ts";
->>>>>>> upstream/main
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -307,8 +303,10 @@ import {
   isQuietRunForShell,
   isSilentRunForShell,
 } from "./ProjectionStore.ts";
-<<<<<<< origin/main
-import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import {
+  ProviderAdapterRegistryLookupError,
+  ProviderAdapterRegistryV2,
+} from "./ProviderAdapterRegistry.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   assertIdleOnlyCommandUnderLock,
@@ -334,12 +332,6 @@ import {
 } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 
 export { OrchestratorWorkerHistoryPrunedError };
-=======
-import {
-  ProviderAdapterRegistryLookupError,
-  ProviderAdapterRegistryV2,
-} from "./ProviderAdapterRegistry.ts";
->>>>>>> upstream/main
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -357,7 +349,6 @@ import {
   nextInLine,
   promoteInLine,
   queuedRunsInDeliveryOrder,
-<<<<<<< origin/main
   queuedRunsOfMessage,
   queueUpdates,
   readLine,
@@ -366,16 +357,11 @@ import {
   type ThreadLine,
   waitingParts,
 } from "./MessageLine.ts";
-import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
-=======
-  steerQueuePosition,
-} from "./QueuedRunOrder.ts";
 import {
   isRuntimePolicyAboveCeilingError,
   RuntimePolicyResolveError,
   RuntimePolicyV2,
 } from "./RuntimePolicy.ts";
->>>>>>> upstream/main
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -396,10 +382,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-<<<<<<< origin/main
-=======
-import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
->>>>>>> upstream/main
+import { explicitLimitResume } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -11102,19 +11085,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-<<<<<<< origin/main
-=======
-    const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
-    const queueBehindRun =
-      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitedRun;
->>>>>>> upstream/main
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     // A client send resumes a held queue. Answering a question leaves it paused, and so does a
     // message for the running turn. Provider failure or usage limits re-hold the queue.
-    const worktreeSetupUnresolved = worktreeSetupPending(projection);
+    const worktreeSetupUnresolved = worktreeSetupBlocksQueue(projection);
     const releasesQueue =
       sentByUserFromClient(command) &&
       !options?.preserveQueueHold &&
@@ -11140,6 +11117,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !(yield* stopReachedRun(command, command.threadId, activeRun.id));
     const held =
       worktreeMissingRun !== undefined ||
+      limitedRun !== undefined ||
       holdsFollowUp ||
       (!releasesQueue &&
         (earlierVoicePart !== undefined
@@ -11178,7 +11156,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const line: ThreadLine = held
       ? { ...lineBefore, paused: withMessage(lineBefore.paused) }
       : { ...lineBefore, live: withMessage(lineBefore.live) };
-    let waitsBehind = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    let waitsBehind =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitedRun;
     if (waitsBehind === undefined && held) waitsBehind = earlierVoicePart;
     else if (waitsBehind === undefined && startsOrQueuesRun && continuedRunId === undefined) {
       const now = yield* DateTime.now;
@@ -11243,7 +11222,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.thread.modelSelection;
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
-<<<<<<< origin/main
     if (releasesQueue) yield* continueQueueAfterStop(command, events, projection.runs);
     for (const update of queueUpdates(
       projection,
@@ -11251,31 +11229,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* DateTime.now,
     )) {
       yield* emit(events, command)(update);
-=======
-    // A client send resumes a held queue. Answering a question leaves it paused.
-    // Provider failure or usage limits re-hold the queue.
-    const worktreeSetupUnresolved = worktreeSetupBlocksQueue(projection);
-    const heldRunsToRelease =
-      sentByUserFromClient &&
-      !options?.preserveQueueHold &&
-      startsOrQueuesRun &&
-      !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
-        : [];
-    const releasedAt = yield* DateTime.now;
-    for (const held of heldRunsToRelease) {
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "run.updated",
-        threadId: command.threadId,
-        runId: held.id,
-        providerInstanceId: held.providerInstanceId,
-        occurredAt: releasedAt,
-        payload: { ...held, queueHeld: false },
-      });
->>>>>>> upstream/main
     }
     if (shouldQueue) {
       if (pendingMergeBackTransfers.length > 0) {
@@ -11428,26 +11381,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
-<<<<<<< origin/main
         ...(place?.deliverNow === true ? { deliverNow: true as const } : {}),
         ...(place?.deliverNow === true && explicitSteer && queuedRunStop === undefined
           ? { explicitSteer: true as const }
-=======
-        ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
-        // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
-        ...(worktreeMissingRun !== undefined ||
-        // Released once a later run completes or the user sends a message.
-        queueBehindRun === limitedRun ||
-        stoppedFollowUp ||
-        steerFollowUpSource?.status === "cancelled" ||
-        (heldRunsToRelease.length === 0 &&
-          queueIsHeld &&
-          !skipsInheritedHold &&
-          // Send now released this message; the other messages' hold is not its own.
-          promotedRun?.queueHeld !== false &&
-          queuedRunStop?.skipsHeldQueue !== true)
-          ? { queueHeld: true }
->>>>>>> upstream/main
           : {}),
         ...(held ? { queueHeld: true } : {}),
         queuePosition: place?.queuePosition ?? ordinal,
@@ -16208,16 +16144,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return yield* unattendedRefusal;
     }
-<<<<<<< origin/main
     const { line } = yield* threadLine(projection).pipe(mapDispatchError(command));
     const messageIds = queuedRunsOfMessage(projection, queuedMessage).map(
       (run) => run.userMessageId,
     );
     // A steered command replaces the turn's task, so promoting one only moves it first.
     const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
-    const ensureHeldCanRelease = Effect.gen(function* () {
-      if (queuedRun.queueHeld !== true) return;
-=======
     const restartAttempt = command.restartForSkillAttemptId;
     const staleRestart = () =>
       new OrchestratorDispatchError({
@@ -16231,13 +16163,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         target === undefined ||
         !isLiveRun(target) ||
         queuedRun.queueHeld === true ||
-        (targetMessage !== undefined && isCompactionCommandMessage(targetMessage)))
+        (targetMessage !== undefined && isCompactCommand(targetMessage)))
     ) {
       return yield* staleRestart();
     }
-    const releaseHold = Effect.gen(function* () {
-      if (queuedRun.queueHeld !== true) return queuedRun;
->>>>>>> upstream/main
+    const ensureHeldCanRelease = Effect.gen(function* () {
+      if (queuedRun.queueHeld !== true) return;
       // Released first in line, a message that cannot start would keep the rest of the queue waiting.
       yield* ensureQueueProviderAvailable(
         command,
@@ -16316,29 +16247,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       target !== undefined &&
       target.providerThreadId !== askingSession.id;
     // The agent would decline this steer and queue it again, so it runs next like a command.
-<<<<<<< origin/main
-    if (isCommand || answerForAnotherSession || (yield* needsOwnTurn(target, queuedMessage))) {
-=======
-    const needsOwnTurn =
-      !isCommand && target !== undefined && isLiveRun(target)
-        ? yield* providerAdapters.get(target.providerInstanceId).pipe(
-            Effect.flatMap(
-              (adapter) =>
-                (target.providerThreadId === null
-                  ? undefined
-                  : adapter.needsOwnTurn?.({
-                      text: projectComposerContextForProvider({
-                        text: queuedMessage.text,
-                        records: queuedMessage.context?.records ?? [],
-                      }),
-                      providerThreadId: target.providerThreadId,
-                    })) ?? Effect.succeed(false),
-            ),
-            Effect.orElseSucceed(() => false),
-          )
-        : false;
-    if (isCommand || needsOwnTurn || answerForAnotherSession || restartAttempt !== undefined) {
->>>>>>> upstream/main
+    const requiresOwnTurn = !isCommand && (yield* needsOwnTurn(target, queuedMessage));
+    if (isCommand || requiresOwnTurn || answerForAnotherSession || restartAttempt !== undefined) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
@@ -16346,7 +16256,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queue = queuedRunsInDeliveryOrder(projection);
       if (restartAttempt !== undefined) {
         if (
-          !needsOwnTurn ||
+          !requiresOwnTurn ||
           answerForAnotherSession ||
           queue[0]?.id !== queuedRun.id ||
           (yield* stopReachedRun(command, command.threadId, command.targetRunId))
@@ -16377,7 +16287,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id));
-<<<<<<< origin/main
       const [firstPart] = messageIds;
       if (
         !stops &&
@@ -16385,11 +16294,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         firstPart !== undefined &&
         line.live.later[0] === firstPart
       ) {
-=======
-      const alreadyFirst =
-        queue.find((run) => !isAutomaticCompletionRun(projection, run))?.id === queuedRun.id;
-      if (!stops && alreadyFirst && queuedRun.queueHeld !== true) {
->>>>>>> upstream/main
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -20718,7 +20622,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       limitRecovery.resetAt === candidate.usageLimitResetAt
     )
       return true;
-    const arm = limitRecoveryCommand(
+    const arm = UsageLimitEarlyRetry.earlyLimitRecoveryCommand(
       candidate,
       settings.autoResumeLimitedThreads,
       DateTime.toEpochMillis(now),
@@ -21440,33 +21344,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
           if (latestRootProviderFailure(latest, turnItems)?.class === "usage_limit") {
             // Arming and settlement share this lock, including commits at the snapshot's timestamp.
-<<<<<<< origin/main
-            const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-            const now = yield* DateTime.now;
-            const recoveries = yield* projectionStore
-              .getLimitRecoveryCandidates({
-                threadId: thread.id,
-                now,
-                autoResume: settings.autoResumeLimitedThreads,
-                snooze: settings.snoozeLimitedThreads,
-                includePendingResumes: true,
-              })
-              .pipe(mapDispatchError(command));
-            const recovery = recoveries[0];
-            const arm =
-              recovery &&
-              UsageLimitEarlyRetry.earlyLimitRecoveryCommand(
-                recovery,
-                settings.autoResumeLimitedThreads,
-                DateTime.toEpochMillis(now),
-                settings.snoozeLimitedThreads,
-              );
-            const armed =
-              recovery?.limitRecovery?.autoResume &&
-              recovery.limitRecovery.runId === recovery.latestRunId &&
-              recovery.limitRecovery.resetAt === recovery.usageLimitResetAt;
-=======
->>>>>>> upstream/main
             if (
               yield* resumesAfterUsageLimit(thread.id, latest.id).pipe(mapDispatchError(command))
             ) {

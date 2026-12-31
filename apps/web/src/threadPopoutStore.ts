@@ -71,16 +71,11 @@ export function useWorkingThreadPopout(): ThreadPopout | undefined {
   return useThreadPopoutStore(workingThreadPopout);
 }
 
+/** `useWorkingThreadPopout` for code outside render. */
 export function workingThreadPopout(
   state = useThreadPopoutStore.getState(),
 ): ThreadPopout | undefined {
   return state.popouts.find((popout) => popout.key === state.workingKey);
-}
-
-/** `useWorkingThreadPopout` for code outside render. */
-export function workingThreadPopout(): ThreadPopout | undefined {
-  const { popouts, workingKey } = useThreadPopoutStore.getState();
-  return popouts.find((popout) => popout.key === workingKey);
 }
 
 let watchingMainWindowFocus = false;

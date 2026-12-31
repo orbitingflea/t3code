@@ -1101,7 +1101,6 @@ function defaultThreadCard(
             )}
           </View>
         )}
-<<<<<<< origin/main
         {(() => {
           const titleDimmed = card.fade || thread.titleRegeneration != null;
           const titleNode =
@@ -1109,7 +1108,6 @@ function defaultThreadCard(
               <Text
                 fontSize={16}
                 lineHeight={TITLE_LINE_HEIGHT}
-                fontWeight={card.recede ? "regular" : "medium"}
                 color={card.muteTitle ? tone.muted : tone.foreground}
                 numberOfLines={2}
                 layout={CARD_TITLE_LAYOUT}
@@ -1134,34 +1132,6 @@ function defaultThreadCard(
             </View>
           );
         })()}
-=======
-        {cardTitleParts === null ? (
-          <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            color={card.muteTitle ? tone.muted : tone.foreground}
-            numberOfLines={2}
-            layout={CARD_TITLE_LAYOUT}
-            style={
-              card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
-            }
-          >
-            {thread.title}
-          </Text>
-        ) : (
-          <View layout={FLEX_ONE_LAYOUT}>
-            <HighlightedTitle
-              parts={cardTitleParts}
-              color={card.muteTitle ? tone.muted : tone.foreground}
-              style={
-                card.fade || thread.titleRegeneration != null
-                  ? OPACITY_DIM_STYLE
-                  : OPACITY_FULL_STYLE
-              }
-            />
-          </View>
-        )}
->>>>>>> upstream/main
         <View layout={STATUS_CLUSTER_LAYOUT}>
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
@@ -1851,7 +1821,6 @@ function ThreadListRowView(props: ThreadRowData) {
           </>
         )}
         <View layout={FLEX_ONE_LAYOUT}>
-<<<<<<< origin/main
           {(() => {
             const slimDimmed = regenerating || folderCard?.fade === true;
             const slimTitleNode =
@@ -1859,7 +1828,6 @@ function ThreadListRowView(props: ThreadRowData) {
                 <Text
                   fontSize={16}
                   lineHeight={TITLE_LINE_HEIGHT}
-                  fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
                   color={
                     tone.status ??
                     (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
@@ -1888,30 +1856,6 @@ function ThreadListRowView(props: ThreadRowData) {
               </View>
             );
           })()}
-=======
-          {folderTitleParts === null ? (
-            <Text
-              fontSize={16}
-              lineHeight={TITLE_LINE_HEIGHT}
-              color={
-                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-              }
-              numberOfLines={1}
-              iosRenderer="core-text"
-              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-            >
-              {thread.title}
-            </Text>
-          ) : (
-            <HighlightedTitle
-              parts={folderTitleParts}
-              color={
-                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-              }
-              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-            />
-          )}
->>>>>>> upstream/main
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
               match={context.searchMatch}

@@ -73,28 +73,10 @@ export function TerminalOutputScreen() {
       `${draft}${separator}${formatComposerContextReference(record)} `,
       "append",
     );
-<<<<<<< origin/main
-    // Back to the thread (past ThreadTerminal when full-screen, or just this sheet from the inspector).
-    const state = navigation.getState();
-    const threadIndex = state.routes.findLastIndex((route) => {
-      if (route.name !== "Thread") return false;
-      const routeParams = route.params as DetailRoutes["Thread"] | undefined;
-      return (
-        routeParams?.environmentId === params.environmentId &&
-        routeParams?.threadId === params.threadId
-      );
-    });
-    if (threadIndex >= 0 && state.index > threadIndex) {
-      navigation.pop(state.index - threadIndex);
-    } else {
-      navigation.goBack();
-    }
-=======
     // Back to the thread, whose composer now holds the chip. Only a full-screen terminal is a route
     // of its own; the inspector's terminal is part of the thread.
     const overTerminalRoute = navigation.getState().routes.at(-2)?.name === "ThreadTerminal";
     navigation.pop(overTerminalRoute ? 2 : 1);
->>>>>>> upstream/main
   };
 
   return (

@@ -19,16 +19,9 @@ Open a file chip to preview. **Unlock** uses the password on your device. Save a
 
 ## Send while the agent is working
 
-Choose **Settings → Chat → Follow-up behavior → Queue** for the next turn or **Steer** to change the current one where supported. For the opposite action, press `Cmd/Ctrl+Enter` (add Shift if that's your send shortcut) or long-press Send on mobile.
+Choose **Settings → Chat → Follow-up behavior → Queue** for the next turn or **Steer** to change the current one where supported (if the turn cannot take it yet, such as during compaction, it waits and goes in ahead of queued messages; messages always arrive in send order, steered ahead of queued). For the opposite action, press `Cmd/Ctrl+Enter` (add Shift if that's your send shortcut) or long-press Send on mobile.
 
-<<<<<<< origin/main
-- **Queue**: Holds the message on the server for the next turn.
-- **Steer**: Injects the message into the running turn (when supported by the agent). If the turn cannot take it yet, for example while the agent compacts its context, the message waits and goes in by itself, before any queued message.
-
-Messages always reach the agent in the order you sent them, with steered messages ahead of queued ones.
-=======
-Find queued messages below the conversation or above the mobile composer. **Edit** preserves your draft. **Remove** cancels. **Send now** steers immediately, except for slash commands that must wait. On web and desktop, `Option/Alt+Up` at the start of the draft edits the newest queued message.
->>>>>>> upstream/main
+Find queued messages below the conversation or above the mobile composer. **Edit** preserves your draft. **Remove** cancels. **Send now** steers immediately behind waiting steered messages, except for slash commands that must wait (a spoken message sent in parts goes in whole). On web and desktop, `Option/Alt+Up` at the start of the draft edits the newest queued message.
 
 After a stop or restart, choose **Resume** in an empty composer to release paused messages. Mobile queues offline and resumes uploads on reconnect.
 
@@ -38,68 +31,7 @@ On web and desktop, `Cmd/Ctrl+S` stashes a draft after uploads finish. Press it 
 
 ## Edit an earlier prompt
 
-<<<<<<< origin/main
-## Read replies aloud
-
-Choose a speech provider in **Settings → Voice → Read aloud**, then use **Read aloud**
-beside a completed assistant reply. Select it again to stop playback. Leaving the
-thread stops it; on mobile, screens opened over the thread, such as a file preview, keep it
-reading. Code blocks are skipped by default.
-
-The paragraph and the word being read are highlighted, and the thread scrolls along until
-you scroll away. ElevenLabs reports when each word is spoken. For Grok TTS, OpenRouter and local
-models, the highlighted word is an estimate unless you download **Word timing** (about 200 MB) in
-**Settings → Voice → Read aloud**. With it, your environment lines the reply's words up with the
-audio, and reading picked up at a word starts right on it rather than at its sentence. Words not
-written in the Latin alphabet are still estimated.
-
-While a reply is read, a small player above the composer pauses, stops, and changes the speed,
-and brings you back to the word being read after you scroll away. Click or tap any word in the
-reply to continue reading from it. You can also select text in a reply and choose **Read from
-here**.
-
-System voices run on your device. Grok TTS, OpenRouter, and ElevenLabs send the reply text
-through your selected environment and use API billing. They share the API keys saved for dictation. Choose a model and
-voice, then use the preview to try it. For OpenRouter, you can choose **Sign in with OpenRouter**
-instead of pasting a key: OpenRouter creates a key for your environment after you approve it. If
-your environment isn't reachable over HTTPS or on this computer, OpenRouter shows a code to paste
-back into T3 Code instead.
-
-**Local model** reads replies on your selected environment, so the text never leaves it.
-Download a model once from the same settings page. After a T3 Code update, the first playback
-may need an internet connection to update the speech engine. It reuses your downloaded models.
-The list starts filtered to your language, so clear the filter to see every model.
-Kokoro (about 220 MB) is the default, with natural English voices plus Spanish, French, Hindi,
-Italian, and Portuguese. Qwen3-TTS 1.7B (about 2.8 GB) sounds the most natural and reads numbers
-and units best in ten languages, but needs a GPU and about 7 GB of memory; Qwen3-TTS 0.6B (about
-2 GB) is close behind and lighter. Tiny models such as Kale TTS, Piper, Kitten TTS Mini, and
-Pocket TTS stay fast without a GPU, while the largest need a GPU and several gigabytes of memory.
-Models with recorded voices imitate speakers from LibriTTS-R audiobook recordings. A few models
-are licensed for non-commercial use only, and their descriptions say so. Like dictation models,
-they reuse a copy already in the Hugging Face cache, and on web or desktop you can paste the path
-of a copy elsewhere and choose **Use existing**. Local models use the GPU through Metal on Apple silicon Macs and Vulkan on Windows
-and Linux, and run on macOS, Windows, and Linux with glibc 2.28 or newer.
-
-On mobile, **Background playback** allows speech to continue while the app is in the background.
-
-## Voice input
-
-Dictate into the composer with the microphone button or `mod+shift+d` (web and desktop). Audio stays on-device or goes only to an environment/provider you explicitly choose in **Settings → Voice**. See [Voice input](./voice-input.md) for setup, mobile dictation, and microphone priority.
-
-## Queued messages
-
-Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
-
-- **Send now**: Injects it into the running turn, behind steered messages that are still waiting (or moves a slash command to the front of the queue). A spoken message sent in parts goes in whole.
-- **Edit**: Opens the message and its attachments in the composer without losing your existing draft.
-- **Remove**: Cancels the queued message.
-
-If you stop the agent, the server restarts, or you use **Edit from here** on a turn that hit a usage limit, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
-
-If a restart interrupts `/compact` and [**Continue threads after restarts**](./updating.md#continue-threads-after-restarts) is on, T3 Code retries the compaction. Once it succeeds, messages that were waiting for it send in order. Messages you had already paused stay paused.
-=======
 Choose **Edit from here** on web or desktop. **Revert and keep changes** rewinds the conversation and preserves files. **Revert files too** restores the checkpoint, **discarding your own later edits**. It requires an unshared worktree. Rewind needs provider support and can't undo external actions.
->>>>>>> upstream/main
 
 ## Commands and skills
 

@@ -497,28 +497,16 @@ const layerBase: Layer.Layer<
         .getThread(threadId)
         .pipe(Effect.map((thread) => thread.lineage.relationshipToParent === "subagent")),
     );
-<<<<<<< origin/main
-    const publishCommittedEvents = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
-      eventStore.publishCommitted(events).pipe(Effect.andThen(publishLiveEvents(events)));
-=======
     const linkStreamingText = makeStreamingTextLinker();
-    // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
-    const publishStoredEvents = (
-      events: ReadonlyArray<OrchestrationV2StoredEvent>,
-      outcomes: ReadonlyArray<RunOutcome>,
-    ) =>
-      runOutcomes.record(outcomes).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            // Links hold on to text, so a thread nobody is subscribed to gets none.
-            for (const { event } of events)
-              if (threadChannelCounts.has(event.threadId)) linkStreamingText(event);
-          }),
-        ),
+    const publishCommittedEvents = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
+      Effect.sync(() => {
+        // Links hold on to text, so a thread nobody is subscribed to gets none.
+        for (const { event } of events)
+          if (threadChannelCounts.has(event.threadId)) linkStreamingText(event);
+      }).pipe(
         Effect.andThen(eventStore.publishCommitted(events)),
         Effect.andThen(publishLiveEvents(events)),
       );
->>>>>>> upstream/main
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);

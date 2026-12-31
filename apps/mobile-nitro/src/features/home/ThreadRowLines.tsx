@@ -268,10 +268,10 @@ export function renderThreadRowToken(
             style={content.titleDimmed || fade ? FADE_STYLE : undefined}
           />
         ) : (
+          // One weight in every state: a heavier selected or unread title can wrap and resize the row.
           <Text
             fontSize={16}
             lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight={content.recede === true ? "regular" : "medium"}
             color={content.titleColor ?? foreground}
             numberOfLines={token.form === "truncate" ? 1 : 2}
             ellipsizeMode="tail"
@@ -283,25 +283,10 @@ export function renderThreadRowToken(
         );
       if (!content.titlePrefix) return titleNode;
       return (
-<<<<<<< origin/main
         <View layout={TITLE_PREFIX_ROW_LAYOUT}>
           {content.titlePrefix}
           <View layout={TITLE_PREFIX_TEXT_LAYOUT}>{titleNode}</View>
         </View>
-=======
-        // One weight in every state: a heavier selected or unread title can wrap and resize the row.
-        <Text
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
-          color={content.titleColor ?? foreground}
-          numberOfLines={token.form === "truncate" ? 1 : 2}
-          ellipsizeMode="tail"
-          {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
-          style={content.titleDimmed || fade ? FADE_STYLE : undefined}
-        >
-          {content.title}
-        </Text>
->>>>>>> upstream/main
       );
     }
     case "projectIcon":

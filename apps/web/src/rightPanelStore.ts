@@ -257,12 +257,8 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     relativePath: string,
     line?: number,
-<<<<<<< origin/main
     options?: FileTabMode | OpenFileOptions,
-=======
-    tabMode?: FileTabMode,
     dialogRequestId?: number,
->>>>>>> upstream/main
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
   /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
@@ -1414,11 +1410,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-<<<<<<< origin/main
-      openFile: (ref, requestedPath, line, options = "kept") =>
-=======
-      openFile: (ref, requestedPath, line, tabMode = "kept", dialogRequestId) =>
->>>>>>> upstream/main
+      openFile: (ref, requestedPath, line, options = "kept", dialogRequestId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {

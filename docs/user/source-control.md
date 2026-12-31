@@ -41,7 +41,7 @@ Choose **Add Project** to select a host or paste a Git URL. **New project** init
 
 ## Review turn changes
 
-On web or desktop open **Diff** in the right panel. In the source picker choose **Latest turn** or **Turn** and a number. Select lines and leave comments, then send the collected feedback from the composer. These comments go to the agent.
+On web or desktop open **Diff** in the right panel (if it is not listed, as in the desktop app by default, show it in **Settings → Right panel**). In the source picker choose **Latest turn** or **Turn** and a number. Select lines and leave comments, then send the collected feedback from the composer. These comments go to the agent.
 
 - **Uncommitted** shows working changes. **Changes** compares against the base branch. **Commits** lists up to 100 recent local commits. Use the repository picker for [multi-repo projects](./multi-repo-projects.md).
 - Search loaded files with `Cmd/Ctrl+F`. Change layout, colors or whitespace handling in **Settings → Diffs & pull requests**.
@@ -49,33 +49,14 @@ On web or desktop open **Diff** in the right panel. In the source picker choose 
 
 ## Create, review, and merge pull requests
 
-<<<<<<< origin/main
-- **Create**: Commit, push, and open PRs from a thread's [Git actions](#show-git-actions). Configure AI-generated commit/PR writing style in **Settings → Source control & issues → Commits & pull requests** (**Repository conventions** or **Custom instructions**).
-- **Review**: Choose **Open pull requests** in the command palette, or **Pull requests** in the sidebar utility row (if it is not shown, as in the desktop app by default, show it in **Settings → General → Sidebar**), to inspect diffs, comments, checks, commits, and request reviewers. Draft line comments stay local until submitted. If new commits are pushed while you review, click **Load new commits** before merging or submitting.
-- **Saved views**: Save and update filter/sort setups under **Views → Save current view** (stored per device).
-- **Mark files viewed**: Check off files in the **Code** tab to collapse them (reopens as **Changed** on new pushes). Syncs natively with GitHub; stored on your T3 Code server for other hosts.
-- **Mobile**: Open **Pull requests** across environments (cached lists, details, guides, and diffs stay readable offline). Tap **Work on PR** to start a worktree thread on the PR's branch.
-- **Quick actions & options**:
-  - Enable **Remove agent credits when merging** in **Settings → Source control & issues** to strip recognized agent co-author/generated-by trailers on GitHub merge/squash commits (keeps human co-authors).
-  - Hold `Shift` in the GitHub PR list (web/desktop) to drag-close multiple PRs (`Esc` cancels).
-  - GitHub, GitLab, Azure DevOps, and Bitbucket Data Center support auto-merge; GitHub also supports approving fork workflows and opening revert PRs.
-  - Azure DevOps comments must be edited on the host site; Bitbucket Cloud cannot reopen declined PRs.
-=======
-Use **Git actions** to commit, push and open a PR. In **Pull requests**, draft comments stay local until submitted. **Load new commits** before submitting or merging if the branch changed. On mobile choose **Work on PR** to start a worktree on that branch.
->>>>>>> upstream/main
+Use **Git actions** to commit, push and open a PR. In **Pull requests** (choose **Open pull requests** in the command palette, or show **Pull requests** in **Settings → General → Sidebar**), draft comments stay local until submitted. **Load new commits** before submitting or merging if the branch changed. On mobile choose **Work on PR** to start a worktree on that branch.
 
 - Enable **Settings → Source control & issues → Review guides**, then **Guide → Write guide** for a Claude or Codex walkthrough. Use **Rewrite guide** after pushes.
 - To route PRs through another machine signed into the same account, enable **Settings → Environments → Pull request sharing** (**Pull request routing** on mobile) on both. Grant **Read and act** only to machines you control.
 
 ## Linked pull requests and watching
 
-<<<<<<< origin/main
-Threads can link multiple PRs (even across repos on the same host). Creating a PR via Git actions, `gh pr create`, `glab mr create`, or an agent's `link_pull_request` links it automatically; manage links from **Linked items** in the right panel (if it is not listed, as in the desktop app by default, show it in **Settings → Right panel**) or the command palette.
-For a custom review URL, give the agent the full URL, repository path, and numeric review ID.
-Without a supported hosting integration, the link is saved but its status cannot be tracked.
-=======
-Manage PRs in **Linked items**. Ask the parent agent to watch a PR or toggle the eye in thread details. Required checks passing, failures, approval requests, reviews, comments, conflicts and merge or closure can wake the agent. Toggle off to stop watching without stopping the thread.
->>>>>>> upstream/main
+Manage PRs in **Linked items** (if it is not listed in the right panel, show it in **Settings → Right panel** or run **Show linked items**). Ask the parent agent to watch a PR or toggle the eye in thread details. Required checks passing, failures, approval requests, reviews, comments, conflicts and merge or closure can wake the agent. Toggle off to stop watching without stopping the thread.
 
 Watching also ends on merge, close, Stop, settlement, archive, ten consecutive comment-only wakes or eight consecutive read failures. Unsupported hosts can save links without tracking status.
 
@@ -85,19 +66,10 @@ Watching also ends on merge, close, Stop, settlement, archive, ten consecutive c
 
 ## Issues
 
-<<<<<<< origin/main
-Choose **Open issues** in the command palette, or **Issues** in the sidebar utility row when it is shown (**Settings → General → Sidebar**), to browse, filter, search, save views, comment, edit, and transition issues across GitHub, GitLab, Azure DevOps, Forgejo, Linear, and Jira Cloud.
-
-- **Linear**: Connect an API key in **Settings → Source control & issues** and bind one or more teams per project (supports multiple Linear accounts). Agents file new issues in the first bound team unless another is named. An issue linked by its full URL needs no binding: any thread, No project threads included, can open and change an issue from a connected workspace, as far as your Linear account allows.
-- **Jira Cloud**: Connect your site (`yourteam.atlassian.net`), account email, and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens) in **Settings → Source control & issues**, then bind Jira projects (supports multiple Jira sites and accounts). Issues move along their workflow's transitions; reactions and linked pull requests are not available, and new issues are filed as a Task. On a Jira Service Management issue, a comment is an **Internal note** the customer never sees unless you switch it to **Reply to customer** before sending.
-- **Link to threads**: Click **Link to this thread** on an issue beside a thread (or let agents call `link_issue`) to track it in **Linked items** (if it is not listed in the right panel, as in the desktop app by default, show it in **Settings → Right panel**, or run **Show linked items** in the command palette).
-- Remote issue writes require the `source-control:write` scope.
-=======
 Choose **Open issues** in the command palette and **Link to this thread** to track one. Remote writes require `source-control:write`. In **Settings → Source control & issues** connect:
 
 - **Linear** with an API key and project teams. New issues default to the first team. Full URLs can reach other issues your account can access.
 - **Jira Cloud** with site, email and [API token](https://id.atlassian.com/manage-profile/security/api-tokens), then bind projects. Service Management comments default to **Internal note**. Choose **Reply to customer** for a public reply.
->>>>>>> upstream/main
 
 ## Troubleshooting
 

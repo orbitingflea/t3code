@@ -2381,18 +2381,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
-<<<<<<< origin/main
     titlePrefix,
-    titleClassName: cn(
-      "text-base",
-      !recede && "font-t3-medium",
-      titleColor,
-      isRegeneratingTitle && "opacity-55",
-    ),
-=======
     // One weight in every state: a heavier selected or unread title can wrap and resize the row.
     titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
->>>>>>> upstream/main
     project: props.project,
     projectDisplayName: props.projectDisplayName,
     projectIconFallbacks,

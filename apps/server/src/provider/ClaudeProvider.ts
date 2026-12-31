@@ -604,12 +604,8 @@ const probeClaudeCapabilities = (
   claudeSettings: ClaudeSettings,
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
-<<<<<<< origin/main
   includeStatus: boolean | "usageOnly" | "settingsOnly" = true,
-=======
-  includeStatus: boolean | "usageOnly" = true,
   launchSettings?: Effect.Success<ReturnType<typeof readClaudeLaunchArgProbeSettings>>,
->>>>>>> upstream/main
 ) => {
   const includeUsage = includeStatus === true || includeStatus === "usageOnly";
   const includeSettings = includeStatus === true || includeStatus === "settingsOnly";

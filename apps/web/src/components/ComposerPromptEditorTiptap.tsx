@@ -81,6 +81,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import {
   ComposerImeCompositionExtension,
   finalizeComposerImeComposition,
+  isComposerImeComposing,
   shouldDeferComposerImeControlledSync,
   shouldDeferComposerImeSync,
   shouldIgnoreKeyDownDuringIme,
@@ -1887,7 +1888,7 @@ function ComposerPromptEditorTiptapInner(
               event.inputType === "insertText" &&
               data?.includes("\n") &&
               /\S/.test(data) &&
-              !view.composing
+              !isComposerImeComposing(view)
             ) {
               const { ownerDocument } = view.dom;
               let replayed = false;

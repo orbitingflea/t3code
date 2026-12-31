@@ -744,8 +744,10 @@ export function createAcpPromptDeliveryController<
           args.sessionId,
         );
         const rawPendingBackgroundTasks =
-          args.context.input.providerThread.pendingBackgroundTasks ??
-          previousProviderThread?.pendingBackgroundTasks;
+          previousProviderThread === undefined
+            ? args.context.input.providerThread.pendingBackgroundTasks
+            : (previousProviderThread.pendingBackgroundTasks ??
+              (args.context.input.providerThread.pendingBackgroundTasks && []));
         const knownPendingBackgroundTasks = rawPendingBackgroundTasks?.filter(
           (task) => task.awaited !== true || args.runningAwaitedTaskIds.has(task.taskId),
         );

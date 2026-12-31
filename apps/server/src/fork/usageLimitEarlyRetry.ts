@@ -31,13 +31,14 @@ export function nextThreadRetry(thread: LimitedThread) {
   if (
     recovery?.autoResume !== true ||
     recovery.runId !== thread.latestRunId ||
-    recovery.resetAt !== thread.usageLimitResetAt
+    recovery.resetAt !== thread.usageLimitResetAt ||
+    (recovery.explicitResume === undefined && thread.lineage.workflowStep)
   ) {
     return { atMs: Infinity, kind: "limit-resume" as const };
   }
   const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
   const base =
-    thread.refusedContinuationBackoff === true
+    thread.refusedContinuationBackoff === true || thread.lineage.workflowStep
       ? { atMs: resetMs, kind: "limit-resume" }
       : nextRetry(
           thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
@@ -75,6 +76,9 @@ export function earlyLimitRecoveryCommand(
         (recovery.runId === thread.latestRunId ||
           thread.latestRunMessageId?.startsWith("limit-retry:") === true));
     return limitRecoveryCommand(thread, resume, nowMs, snooze);
+  }
+  if (recovery.autoResume && recovery.explicitResume === undefined && thread.lineage.workflowStep) {
+    return limitRecoveryCommand(thread, autoResume, nowMs, snooze);
   }
   const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
   if (!Number.isFinite(resetMs)) return null;

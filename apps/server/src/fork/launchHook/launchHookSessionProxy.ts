@@ -307,6 +307,7 @@ function matchesLease(
 type UnforwardedMember =
   | "subscribeEvents"
   | "isUsageLoginCurrent"
+  | "usageLoginForEvent"
   | "isRolloverSafe"
   | "prepareCompaction"
   | "applyPreparedCompaction"
@@ -1908,6 +1909,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       reportsLaunchNoticeReads: supported.reportsLaunchNoticeReads,
       closeSessionOnStop: supported.closeSessionOnStop,
       holdsTurnForBackgroundWait: supported.holdsTurnForBackgroundWait,
+      backgroundWaitTimeoutMs: supported.backgroundWaitTimeoutMs,
       prefersMessageReferences: supported.prefersMessageReferences,
       events,
       hasPendingBackgroundWork: Effect.gen(function* () {

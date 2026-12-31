@@ -148,7 +148,6 @@ export function GeneralScreen() {
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
       </GroupedSection>
-<<<<<<< origin/main
       {(targets.length > 1 || preferences.defaultEnvironmentId !== null) && (
         <GroupedSection title={m(msg("Default environment"))}>
           <ChoiceRow
@@ -169,13 +168,6 @@ export function GeneralScreen() {
         </GroupedSection>
       )}
       <GroupedSection footer={AUTO_HIDE_COPY.boringSidebarDescription}>
-=======
-      <GroupedSection
-        footer={m(
-          msg`Organize threads into project folders, similar to ${{ claudeCode: "Claude Code" }} and ${{ codex: "Codex" }}.`,
-        )}
-      >
->>>>>>> upstream/main
         <ToggleRow
           title={m(msg("Boring sidebar (group by project)"))}
           value={preferences.boringSidebarEnabled}

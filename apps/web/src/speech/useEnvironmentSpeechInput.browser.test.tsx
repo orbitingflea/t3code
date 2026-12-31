@@ -329,12 +329,9 @@ function Probe(props: {
   readonly persistent?: boolean;
   readonly attachStoredAudio?: VoiceInputPersistentDraft["attachStoredAudio"];
   readonly acceptsAudio?: boolean;
-<<<<<<< origin/main
   readonly attachAudioOnCancel?: boolean;
   readonly retryFailedAudio?: boolean;
-=======
   readonly disabled?: boolean;
->>>>>>> upstream/main
 }) {
   const value = useEnvironmentSpeechInput({
     attachAudioOnCancel: props.attachAudioOnCancel,

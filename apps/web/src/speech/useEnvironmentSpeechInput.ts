@@ -263,21 +263,14 @@ export function useVoiceTranscriptionDestination() {
     grantId: grant?.id ?? null,
     label: device
       ? APPLE_SPEECH_LABEL
-<<<<<<< origin/main
       : serverModel && environmentLabel !== null
         ? SERVER_MODEL_DICTATION_COPY.viaEnvironment(environmentLabel)
         : provider && environmentLabel !== null
           ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`
           : environmentLabel,
     prepared: supported && canDictate && (!serverModel || canRead) ? connection : null,
-=======
-      : provider && environmentLabel !== null
-        ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`
-        : environmentLabel,
-    prepared: supported && canDictate ? connection : null,
     // Names the chosen environment while it is out of reach.
     ...(disconnected && environmentLabel !== null ? { disconnectedLabel: environmentLabel } : {}),
->>>>>>> upstream/main
   };
 }
 
@@ -731,7 +724,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         },
       });
       return;
-<<<<<<< origin/main
+    }
+    if (latestRef.current.input.disabled) return;
     const retryingRecording =
       rawAudio &&
       owns &&
@@ -741,10 +735,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       await session.start(createTarget());
       return;
     }
-=======
-    }
-    if (latestRef.current.input.disabled) return;
->>>>>>> upstream/main
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
     if (rawAudio) {
       if (destinationSession) await destinationSession.start(createTarget());

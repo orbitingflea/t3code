@@ -3,6 +3,7 @@ import type {
   DetailRoutes,
   ServerSettingsPage,
   SettingsRoutes,
+  SystemRoutes,
   UsageRoutes,
 } from "../../routes.ts";
 
@@ -98,11 +99,12 @@ const SETTINGS_ROUTE_ROW_ID: Readonly<
   OverflowPullRequests: "overflow-pullRequests",
   OverflowIssues: "overflow-issues",
   OverflowUsage: "overflow-usage",
+  OverflowSystem: "overflow-system",
 };
 
 /** Non-Settings routes opened inside `SettingsTab` when their primary tab is in overflow. */
 const OVERFLOW_DETAIL_ROW_ID: Readonly<
-  Partial<Record<keyof DetailRoutes | keyof UsageRoutes, string>>
+  Partial<Record<keyof DetailRoutes | keyof UsageRoutes | keyof SystemRoutes, string>>
 > = {
   Thread: "overflow-threads",
   NewChat: "overflow-threads",
@@ -116,6 +118,7 @@ const OVERFLOW_DETAIL_ROW_ID: Readonly<
   Issue: "overflow-issues",
   UsageAccount: "overflow-usage",
   Wrapped: "overflow-usage",
+  SystemProcessTree: "overflow-system",
 };
 
 export function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | null {

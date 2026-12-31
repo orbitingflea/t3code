@@ -13748,28 +13748,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const runningAwaitedTaskIds = new Set(
               (yield* pendingDetachedAwaitedTasks(requestedSessionId)).map((task) => task.taskId),
             );
-<<<<<<< origin/main
             yield* Ref.set(interruptedToolCallIds, null);
             yield* promptDelivery.commitStartedTurn({
               context,
               sessionId: requestedSessionId,
-=======
-            const knownPendingBackgroundTasks = (yield* knownBackgroundTasks(
-              requestedSessionId,
-              turnInput.providerThread,
-            ))?.filter((task) => task.awaited !== true || runningAwaitedTaskIds.has(task.taskId));
-            // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
-            const goal =
-              goalCommand?.type === "set"
-                ? { objective: goalCommand.objective, status: "active" as const }
-                : previousProviderThread !== undefined
-                  ? previousProviderThread.goal
-                  : isContinuationTurn || turnInput.restartContinuationOfRunId !== undefined
-                    ? turnInput.providerThread.goal
-                    : null;
-            const activeProviderThread: OrchestrationV2ProviderThread = {
-              ...resolvedProviderThread,
->>>>>>> upstream/main
               providerSessionId: input.providerSessionId,
               startedAt,
               goalCommand,

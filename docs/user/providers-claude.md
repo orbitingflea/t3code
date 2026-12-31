@@ -19,26 +19,7 @@ Add a second Claude instance with **Add provider** in **Settings → Providers**
 
 ## Compact long conversations
 
-<<<<<<< origin/main
-- **Auto-compact threshold**: Set **Auto-compact after** (`100000`–`1000000` tokens) in the Claude instance settings to trigger summarization earlier without changing the model's context window.
-- **Background compaction** in **Settings → Labs** lets T3 prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction. While a server the agent started is running, such as a dev server or a database, Claude compacts the conversation in place, because switching to the copy would stop that server.
-- **Manual compaction**: Send `/compact` in chat.
-- **Idle compaction**: Configure **Settings → Providers → Advanced → Compact idle threads** for large threads (overridable per instance):
-  - **When you return** (default): Shows a **Compact** chip next to Send once Claude's prompt cache expires (~1 hour on subscriptions, 5 min on API/Bedrock/Vertex). Click it to switch to **Keep** if you want full history.
-  - **Before the cache expires (beta)**: Automatically sends `/compact` shortly before the cache expires while history is still cached (falls back to **When you return** if missed). **Cache expiry tokens** under the choice sets the minimum thread size (200,000 by default).
-  - **Compact when idle**: Does the same as **Before the cache expires (beta)**, and also compacts a thread at 400,000 tokens or more 15 minutes after the last message from you or a bot, or the last answer to a question or approval. Whichever compaction is due first runs, and the idle one can still run after the cache window is missed. A server restart drops a pending wait. If the idle wait ends while the thread is working, it compacts when that turn completes, only if it still has enough tokens and no background work pending. **Idle tokens** and **Idle minutes** under the choice change these values. A Claude provider set to its own mode does not compact when idle.
-  - **Never**: Disables idle compaction prompts.
-  - **Scheduled tasks**: After a task continues a thread, T3 Code sends `/compact` right away when the next scheduled run in the same conversation comes after the cache expires. Runs started by a webhook do not trigger this. **Never** turns this off.
-
-## Steering, usage limits, and tasks
-
-- **Steering**: When you steer, T3 immediately asks Claude to move eligible shell commands and subagents to the background. Claude can then read your message while the work continues. The thread keeps waiting for the moved work. Other tools may need to finish first. If Claude exits or drops the message, T3 queues it for the next turn.
-- **Usage limits**: Mid-turn limit hits display the window and reset time; Claude holds the turn until reset, or you can stop and resume later.
-- **Task lists**: Add `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the instance's **Environment variables** to show Claude's task list progress in web and desktop threads.
-- **Auto mode**: Uses Claude Code's native auto mode (disabled if `disableAutoMode` is set in Claude's managed, user, or project settings). See [Permission modes](./permission-modes.md).
-=======
-Send `/compact` or set **Auto-compact after** on the instance. For threads over 200k tokens use **Settings → Providers → Advanced → Compact idle threads**. Choose **Keep** at send time for full history, or **Never** to disable idle and scheduled compaction. **Settings → Labs → Background compaction** can use tokens even for unused summaries. Set `"precomputeCompactionEnabled": false` in Claude settings to skip them.
->>>>>>> upstream/main
+Send `/compact` or set **Auto-compact after** on the instance. For large threads use **Settings → Providers → Advanced → Compact idle threads** (**When you return**, **Before the cache expires (beta)** with configurable **Cache expiry tokens**, **Compact when idle** after configurable **Idle tokens** / **Idle minutes**, or **Never**). Choose **Keep** at send time for full history, or **Never** to disable idle and scheduled compaction. **Settings → Labs → Background compaction** can use tokens even for unused summaries. Set `"precomputeCompactionEnabled": false` in Claude settings to skip them.
 
 ## Skills and MCP sign-in
 

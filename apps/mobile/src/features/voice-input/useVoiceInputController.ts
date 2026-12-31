@@ -172,14 +172,10 @@ export function useVoiceInputController(input: {
   const isBusy = voiceInputBlocksSubmission(state);
   const sendPending =
     global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
-<<<<<<< origin/main
-  const isAvailable = isBusy || ((global.isAvailable || startMode.rawAudio) && !global.isBusy);
-=======
   const isAvailable =
     isBusy ||
-    ((global.isAvailable || disconnectedDestination !== null || !!input.recordingHandler) &&
+    ((global.isAvailable || disconnectedDestination !== null || startMode.rawAudio) &&
       !global.isBusy);
->>>>>>> upstream/main
   const micVisible =
     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);

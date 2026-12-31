@@ -48,15 +48,11 @@ import {
   toolGroupSummaryKind,
   type ToolGroupSummaryKind,
   type ViewedImage,
-<<<<<<< origin/main
   workEntriesViewedImages,
   workEntryCommandDescription,
   workEntryFileAction,
   workEntryFileLabel,
-=======
-  liveThoughtLine,
   collapseWorkEntryWhitespace,
->>>>>>> upstream/main
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
 } from "@t3tools/client-runtime/work-log/presentation";

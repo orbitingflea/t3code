@@ -1,16 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-<<<<<<< origin/main
-import { RunId } from "@t3tools/contracts/baseSchemas";
-import * as Exit from "effect/Exit";
-=======
 import { CommandId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   SKILL_REQUIRES_NEW_TURN_CODE,
   OrchestrationV2DispatchCommandError,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
->>>>>>> upstream/main
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
@@ -362,7 +357,9 @@ it("shows an error toast when removing a queued message fails", async () => {
       },
     ],
   };
-  state.commandResult = Exit.fail({ _tag: "Forbidden", message: "Permission denied" });
+  state.command.mockResolvedValue(
+    AsyncResult.failure(Cause.fail({ _tag: "Forbidden", message: "Permission denied" })),
+  );
   await using _screen = await renderQueue();
   using toast = vi.spyOn(toastManager, "add");
 

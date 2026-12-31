@@ -28,6 +28,8 @@ interface CodeReadingPosition {
 interface CodePersistedPosition {
   readonly position: CodeReadingPosition | null;
   readonly handledRevealKey: string | null;
+  /** In-memory only: tracks dialog-to-panel handoff for a specific reveal request ID. */
+  readonly handledRequestId?: number | null;
 }
 
 interface StoredEntry {
@@ -412,12 +414,49 @@ export function restoreCodeScroll(
   const saved = codeScrollPositions.get(positionKey);
   const revealKey = codeRevealKey(revealLine, revealRequestId);
   const requestId =
-    revealKey !== null && saved?.handledRevealKey === revealKey ? revealRequestId : null;
+    saved?.handledRequestId === revealRequestId ||
+    (revealKey !== null && saved?.handledRevealKey === revealKey)
+      ? revealRequestId
+      : null;
   return {
     handledRequestId: requestId,
     latestRequestId: requestId,
     position: saved?.position ?? null,
   };
+}
+
+/** Reads a code scroll position saved for a specific reveal request ID (such as dialog-to-panel handoff). */
+export function readCodeScrollForRequest(
+  positionKey: string | null,
+  revealLine: number | null,
+  revealRequestId: number,
+):
+  | { readonly position: CodeReadingPosition | null; readonly handledRequestId: number | null }
+  | undefined {
+  const saved = codeScrollPositions.get(positionKey);
+  if (saved === undefined) return undefined;
+  const revealKey = codeRevealKey(revealLine, revealRequestId);
+  const matched =
+    saved.handledRequestId === revealRequestId ||
+    (revealKey !== null && saved.handledRevealKey === revealKey);
+  return {
+    position: saved.position,
+    handledRequestId: matched ? revealRequestId : null,
+  };
+}
+
+/** Saves the code view's reading position immediately before closing a dialog so a panel can pick it up. */
+export function saveCodeScrollBeforeClose(
+  positionKey: string | null,
+  position: CodeReadingPosition | null,
+  revealLine: number | null,
+  revealRequestId: number,
+): void {
+  codeScrollPositions.set(positionKey, {
+    position,
+    handledRevealKey: codeRevealKey(revealLine, revealRequestId),
+    handledRequestId: revealRequestId,
+  });
 }
 
 const pendingCodeRestores = new WeakMap<CodeScrollState, CodeReadingPosition>();

@@ -27,17 +27,9 @@ import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-<<<<<<< origin/main
-=======
 import {
   dictationEnabledAtom,
   disconnectedVoiceDestinationAtom,
-  getNativeVoice,
-  voiceRouteAtom,
-} from "../../state/voice.ts";
->>>>>>> upstream/main
-import {
-  dictationEnabledAtom,
   getNativeVoice,
   voiceGrantAtom,
   voiceRouteAtom,

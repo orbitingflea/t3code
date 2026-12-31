@@ -1032,13 +1032,10 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
-<<<<<<< origin/main
   "!apps/desktop/prod-resources/safari-extension",
   "!apps/desktop/prod-resources/safari-extension/**/*",
-=======
   "!apps/desktop/prod-resources/mac-modifier-pair",
   "!apps/desktop/prod-resources/mac-modifier-pair/**/*",
->>>>>>> upstream/main
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1179,14 +1176,12 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
-<<<<<<< origin/main
 // Mac extraFiles land in Contents/, so the extension reaches Contents/PlugIns before signing.
 export const MAC_SAFARI_EXTENSION_EXTRA_FILES = [
   { from: "apps/desktop/prod-resources/safari-extension", to: "PlugIns" },
-=======
+] as const;
 const MAC_MODIFIER_PAIR_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/mac-modifier-pair", to: "mac-modifier-pair" },
->>>>>>> upstream/main
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -2693,19 +2688,12 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   );
 });
 
-<<<<<<< origin/main
 export const stageSafariExtension = Effect.fn("stageSafariExtension")(function* (input: {
-=======
-const stageMacModifierPair = Effect.fn("stageMacModifierPair")(function* (input: {
->>>>>>> upstream/main
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
   readonly platform: typeof BuildPlatform.Type;
   readonly arch: typeof BuildArch.Type;
-<<<<<<< origin/main
   readonly version: string;
-=======
->>>>>>> upstream/main
   readonly verbose: boolean;
 }) {
   if (input.platform !== "mac") return;
@@ -2714,7 +2702,6 @@ const stageMacModifierPair = Effect.fn("stageMacModifierPair")(function* (input:
     ChildProcess.make(
       "node",
       [
-<<<<<<< origin/main
         path.join(input.repoRoot, "apps/desktop/scripts/build-safari-extension.mjs"),
         "--arch",
         input.arch,
@@ -2729,7 +2716,22 @@ const stageMacModifierPair = Effect.fn("stageMacModifierPair")(function* (input:
       { cwd: input.repoRoot },
     ),
     { label: "build macOS Safari extension", verbose: input.verbose },
-=======
+  );
+});
+
+const stageMacModifierPair = Effect.fn("stageMacModifierPair")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac") return;
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
         path.join(input.repoRoot, "apps/desktop/scripts/build-mac-modifier-pair.ts"),
         "--arch",
         input.arch,
@@ -2739,7 +2741,6 @@ const stageMacModifierPair = Effect.fn("stageMacModifierPair")(function* (input:
       { cwd: input.repoRoot },
     ),
     { label: "build macOS modifier-pair helper", verbose: input.verbose },
->>>>>>> upstream/main
   );
 });
 
@@ -4436,19 +4437,19 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
-<<<<<<< origin/main
   yield* stageSafariExtension({
-=======
-  yield* stageMacModifierPair({
->>>>>>> upstream/main
     repoRoot,
     stageResourcesDir,
     platform: options.platform,
     arch: options.arch,
-<<<<<<< origin/main
     version: appVersion,
-=======
->>>>>>> upstream/main
+    verbose: options.verbose,
+  });
+  yield* stageMacModifierPair({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
     verbose: options.verbose,
   });
 

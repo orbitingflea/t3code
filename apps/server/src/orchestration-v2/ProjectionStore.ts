@@ -7774,17 +7774,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const continuationWithoutReset = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;
-<<<<<<< origin/main
-    const nonEarlyRefusedSourceOf = (alias: string, from: string) => {
-=======
     const carriesRecovery = sql`(
-      ${refusedContinuation}
+      ${continuationWithoutReset}
       AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
       AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
     )`;
     // The refused continuation `from` retried, when it was one too; mirrors usageLimitRecoveryResetAt.
-    const refusedSourceOf = (alias: string, from: string) => {
->>>>>>> upstream/main
+    const nonEarlyRefusedSourceOf = (alias: string, from: string) => {
       const run = sql.literal(alias);
       return sql`LEFT JOIN orchestration_v2_projection_runs ${run}
         ON ${run}.run_id = json_extract(${sql.literal(from)}.payload_json, '$.usageLimitContinuationOfRunId')
@@ -7990,8 +7986,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
                 AND (
-<<<<<<< origin/main
-                  ${booleanInt(options.autoResume)}
+                  -- The workflow owns its retries unless the user already chose to resume this run.
+                  (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
                   OR (${booleanInt(options.snooze)} AND (
                     julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
                     OR ${continuationWithoutReset}
@@ -8001,20 +7997,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND json_extract(r.payload_json, '$.userMessageId') LIKE 'limit-retry:%'
                   )
                   -- A per-thread resume of the run a refused continuation retries carries over.
-                  OR (
-                    ${continuationWithoutReset}
-                    AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
-                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                  )
-=======
-                  -- The workflow owns its retries unless the user already chose to resume this run.
-                  (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
-                  -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (${carriesRecovery} AND (
                     json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${mayBeExplicitResume}
                   ))
->>>>>>> upstream/main
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND ((${carriesRecovery} AND ${mayBeExplicitResume}) OR NOT EXISTS (

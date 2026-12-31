@@ -237,17 +237,14 @@ import {
 import { ComposerDictationLevelPill, ComposerSpeechNotice } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import {
-<<<<<<< origin/main
   type AssistantCitationOccurrence,
   assistantCitationRecordingOffset,
 } from "./assistantCitationCommentDismissal";
-import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
-=======
+import {
   resolveChatShortcutCommand,
   shortcutLabelForCommand,
   type ShortcutMatchContext,
 } from "../../keybindings";
->>>>>>> upstream/main
 import {
   type TerminalContextDraft,
   type TerminalContextSelection,
@@ -2852,7 +2849,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const showMic = Boolean(speechInput.available || speechDownload || speechInput.busyElsewhere);
   const speechNotice =
     showMic || speechInput.state.phase === "error" ? (
-<<<<<<< origin/main
       <ComposerSpeechNotice
         state={speechInput.state}
         download={speechDownload}
@@ -2865,37 +2861,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onCancelDownload={() => void speechInput.setup.cancelDownload()}
         onSkipPostProcessing={() => speechInput.skipPostProcessing()}
       />
-=======
-      <>
-        <ComposerSpeechNotice
-          state={speechInput.state}
-          download={speechDownload}
-          disabled={
-            dictationDisabled ||
-            (!speechInput.available && speechInput.state.errorAction !== "settings")
-          }
-          onStart={() => void speechInput.start()}
-          onCancel={() => speechInput.cancel()}
-          onCancelDownload={() => void speechInput.setup.cancelDownload()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-        />
-        {showMic ? (
-          <ComposerSpeechControls
-            floatingStatus
-            download={speechDownload}
-            state={speechInput.state}
-            shortcutLabel={dictationShortcutLabel}
-            rawAudio={speechInput.rawAudio}
-            disabled={micDisabled || speechInput.busyElsewhere}
-            onStart={() => void speechInput.start()}
-            onPrewarm={speechInput.prewarm}
-            onStop={() => void speechInput.stop()}
-            onCancel={() => speechInput.cancel()}
-            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-          />
-        ) : null}
-      </>
->>>>>>> upstream/main
     ) : null;
 
   const resolveActiveComposerTrigger = (): {
@@ -5958,7 +5923,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         recordingEscapeHint: speechInput.rawAudio
                           ? RAW_AUDIO_ESCAPE_HINT
                           : undefined,
-                        disabled: dictationDisabled || speechInput.busyElsewhere,
+                        disabled: micDisabled || speechInput.busyElsewhere,
                         onStart: () => void speechInput.start(),
                         onPrewarm: speechInput.prewarm,
                         onStop: () => void speechInput.stop(),

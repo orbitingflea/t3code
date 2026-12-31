@@ -13,22 +13,18 @@ import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
-<<<<<<< origin/main
   antigravityConversationSegments,
   resolveAntigravityConversationRoot,
   type AntigravityStateLocation,
 } from "../../fork/antigravityCliRuntime/antigravityStateContainer.ts";
 import { antigravityTransportTimeoutFailure } from "../../fork/antigravityCliRuntime/antigravityTransportTimeout.ts";
-import { antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
-import { antigravityManagedPath } from "./AntigravityProfilePaths.ts";
-=======
+import {
   decodeAntigravityStepMetadataUsage,
   sumAntigravityUsageEntries,
   type AntigravityStepUsageEntry,
 } from "../Drivers/antigravityUsageReader.ts";
 import { antigravityIsCompactInput, antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
->>>>>>> upstream/main
+import { antigravityManagedPath } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
 const USER_INPUT_STEP_TYPE = 14;
@@ -683,11 +679,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     result: EffectAcpSchema.PromptResponse,
     options?: { readonly retired?: boolean },
   ) {
-<<<<<<< origin/main
-    const file = yield* sameSessionLog({ ...before, segments });
-=======
-    const file = (yield* sameSessionLog({ ...before, sessionId }))?.path;
->>>>>>> upstream/main
+    const file = (yield* sameSessionLog({ ...before, segments }))?.path;
     const step =
       file !== undefined
         ? yield* readSteps(

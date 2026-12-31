@@ -133,7 +133,6 @@ const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
 // Times of day are the server's own, as they are for scheduled tasks.
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
-<<<<<<< origin/main
 const makeWakeSignal = () => {
   let version = 0;
   let deadlineVersion = 0;
@@ -177,7 +176,7 @@ const makeWakeSignal = () => {
       ),
   };
 };
-=======
+
 const latestVersions = (definitions: ReadonlyArray<WorkflowDefinition>) => [
   ...new Map(
     definitions
@@ -185,7 +184,6 @@ const latestVersions = (definitions: ReadonlyArray<WorkflowDefinition>) => [
       .map((definition) => [definition.name, definition]),
   ).values(),
 ];
->>>>>>> upstream/main
 
 const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
@@ -295,18 +293,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   // The engine would replay a paused run for the wake and run its failed step again unasked. The
   // claim keeps the value, and the resume sends it.
   const wake = Effect.fnUntraced(function* (wait: WorkflowStore.WaitRow, value: typeof Woke.Type) {
-<<<<<<< origin/main
-    if (resuming.has(wait.run_id) || (yield* store.run(wait.run_id))?.status === "paused") {
-      return false;
-    }
-=======
-    if (resuming.has(wait.run_id)) return;
+    if (resuming.has(wait.run_id)) return false;
     const run = yield* store.run(wait.run_id);
-    if (run?.status === "paused") return;
+    if (run?.status === "paused") return false;
     // A retired run has no engine to wake, and trying would fail the whole sweep. The claim keeps
     // the value, and the sweep sends it once the run's version is restored.
-    if (run !== undefined && !byTag.has(run.engine_tag)) return;
->>>>>>> upstream/main
+    if (run !== undefined && !byTag.has(run.engine_tag)) return false;
     // Resumed, but held back until it has its places again: the resume sends the wake.
     if (yield* store.placesReturning(wait.run_id)) return false;
     yield* send(wait, value);

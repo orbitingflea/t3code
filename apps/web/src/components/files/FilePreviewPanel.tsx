@@ -128,8 +128,10 @@ import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import {
   consumeDeferredCodeRestore,
   deferCodeRestore,
+  readCodeScrollForRequest,
   restoreCodeScroll,
   saveCodeScroll,
+  saveCodeScrollBeforeClose,
   trackCodeScroll,
 } from "~/fork/previewPositionStorage";
 import { markdownPieces } from "./markdownPieces";
@@ -820,13 +822,10 @@ function useFileLineReveal(
 
     const stateKey = positionKey ?? relativePath;
     const existingState = revealStatesByPath.get(stateKey);
-<<<<<<< origin/main
-=======
     const saved =
       existingState?.latestRequestId === revealRequestId
         ? undefined
-        : codeScrollPositions.get(positionKey);
->>>>>>> upstream/main
+        : readCodeScrollForRequest(positionKey, revealLine, revealRequestId);
     const state: FileRevealState = existingState ?? {
       frameId: null,
       cancelGuard: null,
@@ -867,25 +866,18 @@ function useFileLineReveal(
       ) {
         state.handledRequestId = null;
       }
-<<<<<<< origin/main
-      saveCodeScroll(
-        positionKey,
-        state,
-        revealLine,
-        revealRequestId,
-        previousPosition,
-        scrollContainer?.scrollTop,
-      );
-=======
       // Closing the dialog can reset its scroll before this runs; keep what was saved on the way out.
       if (!state.savedBeforeClose) {
-        codeScrollPositions.set(positionKey, {
-          position: state.position,
-          handledRequestId: state.handledRequestId,
-        });
+        saveCodeScroll(
+          positionKey,
+          state,
+          revealLine,
+          revealRequestId,
+          previousPosition,
+          scrollContainer?.scrollTop,
+        );
       }
       state.savedBeforeClose = false;
->>>>>>> upstream/main
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;
@@ -902,10 +894,12 @@ function useFileLineReveal(
         if (state.cancelRestore || state.revealedScrollTop === scrollContainer.scrollTop) return;
         if (revealLine !== null && state.handledRequestId !== revealRequestId) return;
         state.savedBeforeClose = true;
-        codeScrollPositions.set(positionKey, {
-          position: readingPosition(fileContainer, scrollContainer),
-          handledRequestId: revealRequestId,
-        });
+        saveCodeScrollBeforeClose(
+          positionKey,
+          readingPosition(fileContainer, scrollContainer),
+          revealLine,
+          revealRequestId,
+        );
       };
     }
 

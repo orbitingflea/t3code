@@ -48,12 +48,8 @@ import {
 import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-<<<<<<< origin/main
-import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
-import { OfficialResetsToggle } from "../../fork/quotaForecast/QuotaForecast.tsx";
-=======
 import { themeFor, useTheme } from "../../ui/theme.ts";
->>>>>>> upstream/main
+import { OfficialResetsToggle } from "../../fork/quotaForecast/QuotaForecast.tsx";
 import { ChoiceMenuRow, Note, ToggleRow } from "./controls.tsx";
 import { AddThemeCard, CustomThemeMenu } from "./CustomThemes.tsx";
 import { ThemePreviewPane } from "./ThemePreviewPane.tsx";

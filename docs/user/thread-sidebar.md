@@ -10,17 +10,9 @@ Press `Cmd/Ctrl+Enter` to send and open another draft or, from an idle thread, a
 
 ### Start without a project
 
-Pick **No project** (`mod+alt+n` on web or desktop). **Turn into project** keeps the scratch folder in place. Use [Git actions](./source-control.md#show-git-actions) → **Initialize Git** for version control. Deleting the thread leaves its folder under `~/.t3/scratch`. Scratch threads aren't available inside a Git-managed T3 data directory.
+Pick **No project** (`mod+alt+n` on web or desktop). To choose which machine these threads start on, see [default machine](remote-access.md#choose-a-default-machine-for-new-threads). **Turn into project** keeps the scratch folder in place. Use [Git actions](./source-control.md#show-git-actions) → **Initialize Git** for version control. Deleting the thread leaves its folder under `~/.t3/scratch`. Scratch threads aren't available inside a Git-managed T3 data directory.
 
-<<<<<<< origin/main
-To choose which machine these threads start on, see [default machine](remote-access.md#choose-a-default-machine-for-new-threads).
-
-- Deleting a scratch thread leaves its folder on disk.
-- Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo).
-- Choose **Turn into project** from the thread menu to make the folder a project in place. To start a repository, choose **Initialize Git** in [Git actions](./source-control.md#show-git-actions).
-=======
 ## Move or repair a thread
->>>>>>> upstream/main
 
 Choose **Move to project…** on an idle thread. The conversation and link follow you. Files stay behind. [Moving between machines](./remote-access.md#continue-a-thread-on-another-machine) can transfer files too.
 

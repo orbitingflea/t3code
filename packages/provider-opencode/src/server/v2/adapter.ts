@@ -86,15 +86,11 @@ import {
   splitsSurrogatePair,
   userTextOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
-<<<<<<< origin/main
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
 import {
   VOICE_SPEAK_TOOL_NAME,
   type SpokenCallMessageResult,
 } from "@t3tools/contracts/fork/spokenCall";
-=======
-import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
->>>>>>> upstream/main
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   htmlRenderFromToolItem,
@@ -2831,17 +2827,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shellInfo.delete(id);
               yield* setShellRunning(id, shell, false);
               yield* emitShell(id, "interrupted");
-<<<<<<< origin/main
               yield* deleteShell(id);
-              if (shell.serverExited === true && lost !== undefined) root.lostShells.push(lost);
-=======
-              shells.delete(id);
               if (shell.serverExited === true && lost !== undefined) {
                 // A new session first sees a recovered shell on the turn that resumed it.
                 const runId = shell.recoveredRunId ?? null;
                 root.lostTasks.push(runId === null ? lost : { ...lost, runId });
               }
->>>>>>> upstream/main
               return;
             }
             shell.serverExited = false;

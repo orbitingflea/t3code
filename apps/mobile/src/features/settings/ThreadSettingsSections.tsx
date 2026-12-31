@@ -352,11 +352,7 @@ export function SidebarSettings() {
         />
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
-<<<<<<< origin/main
         {AUTO_HIDE_COPY.boringSidebarDescription}
-=======
-        {gt`Organize threads into project folders, similar to ${{ claudeCode: "Claude Code" }} and ${{ codex: "Codex" }}.`}
->>>>>>> upstream/main
       </Text>
     </View>
   );

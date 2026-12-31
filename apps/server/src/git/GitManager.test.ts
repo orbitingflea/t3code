@@ -900,8 +900,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-<<<<<<< origin/main
-=======
   it.effect("a turn-end status refresh reads the branch remote and remote URL once", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -962,8 +960,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(count("config -z --get-all remote.origin.url")).toBe(1);
     }),
   );
-
->>>>>>> upstream/main
   it.effect("a git read in flight during a T3 git action does not outlive it", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

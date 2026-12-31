@@ -333,39 +333,24 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-<<<<<<< origin/main
 function clearModelReset(account: Account, key: string, now: number) {
   account.modelResets.delete(key);
   if (account.pending.size) limit(account, now);
-=======
-function modelReset({ modelResets }: Account, model: string | undefined) {
-  if (!model || !modelResets.size) return 0;
-  let reset = modelResets.get(model)?.reset ?? 0;
-  for (const { model: window, reset: end } of modelResets.values()) {
-    if (
-      typeof window === "object" &&
-      (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))
-    )
-      reset = Math.max(reset, end);
-  }
-  return reset;
->>>>>>> upstream/main
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined, now: number) {
-  if (!model || !modelResets.size) return false;
+function modelReset({ modelResets }: Account, model: string | undefined, now: number) {
+  if (!model || !modelResets.size) return 0;
   const direct = modelResets.get(model);
-  if (direct && quotaDeadline(direct) > now) return true;
+  let reset = direct && quotaDeadline(direct) > now ? direct.reset : 0;
   for (const hold of modelResets.values()) {
     if (
       quotaDeadline(hold) > now &&
       typeof hold.model === "object" &&
       (hold.model.modelIds?.includes(model) ?? windowLimitsModel(hold.model, model))
-    ) {
-      return true;
-    }
+    )
+      reset = Math.max(reset, hold.reset);
   }
-  return false;
+  return reset;
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>, now: number) {
@@ -374,11 +359,7 @@ function nextJob(account: Account, waiting: ReadonlySet<string>, now: number) {
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-<<<<<<< origin/main
-    if (modelBlocked(account, job.model, now)) continue;
-=======
-    if (modelReset(account, job.model)) continue;
->>>>>>> upstream/main
+    if (modelReset(account, job.model, now) > 0) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -812,7 +793,7 @@ const make = Effect.gen(function* () {
       const blockedUntil = quotaDeadline(account.quota);
       if (account.quota?.reset || account.modelResets.size) {
         for (const job of pending) {
-          const reset = Math.max(account.quota?.reset ?? 0, modelReset(account, job.model));
+          const reset = Math.max(account.quota?.reset ?? 0, modelReset(account, job.model, now));
           if (reset > now && reset > job.waitUntil) {
             pending.delete(job);
             yield* Deferred.succeed(job.ready, reset);
@@ -907,11 +888,7 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-<<<<<<< origin/main
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model, now)))
-=======
-            if (pool && parks(Math.max(quotaDeadline(pool.quota), modelReset(pool, model))))
->>>>>>> upstream/main
+            if (pool && parks(Math.max(quotaDeadline(pool.quota), modelReset(pool, model, now))))
               blocked.push([instanceId, model]);
           }
       }
@@ -988,13 +965,8 @@ const make = Effect.gen(function* () {
           if (
             !launch ||
             launch.phase === "stale" ||
-<<<<<<< origin/main
             quotaDeadline(account.quota) > now ||
-            modelBlocked(account, model, now)
-=======
-            account.quota?.reset ||
-            modelReset(account, model)
->>>>>>> upstream/main
+            modelReset(account, model, now) > 0
           )
             return false;
           if (launch.phase === "starting") return true;

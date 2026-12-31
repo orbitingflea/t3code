@@ -2322,11 +2322,19 @@ export const layer: Layer.Layer<
           : appendLiveVoicePromptContext(projectedText, promptMessage.context, promptMessage.id),
       );
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-<<<<<<< origin/main
-      const baseUserText =
+      const request =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+      // Added here, not to the stored wake: the snooze can start or end while the wake is queued.
+      const wakeSource = providerMessage.notification?.source;
+      const baseUserText =
+        wakeSource?.kind === "monitor" &&
+        wakeSource.pullRequest !== undefined &&
+        projection.thread.snoozedUntil != null &&
+        DateTime.formatIso(projection.thread.snoozedUntil) === INDEFINITE_SNOOZE_UNTIL
+          ? `${request}\n\n${SNOOZED_WAKE_NOTE}`
+          : request;
       const userText = yield* withDelegatedRootContextForProvider({
         projectionStore,
         thread: projection.thread,
@@ -2334,21 +2342,6 @@ export const layer: Layer.Layer<
         text: baseUserText,
         skipAnnotation: goalCommand,
       });
-=======
-      const request =
-        run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? promptText
-          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
-      // Added here, not to the stored wake: the snooze can start or end while the wake is queued.
-      const wakeSource = providerMessage.notification?.source;
-      const userText =
-        wakeSource?.kind === "monitor" &&
-        wakeSource.pullRequest !== undefined &&
-        projection.thread.snoozedUntil != null &&
-        DateTime.formatIso(projection.thread.snoozedUntil) === INDEFINITE_SNOOZE_UNTIL
-          ? `${request}\n\n${SNOOZED_WAKE_NOTE}`
-          : request;
->>>>>>> upstream/main
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);

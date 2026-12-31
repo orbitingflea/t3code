@@ -30,24 +30,13 @@ To work from a [phone or browser](./remote-access.md), keep that computer awake.
 
 ### Workspace tools & media
 
-<<<<<<< origin/main
-- [Built-in browser](./browser.md) — Preview tabs, profiles, viewports, element picker, annotations, recordings, and agent browser access.
-- [Use your own browser](./external-browser.md) — Letting agents open pages in Chrome, Firefox, or Safari through the T3 Code extension.
-- [Import browser sessions](./browser-import.md) — Copying cookies from Chrome, Safari, Firefox, Zen, or Helium into the desktop preview browser.
-- [Use T3 Code as your default browser](./default-browser.md) — Opening links and HTML files in T3 Code on macOS.
-- [Devices](./devices.md) — Live iOS Simulators, Android Emulators, physical Android devices, SSH device hosts, and Simlock pools.
-- [Visual replies and MCP apps](./html-renders.md) — Inline HTML charts/diagrams/mockups and interactive MCP Apps.
-- [SnapShots](./snap-shot.md) — Desktop window capture with accessibility text attached to drafts.
-- [Voice input](./voice-input.md) — On-device, environment, and cloud speech-to-text dictation and transcript cleanup.
-- [Prompt links](./prompt-links.md) — Shareable prefilled draft links and thread links.
-=======
 - [Browser, profiles and recordings](./browser.md)
+- [Use your own browser](./external-browser.md)
 - [Devices](./devices.md)
 - [Visual replies and MCP apps](./html-renders.md)
 - [SnapShots](./snap-shot.md)
 - [Voice input](./voice-input.md)
 - [Prompt links](./prompt-links.md)
->>>>>>> upstream/main
 
 ### Projects, automation & customization
 

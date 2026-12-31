@@ -1053,6 +1053,7 @@ it("omits threadId during server-model dictation for a new Tree Chat topic while
   });
 
   const presentationAtom = Atom.make({
+    connection: { phase: "connected" },
     entry: { target: { label: "Tree voice env" } },
     serverConfig: {
       environment: {
@@ -1146,6 +1147,7 @@ it("clears a leftover root voice error when a text topic is sent", async () => {
   });
 
   const presentationAtom = Atom.make({
+    connection: { phase: "connected" },
     entry: { target: { label: "Tree voice env" } },
     serverConfig: {
       environment: {
@@ -1340,6 +1342,7 @@ it("preserves a new recording and pending voice submission when an earlier text 
   });
   chooseAudioDestination({ kind: "server-model", environmentId: threadRef.environmentId });
   const presentationAtom = Atom.make({
+    connection: { phase: "connected" },
     entry: { target: { label: "Tree voice env" } },
     serverConfig: {
       environment: {

@@ -929,13 +929,8 @@ function hasPendingChildRuns(
 ): boolean {
   return childProjection.runs.some(
     (run) =>
-<<<<<<< origin/main
       !isOrchestrationV2TerminalRunStatus(run.status) &&
-      !(run.status === "queued" && run.queueHeld === true) &&
-=======
-      !ThreadManagementService.isTerminalRunStatus(run.status) &&
       !(run.status === "queued" && (run.queueHeld === true || limitedRunIds.has(run.id))) &&
->>>>>>> upstream/main
       (delegatedRun === undefined || run.ordinal > delegatedRun.ordinal),
   );
 }
@@ -4787,7 +4782,6 @@ const make = Effect.gen(function* () {
         [...messageIdsByThread],
         ([threadId, messageIds]) =>
           threadManagement.getThreadRecords(threadId, ["messages"], { messageIds }).pipe(
-<<<<<<< origin/main
             Effect.map(
               (records) =>
                 [
@@ -4795,11 +4789,7 @@ const make = Effect.gen(function* () {
                   new Map(records.messages.map((message) => [message.id, message] as const)),
                 ] as const,
             ),
-            Effect.mapError(threadManagementFailure),
-=======
-            Effect.map((records) => [threadId, records.messages] as const),
             Effect.mapError(threadRecordFailure("messages")),
->>>>>>> upstream/main
           ),
         { concurrency: 1 },
       );

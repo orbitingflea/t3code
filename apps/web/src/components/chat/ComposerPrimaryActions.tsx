@@ -206,12 +206,8 @@ function StopGenerationButton({
   insidePendingAction: boolean;
   stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
-<<<<<<< origin/main
-  onStop: () => void;
-  onHangUp: (() => void) | null;
-=======
   onStop: MouseEventHandler;
->>>>>>> upstream/main
+  onHangUp: (() => void) | null;
 }) {
   const gt = useGT();
   const isStopping = stopPhase === "pending";
@@ -308,12 +304,8 @@ export function CollapsedComposerStopAction({
         insidePendingAction={false}
         stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
-<<<<<<< origin/main
-        onStop={() => requestStop(true)}
-        onHangUp={onHangUp}
-=======
         onStop={clickStop}
->>>>>>> upstream/main
+        onHangUp={onHangUp}
       />
     </span>
   );
@@ -417,12 +409,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       insidePendingAction={insidePendingAction}
       stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
-<<<<<<< origin/main
-      onStop={() => requestStop(true)}
-      onHangUp={onHangUp}
-=======
       onStop={clickStop}
->>>>>>> upstream/main
+      onHangUp={onHangUp}
     />
   );
 

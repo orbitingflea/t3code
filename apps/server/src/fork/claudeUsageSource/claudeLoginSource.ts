@@ -17,6 +17,7 @@ import * as Settings from "../../serverSettings.ts";
 import { makeCliproxyApi } from "../../usage/cliproxyApi.ts";
 import {
   probeClaudeCapabilities,
+  readClaudeLaunchArgProbeSettings,
   type ClaudeCapabilitiesProbe,
 } from "../../provider/ClaudeProvider.ts";
 
@@ -105,20 +106,37 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
     environment: NodeJS.ProcessEnv,
     cwd: string,
     includeStatus: true | "usageOnly",
+    launchSettings?: Parameters<typeof probeClaudeCapabilities>[4],
   ) {
     const usageCheckedAt = DateTime.formatIso(yield* DateTime.now);
-    const viaSource = yield* findSource().pipe(
-      Effect.flatMap((source) =>
-        source ? claude.usage(source.hub, source.account).pipe(Effect.asSome) : Effect.succeedNone,
-      ),
-      Effect.result,
+    const resolvedLaunch =
+      launchSettings ?? (yield* readClaudeLaunchArgProbeSettings(settings, cwd));
+    const hasLaunchAuthOverride = Object.values(resolvedLaunch.authEnv).some(
+      (value) => value.trim() !== "",
     );
+    const viaSource = hasLaunchAuthOverride
+      ? sourceOnly
+        ? Result.fail(
+            new UsageLimitSourceError({
+              detail: "No usage source holds this Claude login.",
+            }),
+          )
+        : Result.succeed(Option.none())
+      : yield* findSource().pipe(
+          Effect.flatMap((source) =>
+            source
+              ? claude.usage(source.hub, source.account).pipe(Effect.asSome)
+              : Effect.succeedNone,
+          ),
+          Effect.result,
+        );
     const direct = Result.isSuccess(viaSource) && Option.isNone(viaSource.success);
     const capabilities = yield* probeClaudeCapabilities(
       settings,
       environment,
       cwd,
       direct ? includeStatus : includeStatus === true ? "settingsOnly" : false,
+      resolvedLaunch,
     );
     const credits = Result.isSuccess(viaSource)
       ? Option.map(viaSource.success, (usage) => usage.resetCredits)
@@ -144,15 +162,24 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
   });
 
   /** The full probe; `resetCredits` then answers from the source that answered it. */
-  const probe = (settings: ClaudeSettings, environment: NodeJS.ProcessEnv, cwd: string) =>
-    read(settings, environment, cwd, true).pipe(
+  const probe = (
+    settings: ClaudeSettings,
+    environment: NodeJS.ProcessEnv,
+    cwd: string,
+    launchSettings?: Parameters<typeof probeClaudeCapabilities>[4],
+  ) =>
+    read(settings, environment, cwd, true, launchSettings).pipe(
       Effect.tap(({ credits }) => Ref.set(sourceCredits, credits)),
       Effect.map(({ capabilities }) => capabilities),
     );
 
   /** A usage-only probe with its own credits, so it never changes what the full probe saw. */
-  const probeUsage = (settings: ClaudeSettings, environment: NodeJS.ProcessEnv, cwd: string) =>
-    read(settings, environment, cwd, "usageOnly");
+  const probeUsage = (
+    settings: ClaudeSettings,
+    environment: NodeJS.ProcessEnv,
+    cwd: string,
+    launchSettings?: Parameters<typeof probeClaudeCapabilities>[4],
+  ) => read(settings, environment, cwd, "usageOnly", launchSettings);
 
   /** Credits a usage-only probe got from its source, else the direct read. */
   const resetCreditsFrom =

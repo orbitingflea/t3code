@@ -411,13 +411,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     contentKey: `${iconPath}\u0000${targetPath}`,
     variant: "path",
   });
-<<<<<<< origin/main
   const chipLabel = <FileLinkPathLabel prefix={labelPrefix} label={label} />;
-=======
   const icon = appIcon ? (
     <AppLinkIcon environmentId={appIcon === "generic" ? null : environmentId} path={iconPath} />
   ) : undefined;
->>>>>>> upstream/main
   const chip = hasPrimaryAction ? (
     <ContextChip
       {...nativeDrag}

@@ -6,12 +6,9 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-<<<<<<< origin/main
 import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
 import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
-=======
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
->>>>>>> upstream/main
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";

@@ -73,11 +73,7 @@ import {
 import { isLocalEnvironmentDisabled } from "./localEnvironment";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
-<<<<<<< origin/main
-import { useThreadPopoutStore, workingThreadPopout } from "./threadPopoutStore";
-=======
-import { isThreadPoppedOut, useThreadPopoutStore } from "./threadPopoutStore";
->>>>>>> upstream/main
+import { isThreadPoppedOut, useThreadPopoutStore, workingThreadPopout } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";

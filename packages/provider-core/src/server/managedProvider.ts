@@ -483,15 +483,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                 ...(clearEmail ? { email: undefined } : {}),
               }
             : auth;
-        const snapshot = withUsageLimits(
-<<<<<<< origin/main
-          nextAuth === auth ? state.snapshot : { ...state.snapshot, auth: nextAuth },
-=======
-          state.snapshot,
->>>>>>> upstream/main
-          usageLimits,
-          relabel ? { ...auth, label } : auth,
-        );
+        const snapshot = withUsageLimits(state.snapshot, usageLimits, nextAuth);
         return [
           state.published ? snapshot : null,
           {

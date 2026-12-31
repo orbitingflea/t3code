@@ -1148,6 +1148,11 @@ it.each([
         usageLimitResetAt: resetAt,
         updatedAt: failedAt,
         archivedAt: null,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("thread"),
+        },
         settledOverride: null,
         pendingRuntimeRequest: null,
         limitRecovery: { runId, resetAt, autoResume: true },
@@ -1180,6 +1185,11 @@ it("does not schedule +2m early retries when autoResume is disabled", () => {
     usageLimitResetAt: resetAt,
     updatedAt: failedAt,
     archivedAt: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("thread"),
+    },
     settledOverride: null,
     pendingRuntimeRequest: null,
     snoozedUntil: null,

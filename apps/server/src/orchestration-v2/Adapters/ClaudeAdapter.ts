@@ -17803,12 +17803,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
                 })
                 .pipe(
-<<<<<<< origin/main
                   Effect.provideService(LaunchHookSessionContext, launchHookSession),
-                  Effect.map((querySession) => ({ program, querySession })),
-=======
                   Effect.map((querySession) => ({ program, querySession, loginCurrent })),
->>>>>>> upstream/main
                   Effect.ensuring(Effect.suspend(() => reportStartupPhase(openPhase))),
                 ),
             ),

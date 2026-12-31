@@ -66,17 +66,11 @@ import {
 } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
-<<<<<<< origin/main
-  refreshAssetUrl,
-  useAssetUrlState,
-  useImageAssetUrlState,
-  useShownAssetUrl,
-=======
   assetEnvironment,
   refreshAssetUrl,
   useAssetUrlState,
   useImageAssetUrlState,
->>>>>>> upstream/main
+  useShownAssetUrl,
 } from "../../state/assets.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";

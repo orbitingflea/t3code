@@ -490,6 +490,7 @@ it("opens uncommitted changes from a pinned checkout under a plain folder", asyn
     folder: "/work",
     repo: { currentBranch: "five-circuits", refs: [] },
     workingTree: { insertions: 84, deletions: 2, files: ["viewer.c"] },
+    threadDetailsItems: { changes: true },
   });
   const repositoryPath = "/work/tracks";
   const status = vi.mocked(vcsEnvironment.status).mockClear();
@@ -522,12 +523,8 @@ it("names the Changes row's line counts in words for screen readers", async () =
       currentBranch: "feature",
       refs: [{ name: "feature", current: true, isDefault: false, worktreePath: "/work/repo" }],
     },
-<<<<<<< origin/main
-    workingTree: { insertions: 84, deletions: 2 },
-    threadDetailsItems: { changes: true },
-=======
     workingTree: { insertions: 9_999, deletions: 10_000 },
->>>>>>> upstream/main
+    threadDetailsItems: { changes: true },
   });
 
   await using _screen = await render(<Panel fixture={fixture} isGitRepo />);

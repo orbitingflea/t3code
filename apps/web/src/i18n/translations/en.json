@@ -7543,7 +7543,6 @@
   "3943d8479dc44551": "Poll host power state when no foreground client is active.",
   "d13f97c11d2f322b": "Reset all",
   "cc310b2ec0179edf": "Configure background activity",
-  "27f6fc207e47123e": ["Organize threads into project folders, similar to ", ["claudeCode"], " and ", ["codex"], "."],
   "71747b820a61654d": "Show folder threads on two lines: title on top, Appearance details below.",
   "f9808ed6776e5b04": "Static prefix",
   "902116e86a4329e5": "Semantic prefix",

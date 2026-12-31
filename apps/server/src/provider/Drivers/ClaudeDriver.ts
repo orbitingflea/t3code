@@ -50,11 +50,7 @@ import { withUsageReadAt } from "../../fork/usageReadAt/usageReadAt.ts";
 import {
   checkClaudeProviderStatus,
   makePendingClaudeProvider,
-<<<<<<< origin/main
-=======
-  probeClaudeCapabilities,
   readClaudeLaunchArgProbeSettings,
->>>>>>> upstream/main
   probeClaudeWorkspaceSnapshot,
   type ClaudeCapabilitiesProbe,
   usesOauthToken,
@@ -250,26 +246,25 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           },
           {
             scopedLimitNames,
-<<<<<<< origin/main
             ...(launchHookEnabled
               ? {}
-              : { onUsageLimits: (update) => snapshot.applyUsageLimits(update) }),
-=======
-            // Untraced: each live usage tick already runs inside the query's message handler.
-            onUsageLimits: Effect.fnUntraced(function* (update, cwd, isCurrent) {
-              const key = cwd ? yield* workspaceTokenKey(cwd) : undefined;
-              if (!(yield* isCurrent(key))) return;
-              if (key) {
-                const scoped = yield* Cache.get(workspaceLimits, key);
-                yield* Ref.update(scoped, (previous) =>
-                  applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt }),
-                );
-                return;
-              }
-              const current = yield* snapshot.getSnapshot;
-              if (!(yield* isCurrent(usageCredentialKeys.get(current.auth) ?? null))) return;
-              yield* snapshot.applyUsageLimits(update);
-            }),
+              : {
+                  // Untraced: each live usage tick already runs inside the query's message handler.
+                  onUsageLimits: Effect.fnUntraced(function* (update, cwd, isCurrent) {
+                    const key = cwd ? yield* workspaceTokenKey(cwd) : undefined;
+                    if (!(yield* isCurrent(key))) return;
+                    if (key) {
+                      const scoped = yield* Cache.get(workspaceLimits, key);
+                      yield* Ref.update(scoped, (previous) =>
+                        applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt }),
+                      );
+                      return;
+                    }
+                    const current = yield* snapshot.getSnapshot;
+                    if (!(yield* isCurrent(usageCredentialKeys.get(current.auth) ?? null))) return;
+                    yield* snapshot.applyUsageLimits(update);
+                  }),
+                }),
             captureUsageLogin: (launchToken) =>
               tokenHash(
                 launchToken === undefined ? undefined : { CLAUDE_CODE_OAUTH_TOKEN: launchToken },
@@ -285,7 +280,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                         ),
                 ),
               ),
->>>>>>> upstream/main
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
             modelCatalog,
             routeModelCatalog: modelRoutes.route,
@@ -390,21 +384,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const lastGoodCapabilities = yield* Ref.make<ClaudeCapabilitiesProbe | undefined>(undefined);
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
-<<<<<<< origin/main
-        claudeSource.probe(effectiveConfig, processEnv, stateDir).pipe(
-          Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
-            _tag: "fresh" as const,
-            capabilities:
-              workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
-          })),
-=======
-        probeClaudeCapabilities(
-          effectiveConfig,
-          processEnv,
-          stateDir,
-          true,
-          credential.launch,
-        ).pipe(
+        claudeSource.probe(effectiveConfig, processEnv, stateDir, credential.launch).pipe(
           Effect.flatMap((capabilities) =>
             readOrganizationId(capabilities).pipe(
               Effect.map((workspaceId) => ({
@@ -414,7 +394,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               })),
             ),
           ),
->>>>>>> upstream/main
           Effect.tap(({ capabilities }) =>
             Ref.set(lastGoodCapabilities, capabilities).pipe(
               Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
@@ -520,16 +499,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     let currentProvider: ProviderInstance["snapshot"] | undefined;
     const checkUsageLimits = Effect.gen(function* () {
-<<<<<<< origin/main
-      if (!effectiveConfig.enabled || launchHookEnabled) return undefined;
-      const current = yield* readCurrentSnapshot;
-      const version = current?.version ?? undefined;
-      const checkedAt = DateTime.formatIso(yield* DateTime.now);
-      const probed = yield* claudeSource
-        .probeUsage(effectiveConfig, processEnv, stateDir)
-        .pipe(Effect.result);
-=======
-      if (!effectiveConfig.enabled || !currentProvider) return undefined;
+      if (!effectiveConfig.enabled || launchHookEnabled || !currentProvider) return undefined;
       const current = yield* currentProvider.getSnapshot;
       const reading = yield* readProbeCredential;
       if (reading.key !== usageCredentialKeys.get(current.auth)) {
@@ -539,14 +509,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       }
       const version = current.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
-      const probed = yield* probeClaudeCapabilities(
-        effectiveConfig,
-        processEnv,
-        stateDir,
-        "usageOnly",
-        reading.launch,
-      ).pipe(Effect.result);
->>>>>>> upstream/main
+      const probed = yield* claudeSource
+        .probeUsage(effectiveConfig, processEnv, stateDir, reading.launch)
+        .pipe(Effect.result);
       if (probed._tag === "Failure") {
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
       }
