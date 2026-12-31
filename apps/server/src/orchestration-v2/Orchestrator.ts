@@ -164,6 +164,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { buildInitialVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
+import { isForBothVoiceAgents } from "../fork/voiceDuplex/voiceDuplexContext.ts";
 import * as ChatVoiceTranscriptCommands from "../fork/voiceTranscription/ChatVoiceTranscriptCommands.ts";
 import { dispatchSecretDeliveryRecord } from "../fork/secretDelivery/dispatchSecretDeliveryRecord.ts";
 import {
@@ -3101,6 +3102,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return parentRun.id;
   });
 
+  const cancelWaitingMessage = Effect.fn("Orchestrator.cancelWaitingMessage")(function* (
+    command: OrchestrationV2ServerCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    run: OrchestrationV2Run,
+    now: DateTime.Utc,
+  ) {
+    const item = yield* projectionStore
+      .getTurnItem({
+        threadId: run.threadId,
+        itemId: idAllocator.derive.userTurnItem({ messageId: run.userMessageId }),
+      })
+      .pipe(mapDispatchError(command));
+    if (item?.type !== "user_message" || item.status !== "pending" || item.runId !== run.id) return;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: run.threadId,
+      runId: run.id,
+      ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
+    });
+  });
+
   const emitQueuedRunCancellation = Effect.fn("Orchestrator.emitQueuedRunCancellation")(
     function* (input: {
       readonly command: OrchestrationV2ServerCommand;
@@ -3119,6 +3147,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )) {
         yield* emitEvent(event);
       }
+      yield* cancelWaitingMessage(input.command, input.events, input.run, input.now);
     },
   );
 
@@ -7941,6 +7970,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: cancelled,
         });
+        yield* cancelWaitingMessage(command, events, run, now);
       }
       for (const run of runsToCancel) {
         if (run.status !== "preparing") continue;
@@ -10867,11 +10897,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nowIso: DateTime.formatIso(yield* DateTime.now),
       existing: existingVoiceTranscripts,
     });
+    const queueDisplay = isForBothVoiceAgents(command.context)
+      ? { shownWhileQueued: true as const }
+      : {};
     const dispatchVoiceFields = {
       text: dispatchText,
       ...(dispatchVoiceTranscripts === undefined
         ? {}
         : { voiceTranscripts: dispatchVoiceTranscripts }),
+      ...queueDisplay,
     };
     const sourcePlanProjection =
       command.sourcePlanRef === undefined
@@ -11533,6 +11567,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...baseExistingItem,
+            ...queueDisplay,
             runId,
             nodeId: rootNodeId,
             providerThreadId: queuedProviderThread.id,
@@ -11545,8 +11580,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       } else if (
-        existingItem?.type === "notification" &&
-        existingItem.runId === command.steerFollowUpOfRunId
+        queueDisplay.shownWhileQueued === true ||
+        (existingItem?.type === "notification" &&
+          existingItem.runId === command.steerFollowUpOfRunId)
       ) {
         yield* emitEvent({
           type: "turn-item.updated",
@@ -11556,17 +11592,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
           payload: {
-            id: existingItem.id,
+            id: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
             threadId: command.threadId,
             runId,
             nodeId: rootNodeId,
             providerThreadId: queuedProviderThread.id,
             providerTurnId: null,
-            nativeItemRef: existingItem.nativeItemRef,
-            parentItemId: existingItem.parentItemId,
-            ordinal: existingItem.ordinal,
+            nativeItemRef: existingItem?.nativeItemRef ?? null,
+            parentItemId: existingItem?.parentItemId ?? null,
+            ordinal: existingItem?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
             status: "pending",
-            title: existingItem.title,
+            title: existingItem?.title ?? null,
             startedAt: null,
             completedAt: null,
             updatedAt: now,
@@ -11585,7 +11621,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "user_message",
             messageId: command.messageId,
             inputIntent: "queued_turn",
-            text: dispatchText,
+            ...dispatchVoiceFields,
             attachments: command.attachments,
             ...(command.context ? { context: command.context } : {}),
           },

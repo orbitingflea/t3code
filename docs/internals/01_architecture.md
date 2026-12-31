@@ -69,6 +69,13 @@ screen when it was sent, above everything written later. It moves last instead i
 stand between its place and the moment when it went to the agent, if an earlier message has moved
 below it, or if another unread message must move, so messages always keep their send order.
 
+In a voice call, the fast agent can answer a message that the thread's own agent has not read.
+"Unread" then no longer means "unanswered", so two rules keep the answer under its message. The
+fast agent's reply names the message item as its parent, and when that item moves, the event sink
+moves the reply after it in the same transaction. A message that both agents get has
+`shownWhileQueued`: while its run is queued it stands in the transcript, not in the queue box,
+because that box is below the transcript and an answer would stand above its question.
+
 Some agents report when they read a message. Antigravity does not, so
 [`packages/transcript-order`](../../packages/transcript-order/src/index.ts) works it out from the
 steps that the agent reports. Like the message line, it is written in Rattle, proved, and compiled

@@ -4880,10 +4880,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       -- Read the intent through a second cursor. Naming item.payload_json in this
                       -- filter stops the window index of migration 139 from covering a scan.
                       AND (
-                        SELECT json_extract(input.payload_json, '$.inputIntent')
+                        SELECT json_extract(input.payload_json, '$.inputIntent') = 'queued_turn'
+                          AND json_extract(input.payload_json, '$.shownWhileQueued') IS NULL
                         FROM orchestration_v2_projection_turn_items AS input
                         WHERE input.rowid = item.rowid
-                      ) = 'queued_turn'
+                      )
                       AND (run.status = 'queued' OR json_extract(run.payload_json, '$.startedAt') IS NULL)
                     )
                     AND (

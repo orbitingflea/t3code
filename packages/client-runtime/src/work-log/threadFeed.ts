@@ -107,6 +107,7 @@ import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingC
 import { truncate } from "@t3tools/shared/String";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import { createUnreadPlacement, isQueueOnlyInput } from "@t3tools/shared/orchestrationV2Timeline";
 import {
   compactDynamicToolOutput,
   homeWidgetIdFromToolItem,
@@ -251,6 +252,8 @@ type RawThreadFeedEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly itemId: TurnItemId;
+      /** The message a fast voice agent answered. */
+      readonly answersItemId: TurnItemId | null;
       readonly spokenMessage: SpokenCallMessageResult;
     }
   | {
@@ -1322,6 +1325,7 @@ function groupAdjacentActivities(
 ): ThreadFeedEntry[] {
   const grouped: ThreadFeedEntry[] = [];
   const pendingSteers: ThreadFeedEntry[] = [];
+  const standsUnread = createUnreadPlacement();
   let firstActivityEntry: Extract<RawThreadFeedEntry, { readonly type: "activity" }> | null = null;
   let openGroupActivities: ThreadFeedActivity[] = [];
   const flushGroup = () => {
@@ -1372,7 +1376,17 @@ function groupAdjacentActivities(
       continue;
     }
 
-    if (entry.type === "message" && isPendingSteer(entry.message)) {
+    if (
+      (entry.type === "message" || entry.type === "spoken-message") &&
+      standsUnread(
+        entry.type === "message"
+          ? {
+              unread: isUnreadMessage(entry.message),
+              itemId: entry.message.projectedItem?.item.id,
+            }
+          : { unread: false, itemId: entry.itemId, answersItemId: entry.answersItemId },
+      )
+    ) {
       pendingSteers.push(entry);
       continue;
     }
@@ -2352,8 +2366,11 @@ function isSteerMessage(message: ThreadFeedMessage): boolean {
   );
 }
 
-function isPendingSteer(message: ThreadFeedMessage): boolean {
-  return message.projectedItem?.item.status === "pending" && isSteerMessage(message);
+function isUnreadMessage(message: ThreadFeedMessage): boolean {
+  return (
+    message.projectedItem?.item.status === "pending" &&
+    (isSteerMessage(message) || message.inputIntent === "queued_turn")
+  );
 }
 
 function isPendingSteerNotificationItem(item: OrchestrationV2TurnItem): boolean {
@@ -2361,7 +2378,7 @@ function isPendingSteerNotificationItem(item: OrchestrationV2TurnItem): boolean 
 }
 
 function isPendingSteerFeedEntry(entry: ThreadFeedEntry): boolean {
-  if (entry.type === "message") return isPendingSteer(entry.message);
+  if (entry.type === "message") return isUnreadMessage(entry.message);
   return (
     entry.type === "activity-group" &&
     entry.activities.length === 1 &&
@@ -2606,7 +2623,12 @@ export function deriveThreadFeedPresentation(
   resolve: M = mSource,
   locale?: string,
 ): ThreadFeedEntry[] {
-  const pendingStart = feed.findLastIndex((entry) => !isPendingSteerFeedEntry(entry)) + 1;
+  let pendingStart = feed.length;
+  for (let index = feed.length - 1; index >= 0; index -= 1) {
+    if (isPendingSteerFeedEntry(feed[index]!)) pendingStart = index;
+    // Grouping leaves only replies to an unread message after it.
+    else if (feed[index]!.type !== "spoken-message") break;
+  }
   const pendingSteers = pendingStart < feed.length ? feed.slice(pendingStart) : [];
   if (pendingSteers.length > 0) feed = feed.slice(0, pendingStart);
   const previous = cache?.presentation ?? null;
@@ -3775,12 +3797,7 @@ export function buildThreadFeed(
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
     if (isHiddenSilentSteerTurnItem(item)) continue;
-    if (
-      item.type === "user_message" &&
-      item.inputIntent === "queued_turn" &&
-      item.status === "pending"
-    )
-      continue;
+    if (item.status === "pending" && isQueueOnlyInput(item)) continue;
     if (
       item.type === "user_message" &&
       foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
@@ -3854,6 +3871,7 @@ export function buildThreadFeed(
         createdAt,
         runId: item.runId,
         itemId: item.id,
+        answersItemId: item.parentItemId,
         spokenMessage,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });

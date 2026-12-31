@@ -30,6 +30,7 @@ import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { nodesKeepAttempts } from "@t3tools/client-runtime/work-log/attempt-nodes";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import { isQueueOnlyInput } from "@t3tools/shared/orchestrationV2Timeline";
 import {
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
@@ -156,6 +157,8 @@ export type TimelineEntry = (
       readonly kind: "spoken-message";
       readonly createdAt: string;
       readonly runId: RunId | null;
+      /** The message a fast voice agent answered. */
+      readonly answersItemId: TurnItemId | null;
       readonly spokenMessage: SpokenCallMessageResult;
     }
   | {
@@ -620,12 +623,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     if (item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
     if (isHiddenSilentSteerTurnItem(item)) continue;
-    if (
-      item.type === "user_message" &&
-      item.inputIntent === "queued_turn" &&
-      item.status === "pending"
-    )
-      continue;
+    if (item.status === "pending" && isQueueOnlyInput(item)) continue;
     if (
       item.type === "user_message" &&
       foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
@@ -769,6 +767,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         createdAt,
         historyOrdinal: item.ordinal,
         runId: item.runId,
+        answersItemId: item.parentItemId,
         spokenMessage,
         ...attemptMetadata,
       });

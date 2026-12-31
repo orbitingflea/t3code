@@ -9,6 +9,8 @@ import {
   RuntimeRequestId,
   NodeId,
   ThreadId,
+  TurnItemId,
+  EventId,
   type ProjectId,
 } from "@t3tools/contracts/baseSchemas";
 import {
@@ -779,6 +781,38 @@ const layerBase: Layer.Layer<
       return rows.length > 0;
     });
 
+    // A reply to a message can come before the thread's agent reads it, so it goes along when the
+    // message moves. The enclosing write span already traces this.
+    const repliesMovedWith = Effect.fnUntraced(function* (
+      event: Extract<OrchestrationV2DomainEvent, { readonly type: "turn-item.updated" }>,
+      runOrdinal: number | undefined,
+    ) {
+      const { id, type, threadId, runId, nodeId, providerThreadId, ordinal } = event.payload;
+      if (type !== "user_message") return [];
+      const replies = yield* sql<{ readonly turn_item_id: string }>`
+        SELECT reply.turn_item_id
+        FROM orchestration_v2_projection_turn_items AS message
+        CROSS JOIN orchestration_v2_projection_turn_items AS reply
+          ON reply.thread_id = message.thread_id AND reply.ordinal > message.ordinal
+        WHERE message.turn_item_id = ${id} AND message.thread_id = ${threadId}
+          AND message.ordinal <> ${ordinal} AND reply.parent_item_id = message.turn_item_id
+        ORDER BY reply.ordinal
+      `;
+      return yield* Effect.forEach(replies, (row) =>
+        Effect.gen(function* () {
+          const itemId = TurnItemId.make(row.turn_item_id);
+          const reply = yield* projectionStore.getTurnItem({ threadId, itemId });
+          if (reply === null) return [];
+          const payload = yield* turnItemPositions.normalize(
+            { ...reply, runId, nodeId, ...(providerThreadId ? { providerThreadId } : {}) },
+            runOrdinal,
+            true,
+          );
+          return [{ ...event, id: EventId.make(`${event.id}:reply:${itemId}`), payload }];
+        }),
+      ).pipe(Effect.map((moved) => moved.flat()));
+    });
+
     const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
       inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
@@ -798,21 +832,27 @@ const layerBase: Layer.Layer<
       return yield* Effect.forEach(
         events,
         (input) =>
-          Effect.gen(function* (): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
+          Effect.gen(function* (): Effect.fn.Return<
+            ReadonlyArray<OrchestrationV2DomainEvent>,
+            unknown
+          > {
             const event = yield* keepNewerContextUsage(
               yield* keepRecordedAnswer(input),
               keepStoredContextUsage,
             );
-            if (event.type !== "turn-item.updated") return event;
+            if (event.type !== "turn-item.updated") return [event];
+            const runOrdinal =
+              event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId);
             const payload = yield* turnItemPositions.normalize(
               event.payload,
-              event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
+              runOrdinal,
               event.payload.id === moveTurnItemToEnd,
             );
-            return { ...event, payload };
+            const placed = { ...event, payload };
+            return [placed, ...(yield* repliesMovedWith(placed, runOrdinal))];
           }),
         { concurrency: 1 },
-      );
+      ).pipe(Effect.map((placed) => placed.flat()));
     });
 
     const applyStoredEvents =

@@ -54,6 +54,15 @@ export function withoutVoiceDuplex<C extends OrchestrationMessageContext | undef
   return withPayload(context, payload);
 }
 
+/**
+ * Whether the fast agent gets this message too, and so may answer it before the thread's own agent
+ * reads it. A typed message only carries what was said aloud before it.
+ */
+export function isForBothVoiceAgents(context: OrchestrationMessageContext | undefined) {
+  const voice = extractLiveVoiceContext(context);
+  return voice?.duplex?.track === "slow" && voice.surface !== "typed";
+}
+
 export function slowVoiceContext(
   context: OrchestrationMessageContext,
   voice: LiveVoiceContextPayload,
