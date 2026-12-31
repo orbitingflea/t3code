@@ -9,6 +9,7 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { SECRET_DELIVERY_WS_METHODS } from "@t3tools/contracts/fork/secretDelivery";
 import {
   type ServerConfig,
   type ServerFeatureFlags,
@@ -2300,6 +2301,15 @@ export function createServerEnvironmentAtoms<R, E>(
     storePastedSecret: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secrets:store-pasted",
       tag: WS_METHODS.secretsStorePasted,
+    }),
+    readDeliveredSecret: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:read-delivered",
+      tag: SECRET_DELIVERY_WS_METHODS.read,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.turnItemId]),
+      },
     }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",

@@ -47,6 +47,7 @@ import { ANYTASK_WS_METHODS } from "@t3tools/contracts/fork/anytaskDashboard";
 import { HOST_MONITOR_WS_METHODS } from "@t3tools/contracts/fork/hostMonitor";
 import { QUOTA_FORECAST_WS_METHODS } from "@t3tools/contracts/fork/quotaForecast";
 import { SPOKEN_CALL_WS_METHODS } from "@t3tools/contracts/fork/spokenCall";
+import { SECRET_DELIVERY_WS_METHODS } from "@t3tools/contracts/fork/secretDelivery";
 import { TREE_CHAT_WS_METHODS } from "@t3tools/contracts/fork/treeChat";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
@@ -288,6 +289,7 @@ export const RPC_REQUIRED_SCOPES = {
   [ANYTASK_WS_METHODS.subscribeBoard]: AuthFilesystemReadScope,
   [ANYTASK_WS_METHODS.readTask]: AuthFilesystemReadScope,
   [SPOKEN_CALL_WS_METHODS.subscribe]: AuthOrchestrationOperateScope,
+  [SECRET_DELIVERY_WS_METHODS.read]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.getTree]: AuthOrchestrationReadScope,
   [TREE_CHAT_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
   [HOST_MONITOR_WS_METHODS.getSnapshot]: AuthEnvironmentMaintainScope,

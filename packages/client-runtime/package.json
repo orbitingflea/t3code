@@ -366,6 +366,7 @@
     "./fork/speech-provider-readiness": "./src/fork/speechProviderReadiness.ts",
     "./fork/android-app-update": "./src/fork/androidAppUpdate.ts",
     "./fork/removed-recording": "./src/fork/removedRecording.ts",
+    "./fork/secret-delivery": "./src/fork/secretDelivery.ts",
     "./fork/sidebar-hidden": "./src/fork/sidebarHidden.ts",
     "./fork/host-monitor": "./src/fork/hostMonitor.ts",
     "./fork/host-monitor-state": "./src/fork/hostMonitorState.ts",

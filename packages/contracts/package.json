@@ -46,6 +46,7 @@
     "./fork/quotaForecast": "./src/fork/quotaForecast.ts",
     "./fork/remoteOpenSshTarget": "./src/fork/remoteOpenSshTarget.ts",
     "./fork/rightPanelMenu": "./src/fork/rightPanelMenu.ts",
+    "./fork/secretDelivery": "./src/fork/secretDelivery.ts",
     "./fork/sessionViews": "./src/fork/sessionViews.ts",
     "./fork/sidebarHidden": "./src/fork/sidebarHidden.ts",
     "./fork/spokenCall": "./src/fork/spokenCall.ts",

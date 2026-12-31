@@ -432,6 +432,7 @@ export function classifyTurnItemKind(
     case "approval_request":
     case "user_input_request":
     case "secret_request":
+    case "secret_delivery":
     case "link_request":
     case "handoff_request":
     case "feedback_request":

@@ -150,6 +150,7 @@ import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolki
 import * as BackgroundJobTools from "../fork/backgroundJobs/BackgroundJobTools.ts";
 import * as VoiceDuplexTools from "../fork/voiceDuplex/VoiceDuplexTools.ts";
 import * as SpokenCallTools from "../fork/spokenCall/SpokenCallTools.ts";
+import * as SecretDeliveryTools from "../fork/secretDelivery/SecretDeliveryTools.ts";
 import * as TreeChatTools from "../fork/treeChat/TreeChatTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
@@ -1881,6 +1882,10 @@ const layerSpokenCallToolkit = toolkitRegistration(
   SpokenCallTools.SpokenCallToolkit,
   SpokenCallTools.layerHandlers,
 );
+const layerSecretDeliveryToolkit = toolkitRegistration(
+  SecretDeliveryTools.SecretDeliveryToolkit,
+  SecretDeliveryTools.layerHandlers,
+);
 const layerVoiceDuplexToolkit = toolkitRegistration(
   VoiceDuplexTools.VoiceDuplexToolkit,
   VoiceDuplexTools.layerHandlers,
@@ -2014,6 +2019,7 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
   layerBackgroundJobToolkit,
   layerSpokenCallToolkit,
+  layerSecretDeliveryToolkit,
   layerVoiceDuplexToolkit,
 );
 

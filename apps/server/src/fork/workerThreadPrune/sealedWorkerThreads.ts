@@ -265,6 +265,7 @@ export function isAllowedOnSealedThread(
     case "thread.interrupt.unresponsive":
     case "thread.background-work.settle":
     case "secret_request.record":
+    case "secret_delivery.record":
     case "feedback_request.record":
     case "handoff_request.record":
     case "link_request.record":
