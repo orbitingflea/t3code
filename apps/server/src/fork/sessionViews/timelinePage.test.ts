@@ -21,6 +21,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -621,4 +622,124 @@ it.effect(
         statements.some((query) => query.includes("payload_json") && query.includes("LIMIT ?")),
       );
     }).pipe(Effect.provide(makeProjectionLayer())),
+);
+
+it.effect("session messages show what the user heard of spoken replies", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const tid = ThreadId.make("thread:sv-spoken");
+    const run = RunId.make("run:sv-spoken");
+    yield* store.apply({
+      id: nextEventId(),
+      type: "thread.created",
+      threadId: tid,
+      occurredAt: now,
+      payload: makeThreadPayload({ id: tid }),
+    });
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+      ) VALUES (${run}, ${tid}, 1, 'codex', 'completed', '2026-08-04T12:00:00.000Z', '{}')
+    `;
+    yield* applyMessagePair(store, {
+      threadId: tid,
+      runId: run,
+      ordinal: 1,
+      itemId: "item:question",
+      messageId: MessageId.make("msg:question"),
+      role: "user",
+      text: "Is it done?",
+    });
+    const text = "It is done. The tests passed.";
+    const spoken = (status: "completed" | "interrupted", heardCount: number) => ({
+      spokenMessage: {
+        status,
+        text,
+        heardCount,
+        totalSentences: 2,
+        cutoffCharIndex: [0, "It is done.".length, text.length][heardCount],
+      },
+      message: "Spoken.",
+    });
+    const speech = (
+      ordinal: number,
+      id: string,
+      fields: Partial<Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>>,
+    ) =>
+      store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId: tid,
+        runId: run,
+        occurredAt: now,
+        payload: {
+          ...baseTurnItem(tid, run, ordinal, id),
+          type: "dynamic_tool",
+          toolName: "t3-code.voice_speak",
+          input: { text },
+          ...fields,
+        },
+      });
+    // The fast agent's speech is a reply to the message it answers.
+    yield* speech(2, "item:fast", {
+      parentItemId: TurnItemId.make("item:question"),
+      toolName: "mcp__t3-code__voice_speak",
+      output: spoken("completed", 2),
+    });
+    yield* speech(3, "item:bash", { toolName: "bash", output: "ok" });
+    yield* speech(4, "item:cut", { output: JSON.stringify(spoken("interrupted", 1)) });
+    yield* speech(5, "item:unheard", { output: JSON.stringify(spoken("interrupted", 0)) });
+    yield* speech(6, "item:rejected", { status: "failed", output: "The user is speaking." });
+    yield* speech(7, "item:speaking", { status: "running", completedAt: null });
+
+    const read = (options: Partial<ProjectionStore.ProjectionTimelinePageOptions>, id = tid) =>
+      store.getTimelinePage(id, { view: "session_messages", limit: 10, ...options });
+    const shown = (page: ProjectionStore.ProjectionTimelinePage) =>
+      page.items.map(({ position, item }) => [
+        position,
+        item.type,
+        item.type === "user_message" || item.type === "assistant_message" ? item.text : null,
+      ]);
+    const question = [0, "user_message", "Is it done?"];
+    const fast = [1, "assistant_message", text];
+    const cut = [3, "assistant_message", "It is done."];
+
+    assert.deepStrictEqual(shown(yield* read({})), [question, fast, cut]);
+    assert.deepStrictEqual(shown(yield* read({ runId: run })), [question, fast, cut]);
+    const latest = yield* read({ beforePosition: Number.POSITIVE_INFINITY, limit: 1 });
+    assert.deepStrictEqual(shown(latest), [cut]);
+    assert.isTrue(latest.hasEarlier);
+    const second = yield* read({ afterPosition: 0, limit: 1 });
+    assert.deepStrictEqual(shown(second), [fast]);
+    assert.isTrue(second.hasMore);
+    // A long item is read on by its ID, which must continue the same text.
+    assert.deepStrictEqual(shown(yield* read({ itemId: TurnItemId.make("item:cut") })), [cut]);
+
+    const trace = yield* store.getTimelinePage(tid, { view: "trace", limit: 10 });
+    assert.deepStrictEqual(
+      trace.items.slice(1).map((row) => row.item.type),
+      Array.from({ length: 6 }, () => "dynamic_tool"),
+    );
+
+    const forkId = ThreadId.make("thread:sv-spoken-fork");
+    yield* store.apply({
+      id: nextEventId(),
+      type: "thread.created",
+      threadId: forkId,
+      occurredAt: now,
+      payload: {
+        ...makeThreadPayload({ id: forkId, parentThreadId: tid, relationshipToParent: "fork" }),
+        forkedFrom: { type: "run", threadId: tid, runId: run },
+      },
+    });
+    assert.deepStrictEqual(shown(yield* read({}, forkId)), [question, fast, cut]);
+  }).pipe(
+    Effect.provide(
+      ProjectionStore.layer.pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provide(NodeCrypto.layerDigest),
+      ),
+    ),
+  ),
 );

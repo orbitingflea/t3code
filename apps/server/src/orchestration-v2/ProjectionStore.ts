@@ -148,6 +148,7 @@ import {
   mergeBackgroundJobThreadIds,
   waitedBackgroundJobs,
 } from "../fork/backgroundJobs/BackgroundJobPendingWork.ts";
+import { spokenReply } from "../fork/sessionViews/spokenReply.ts";
 import * as SessionViewTimeline from "../fork/sessionViews/timelinePage.ts";
 import { runtimeExcludePrunedBindingFragment } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
@@ -13527,7 +13528,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   sourceThreadId: row.sourceThreadId,
                   sourceItemId: row.sourceItemId,
                   visibility: row.visibility,
-                  item,
+                  item: options.view === "session_messages" ? (spokenReply(item) ?? item) : item,
                 };
               }),
             );

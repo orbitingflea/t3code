@@ -19,8 +19,8 @@ import type {
   ProjectionTimelinePage,
   ProjectionTimelinePageOptions,
 } from "../../orchestration-v2/ProjectionStore.ts";
-import { DEFERRED_WORK_ITEM_TYPES } from "../../orchestration-v2/threadHistoryPaging.ts";
 import { classifyTurnItemKind } from "./itemProjection.ts";
+import { spokenReply } from "./spokenReply.ts";
 
 interface SessionTimelineIndexRow {
   readonly sourceThreadId: ThreadId;
@@ -85,14 +85,24 @@ interface SubagentOpenerContext {
   readonly initialOpenerItemId: TurnItemId | null;
 }
 
-function isClassicVisibleMessageItem(
+/** The item as the conversation shows it, or undefined when the conversation leaves it out. */
+function classicMessageItem(
   row: SessionTimelineIndexRow,
   item: OrchestrationV2TurnItem,
   message: OrchestrationV2ConversationMessage | null,
   subagent: SubagentOpenerContext,
+): OrchestrationV2TurnItem | undefined {
+  if (item.type === "assistant_message" || item.type === "proposed_plan") return item;
+  if (item.type !== "user_message") return spokenReply(item);
+  return isClassicVisibleUserMessage(row, item, message, subagent) ? item : undefined;
+}
+
+function isClassicVisibleUserMessage(
+  row: SessionTimelineIndexRow,
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+  message: OrchestrationV2ConversationMessage | null,
+  subagent: SubagentOpenerContext,
 ): boolean {
-  if (item.type === "assistant_message" || item.type === "proposed_plan") return true;
-  if (item.type !== "user_message") return false;
   const kind = classifyTurnItemKind(item, message ?? undefined);
   if (kind === "user") return true;
   if (!subagent.isSubagent || row.sourceThreadId !== subagent.threadId) return false;
@@ -230,13 +240,14 @@ const collectClassicMessageCandidates = Effect.fn("SessionViews.collectClassicMe
 
       for (const { position, row } of slice) {
         if (row.synthetic !== undefined) {
-          if (isClassicVisibleMessageItem(row, row.synthetic, null, subagent)) {
+          const shown = classicMessageItem(row, row.synthetic, null, subagent);
+          if (shown !== undefined) {
             collected.push({
               position,
               visibility: row.visibility,
               sourceThreadId: row.sourceThreadId,
               sourceItemId: row.sourceItemId,
-              item: row.synthetic,
+              item: shown,
             });
           }
         } else {
@@ -245,13 +256,14 @@ const collectClassicMessageCandidates = Effect.fn("SessionViews.collectClassicMe
           const item = yield* decodeTurnItem(found.itemJson);
           const message =
             found.messageJson === null ? null : yield* decodeConversationMessage(found.messageJson);
-          if (!isClassicVisibleMessageItem(row, item, message, subagent)) continue;
+          const shown = classicMessageItem(row, item, message, subagent);
+          if (shown === undefined) continue;
           collected.push({
             position,
             visibility: row.visibility,
             sourceThreadId: row.sourceThreadId,
             sourceItemId: row.sourceItemId,
-            item,
+            item: shown,
           });
         }
         if (collected.length >= targetCount) break;
@@ -411,13 +423,11 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
     if (totalItems === 0) {
       return { items: [], totalItems: 0, hasMore: false, hasEarlier: false };
     }
-    const conversationExcludedTypes = sql.literal(
-      `(${DEFERRED_WORK_ITEM_TYPES.map((type) => `'${type}'`).join(", ")})`,
-    );
+    // These indexes hold every filtered column, so a skipped tool call never loads its output.
     const indexHint =
       options.runId === undefined
-        ? sql`INDEXED BY orchestration_v2_projection_turn_items_conversation_idx`
-        : sql``;
+        ? sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx`
+        : sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx`;
 
     const lookupBoundary = (edge: number) => lookupLocalBoundary(sql, allItems, totalItems, edge);
 
@@ -470,8 +480,11 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
           WHERE item.thread_id = ${threadId}
             ${runFilterItem}
             ${visibleItem}
-            AND item.type NOT IN ${conversationExcludedTypes}
-            AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')
+            AND item.inline_work_output >= 0
+            AND (
+              item.type IN ('user_message', 'assistant_message', 'proposed_plan')
+              OR (item.type = 'dynamic_tool' AND item.inline_work_output = 1)
+            )
             ${lowerSql}
             ${upperSql}
           ORDER BY item.ordinal ${dirSql}, item.turn_item_id ${dirSql}
@@ -490,8 +503,9 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
             visibility: "local",
             item: { type: item.type },
           };
-          if (!isClassicVisibleMessageItem(syntheticRow, item, message, subagent)) continue;
-          collected.push({ ordinal: row.ordinal, turn_item_id: row.turn_item_id, item });
+          const shown = classicMessageItem(syntheticRow, item, message, subagent);
+          if (shown === undefined) continue;
+          collected.push({ ordinal: row.ordinal, turn_item_id: row.turn_item_id, item: shown });
           if (collected.length >= targetCount) break;
         }
         if (rows.length < batchSize) break;
@@ -673,8 +687,22 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
     options.runId === undefined
       ? allVisibleRows!
       : allVisibleRows!.filter((row) => row.item.runId === options.runId);
-  const { earlier, inRange, afterBefore } = partitionCandidates(visibleRows, after, before, (row) =>
-    CLASSIC_MESSAGE_TYPES.has(row.item.type),
+  const shownToolKeys = new Set(
+    (yield* sql<{ readonly thread_id: string; readonly turn_item_id: string }>`
+      SELECT thread_id, turn_item_id
+      FROM orchestration_v2_projection_turn_items
+        INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+      WHERE thread_id IN ${sql.in([...new Set(visibleRows.map((row) => row.sourceThreadId))])}
+        AND type = 'dynamic_tool' AND inline_work_output >= 0 AND inline_work_output = 1
+    `).map((row) => `${row.thread_id}:${row.turn_item_id}`),
+  );
+  const { earlier, inRange, afterBefore } = partitionCandidates(
+    visibleRows,
+    after,
+    before,
+    (row) =>
+      CLASSIC_MESSAGE_TYPES.has(row.item.type) ||
+      shownToolKeys.has(`${row.sourceThreadId}:${row.sourceItemId}`),
   );
   const hasVisibleIn = (subset: ReadonlyArray<IndexedCandidate>) =>
     collectClassicMessageCandidates(sql, subset, 1, subagent).pipe(
