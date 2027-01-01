@@ -896,7 +896,8 @@ describe("ThreadTitleRegenerationService", () => {
               variant,
             );
 
-            const attempt = pendingProjection.messages[0]?.voiceTranscripts?.[recording.id]?.updatedAt;
+            const attempt =
+              pendingProjection.messages[0]?.voiceTranscripts?.[recording.id]?.updatedAt;
             assert.isString(attempt, variant);
             yield* threads.dispatch({
               type: "thread.voice-transcript.apply",
@@ -953,7 +954,6 @@ describe("ThreadTitleRegenerationService", () => {
           const outbox = yield* EffectOutbox.EffectOutboxV2;
           const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
 
-          // Multi-recording opening message waits until both recordings settle.
           const multiThreadId = ThreadId.make("thread:title:voice-multi");
           yield* threads.dispatch({
             type: "thread.create",
@@ -998,8 +998,8 @@ describe("ThreadTitleRegenerationService", () => {
             creationSource: "web",
           });
           const multiPending = yield* threads.getThreadProjection(multiThreadId);
-          const attemptA = multiPending.messages[0]?.voiceTranscripts?.[clipA.id]?.updatedAt!;
-          const attemptB = multiPending.messages[0]?.voiceTranscripts?.[clipB.id]?.updatedAt!;
+          const attemptA = multiPending.messages[0]!.voiceTranscripts![clipA.id]!.updatedAt;
+          const attemptB = multiPending.messages[0]!.voiceTranscripts![clipB.id]!.updatedAt;
           yield* threads.dispatch({
             type: "thread.voice-transcript.apply",
             commandId: CommandId.make("command:title:voice-multi:apply-a"),
@@ -1009,7 +1009,9 @@ describe("ThreadTitleRegenerationService", () => {
             attempt: attemptA,
             outcome: { status: "completed", transcript: "Fix the billing webhook" },
           });
-          assert.isNull((yield* threads.getThreadProjection(multiThreadId)).thread.titleRegeneration);
+          assert.isNull(
+            (yield* threads.getThreadProjection(multiThreadId)).thread.titleRegeneration,
+          );
           yield* threads.dispatch({
             type: "thread.voice-transcript.apply",
             commandId: CommandId.make("command:title:voice-multi:apply-b"),
@@ -1032,7 +1034,6 @@ describe("ThreadTitleRegenerationService", () => {
           assert.include(multiCall?.message, "and retry failed deliveries");
           assert.deepEqual(multiCall?.attachments, []);
 
-          // Manual regenerate also uses completed voice transcripts instead of raw audio metadata.
           const regenRequestId = yield* armRegeneration({
             command: "command:title:voice-multi:regen",
             threadId: multiThreadId,
@@ -1047,8 +1048,6 @@ describe("ThreadTitleRegenerationService", () => {
           assert.notInclude(regenCall?.message, "voice message (not transcribed)");
           assert.deepEqual(regenCall?.attachments, []);
 
-          // Failed voice-only opening message does not enqueue an empty initial title; a retry that
-          // succeeds triggers initial title generation.
           const retryThreadId = ThreadId.make("thread:title:voice-retry");
           yield* threads.dispatch({
             type: "thread.create",
@@ -1085,8 +1084,8 @@ describe("ThreadTitleRegenerationService", () => {
             createdBy: "user",
             creationSource: "web",
           });
-          const firstAttempt = (yield* threads.getThreadProjection(retryThreadId)).messages[0]
-            ?.voiceTranscripts?.[retryClip.id]?.updatedAt!;
+          const firstAttempt = (yield* threads.getThreadProjection(retryThreadId)).messages[0]!
+            .voiceTranscripts![retryClip.id]!.updatedAt;
           yield* threads.dispatch({
             type: "thread.voice-transcript.apply",
             commandId: CommandId.make("command:title:voice-retry:fail"),
@@ -1096,7 +1095,9 @@ describe("ThreadTitleRegenerationService", () => {
             attempt: firstAttempt,
             outcome: { status: "failed", error: "transient error" },
           });
-          assert.isNull((yield* threads.getThreadProjection(retryThreadId)).thread.titleRegeneration);
+          assert.isNull(
+            (yield* threads.getThreadProjection(retryThreadId)).thread.titleRegeneration,
+          );
           yield* TestClock.adjust("1 second");
           yield* threads.dispatch({
             type: "thread.voice-transcript.retry",
@@ -1105,8 +1106,8 @@ describe("ThreadTitleRegenerationService", () => {
             messageId: retryMessageId,
             attachmentId: retryClip.id,
           });
-          const retryAttempt = (yield* threads.getThreadProjection(retryThreadId)).messages[0]
-            ?.voiceTranscripts?.[retryClip.id]?.updatedAt!;
+          const retryAttempt = (yield* threads.getThreadProjection(retryThreadId)).messages[0]!
+            .voiceTranscripts![retryClip.id]!.updatedAt;
           yield* threads.dispatch({
             type: "thread.voice-transcript.apply",
             commandId: CommandId.make("command:title:voice-retry:succeed"),
@@ -1123,7 +1124,6 @@ describe("ThreadTitleRegenerationService", () => {
             Option.isSome(yield* outbox.get(`effect:${retryRequestId}:thread-title.generate`)),
           );
 
-          // Preset-titled and manually renamed threads never get auto-titled after transcription.
           for (const kind of ["preset", "renamed"] as const) {
             const guardedThreadId = ThreadId.make(`thread:title:voice-guard:${kind}`);
             yield* threads.dispatch({
@@ -1169,8 +1169,8 @@ describe("ThreadTitleRegenerationService", () => {
                 title: "User chosen title",
               });
             }
-            const guardAttempt = (yield* threads.getThreadProjection(guardedThreadId)).messages[0]
-              ?.voiceTranscripts?.[guardClip.id]?.updatedAt!;
+            const guardAttempt = (yield* threads.getThreadProjection(guardedThreadId)).messages[0]!
+              .voiceTranscripts![guardClip.id]!.updatedAt;
             yield* threads.dispatch({
               type: "thread.voice-transcript.apply",
               commandId: CommandId.make(`command:title:voice-guard:${kind}:apply`),
@@ -1181,13 +1181,146 @@ describe("ThreadTitleRegenerationService", () => {
               outcome: { status: "completed", transcript: "Some spoken words" },
             });
             const afterGuard = yield* threads.getThreadProjection(guardedThreadId);
-            assert.isNull(afterGuard.thread.titleRegeneration, kind);
+            assert.isNotOk(afterGuard.thread.titleRegeneration, kind);
             assert.equal(
               afterGuard.thread.title,
               kind === "preset" ? "[API] #4821 - preset title" : "User chosen title",
               kind,
             );
           }
+
+          const mixedThreadId = ThreadId.make("thread:title:voice-mixed-fail");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("command:title:voice-mixed-fail:create"),
+            threadId: mixedThreadId,
+            projectId,
+            title: "New thread",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const mixedClip = {
+            type: "file" as const,
+            id: createAttachmentId(mixedThreadId)!,
+            name: "recording-1734300000005.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 16_044,
+          };
+          const mixedMessageId = MessageId.make("message:title:voice-mixed-fail");
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("command:title:voice-mixed-fail:dispatch"),
+            threadId: mixedThreadId,
+            messageId: mixedMessageId,
+            text: "Fix checkout timeout",
+            titleSeed: "Fix checkout timeout",
+            attachments: [mixedClip],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          assert.isNull(
+            (yield* threads.getThreadProjection(mixedThreadId)).thread.titleRegeneration,
+          );
+          const mixedAttempt = (yield* threads.getThreadProjection(mixedThreadId)).messages[0]!
+            .voiceTranscripts![mixedClip.id]!.updatedAt;
+          yield* threads.dispatch({
+            type: "thread.voice-transcript.apply",
+            commandId: CommandId.make("command:title:voice-mixed-fail:apply"),
+            threadId: mixedThreadId,
+            messageId: mixedMessageId,
+            attachmentId: mixedClip.id,
+            attempt: mixedAttempt,
+            outcome: { status: "failed", error: "provider unavailable" },
+          });
+          const mixedRequestId = (yield* threads.getThreadProjection(mixedThreadId)).thread
+            .titleRegeneration?.requestId;
+          assert.isDefined(mixedRequestId);
+          yield* service.execute({
+            threadId: mixedThreadId,
+            requestId: mixedRequestId!,
+            kind: { type: "initial", messageId: mixedMessageId },
+          });
+          const mixedCall = harness.generateThreadTitle.mock.lastCall?.[0];
+          assert.equal(mixedCall?.message, "Fix checkout timeout");
+          assert.deepEqual(mixedCall?.attachments, []);
+
+          const editThreadId = ThreadId.make("thread:title:voice-edit");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("command:title:voice-edit:create"),
+            threadId: editThreadId,
+            projectId,
+            title: "New thread",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const editClip = {
+            type: "file" as const,
+            id: createAttachmentId(editThreadId)!,
+            name: "recording-1734300000006.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 16_044,
+          };
+          const editMessageId = MessageId.make("message:title:voice-edit");
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("command:title:voice-edit:compact"),
+            threadId: editThreadId,
+            messageId: MessageId.make("message:title:voice-edit:compact"),
+            text: "/compact",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("command:title:voice-edit:dispatch"),
+            threadId: editThreadId,
+            messageId: editMessageId,
+            text: "",
+            titleSeed: "Voice",
+            attachments: [editClip],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const editRunId = (yield* threads.getThreadProjection(editThreadId)).runs.find(
+            (run) => run.userMessageId === editMessageId,
+          )!.id;
+          yield* threads.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("command:title:voice-edit:edit"),
+            threadId: editThreadId,
+            runId: editRunId,
+            text: "Replace voice note with typed request",
+            attachments: [],
+          });
+          const editRequestId = (yield* threads.getThreadProjection(editThreadId)).thread
+            .titleRegeneration?.requestId;
+          assert.isDefined(editRequestId);
+          yield* service.execute({
+            threadId: editThreadId,
+            requestId: editRequestId!,
+            kind: { type: "initial", messageId: editMessageId },
+          });
+          const editCall = harness.generateThreadTitle.mock.lastCall?.[0];
+          assert.equal(editCall?.message, "Replace voice note with typed request");
+          assert.deepEqual(editCall?.attachments, []);
         }).pipe(Effect.provide(harness.layer));
       }),
   );

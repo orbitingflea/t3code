@@ -4458,6 +4458,96 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("skips post-reply voice retitling once the opening recording was transcribed", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-layer-voice-title-transcribed");
+      const recording = {
+        type: "file" as const,
+        id: createAttachmentId(threadId)!,
+        name: "recording-1734300000000.wav",
+        mimeType: "audio/wav",
+        sizeBytes: 32_044,
+      };
+      const messageId = MessageId.make("runtime-layer-voice-title-transcribed-message");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-voice-title-transcribed-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-layer-voice-title-transcribed-project"),
+        title: "New thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-voice-title-transcribed",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-voice-title-transcribed-message"),
+        threadId,
+        messageId,
+        titleSeed: "Voice",
+        text: "",
+        attachments: [recording],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const pending = yield* orchestrator.getThreadProjection(threadId);
+      const run = pending.runs[0]!;
+      const attempt = pending.messages[0]!.voiceTranscripts![recording.id]!.updatedAt;
+      yield* orchestrator.dispatch({
+        type: "thread.voice-transcript.apply",
+        commandId: CommandId.make("runtime-layer-voice-title-transcribed-apply"),
+        threadId,
+        messageId,
+        attachmentId: recording.id,
+        attempt,
+        outcome: { status: "completed", transcript: "Fix the sidebar layout" },
+      });
+      const armed = yield* orchestrator.getThreadProjection(threadId);
+      const initialRequestId = armed.thread.titleRegeneration!.requestId;
+      yield* orchestrator.dispatch({
+        type: "thread.title.regeneration.complete",
+        commandId: CommandId.make("runtime-layer-voice-title-transcribed-complete-title"),
+        threadId,
+        requestId: initialRequestId,
+        title: "Fix sidebar layout",
+      });
+
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-layer-voice-title-transcribed-completed"),
+        events: [
+          {
+            id: EventId.make("runtime-layer-voice-title-transcribed-completed"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* TestClock.adjust("1 second");
+
+      const retitleEffect = yield* effectOutbox.get(
+        `effect:command:voice-thread-title:${run.id}:thread-title.generate`,
+      );
+      assert.isTrue(Option.isNone(retitleEffect));
+      const finalProjection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(finalProjection.thread.title, "Fix sidebar layout");
+      assert.isNull(finalProjection.thread.titleRegeneration);
+    }),
+  );
+
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
   it.effect("archive keeps preparing and queued runs cancelled through disposal and replay", () =>
     Effect.gen(function* () {

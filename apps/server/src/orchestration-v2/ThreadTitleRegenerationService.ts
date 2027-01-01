@@ -1,6 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
@@ -25,6 +24,7 @@ import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { resolveMessageForThreadTitle } from "../fork/voiceTranscription/voiceThreadTitle.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
 import { timeoutResponse } from "@t3tools/provider-core/server/textGenerationOperations";
@@ -166,7 +166,12 @@ const make = Effect.gen(function* () {
       title ??= source.thread.title;
       current = source.thread;
     }
-    const context = formatThreadTitleContext(history.reverse().flat());
+    const context = formatThreadTitleContext(
+      history
+        .reverse()
+        .flat()
+        .map((message) => resolveMessageForThreadTitle(message, "conversation")),
+    );
     return title === undefined || context.message.length === 0
       ? undefined
       : { title, history: context.message };
@@ -211,17 +216,21 @@ const make = Effect.gen(function* () {
         const message = projection.messages.find(
           (candidate) => candidate.id === messageId && !candidate.streaming,
         );
+        const resolved =
+          message === undefined ? undefined : resolveMessageForThreadTitle(message, "initial");
         context =
-          message === undefined
+          resolved === undefined
             ? { message: "", attachments: [] }
             : {
-                message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
-                attachments: message.attachments,
+                message: resolved.text,
+                attachments: resolved.attachments,
               };
-        if (message !== undefined) referencedTitles = yield* referencedThreadTitles(message);
+        if (resolved !== undefined) referencedTitles = yield* referencedThreadTitles(resolved);
       } else {
         context = formatThreadTitleContext(
-          projection.messages.filter((message) => !message.streaming),
+          projection.messages
+            .filter((message) => !message.streaming)
+            .map((message) => resolveMessageForThreadTitle(message, "conversation")),
         );
       }
       // A deleted source should not cost the fork its title.

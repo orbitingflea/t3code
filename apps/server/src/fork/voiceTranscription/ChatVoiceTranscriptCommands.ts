@@ -77,6 +77,7 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
               .map((run) => run.id),
           );
     const now = yield* DateTime.now;
+    const updatedMessages: Array<OrchestrationV2ConversationMessage> = [];
 
     for (const message of messages) {
       if (
@@ -96,18 +97,21 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
       const updated = input.update(message, DateTime.toEpochMillis(now));
       if (updated === null) continue;
 
+      const updatedMessage: OrchestrationV2ConversationMessage = {
+        ...message,
+        voiceTranscripts: updated,
+      };
+      updatedMessages.push(updatedMessage);
       yield* emit({
         type: "message.updated",
         threadId,
         ...(message.runId === null ? {} : { runId: message.runId }),
         ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
         occurredAt: now,
-        payload: {
-          ...message,
-          voiceTranscripts: updated,
-        },
+        payload: updatedMessage,
       });
     }
+    return updatedMessages;
   },
 );
 
@@ -255,7 +259,7 @@ export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscript
     readonly onProjectionError: (cause: unknown) => EProj;
   }) {
     const { command, ...rest } = input;
-    yield* updateVoiceTranscripts({
+    return yield* updateVoiceTranscripts({
       ...rest,
       threadId: command.threadId,
       messageIds: [command.messageId],
