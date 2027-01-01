@@ -467,11 +467,7 @@ const make = Effect.gen(function* () {
     };
   });
 
-<<<<<<< origin/main
-  return SpeechSynthesisStreams.of({ start, read, readPcm, timings });
-=======
-  return SpeechSynthesisStreams.of({ start, read, timings, cancel });
->>>>>>> upstream/main
+  return SpeechSynthesisStreams.of({ start, read, readPcm, timings, cancel });
 });
 
 export const layer = Layer.effect(SpeechSynthesisStreams, make);

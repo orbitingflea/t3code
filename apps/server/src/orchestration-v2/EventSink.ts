@@ -50,7 +50,7 @@ import * as SqlError from "effect/sql/SqlError";
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
-import { makeRunOutcomeRecorder } from "./RunMetrics.ts";
+import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -63,6 +63,9 @@ import {
   assertSealedCommandGate,
   assertSealedRejectedCommandGate,
   assertSealedWriteAllowed,
+  hasPrunedWorkerLedgerTable,
+  isAtomicSealedThreadGuardError,
+  prepareAtomicSealedThreadGuard,
   PrunedWorkerHistoryError,
   wrapEventSinkWithSealedErrors,
 } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
@@ -428,6 +431,7 @@ const layerBase: Layer.Layer<
       yield* Effect.serviceOption(StoredEventsCommitHookTag),
     );
     const sql = yield* SqlClient.SqlClient;
+    yield* hasPrunedWorkerLedgerTable(sql).pipe(Effect.orElseSucceed(() => false));
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -534,33 +538,22 @@ const layerBase: Layer.Layer<
       return unknown ? undefined : outcomes;
     });
     const linkStreamingText = makeStreamingTextLinker();
-<<<<<<< origin/main
     const publishCommittedEvents = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
       Effect.sync(() => {
-        // Links hold on to text, so a thread nobody is subscribed to gets none.
-        for (const { event } of events)
+        for (const { event } of events) {
+          if (event.type === "thread.created") rememberLineage(event.payload);
+          // Links hold on to text, so a thread nobody is subscribed to gets none.
           if (threadChannelCounts.has(event.threadId)) linkStreamingText(event);
+        }
       }).pipe(
-=======
+        Effect.andThen(eventStore.publishCommitted(events)),
+        Effect.andThen(publishLiveEvents(events)),
+      );
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
       outcomes: ReadonlyArray<RunOutcome>,
-    ) =>
-      runOutcomes.record(outcomes).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            for (const { event } of events) {
-              if (event.type === "thread.created") rememberLineage(event.payload);
-              // Links hold on to text, so a thread nobody is subscribed to gets none.
-              if (threadChannelCounts.has(event.threadId)) linkStreamingText(event);
-            }
-          }),
-        ),
->>>>>>> upstream/main
-        Effect.andThen(eventStore.publishCommitted(events)),
-        Effect.andThen(publishLiveEvents(events)),
-      );
+    ) => runOutcomes.record(outcomes).pipe(Effect.andThen(publishCommittedEvents(events)));
     const publishWrite = Effect.fnUntraced(function* (
       effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>,
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -888,7 +881,6 @@ const layerBase: Layer.Layer<
       return rows.length > 0;
     });
 
-<<<<<<< origin/main
     // A reply to a message can come before the thread's agent reads it, so it goes along when the
     // message moves. The enclosing write span already traces this.
     const repliesMovedWith = Effect.fnUntraced(function* (
@@ -921,6 +913,15 @@ const layerBase: Layer.Layer<
       ).pipe(Effect.map((moved) => moved.flat()));
     });
 
+    const runOrdinalsIn = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+      new Map(
+        events.flatMap((event) =>
+          event.type === "run.created" || event.type === "run.updated"
+            ? [[event.payload.id, event.payload.ordinal] as const]
+            : [],
+        ),
+      );
+
     const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
       inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
@@ -930,29 +931,8 @@ const layerBase: Layer.Layer<
         yield* recoveryRowEvents(inputEvents, projectionStore.getTurnItem),
         projectionStore,
       );
-      const runOrdinals = new Map(
-=======
-    const runOrdinalsIn = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
-      new Map(
->>>>>>> upstream/main
-        events.flatMap((event) =>
-          event.type === "run.created" || event.type === "run.updated"
-            ? [[event.payload.id, event.payload.ordinal] as const]
-            : [],
-        ),
-      );
-<<<<<<< origin/main
-      return yield* Effect.forEach(
-=======
-
-    const normalizeEvents = (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
-      moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
-      keepStoredContextUsage = false,
-    ) => {
       const runOrdinals = runOrdinalsIn(events);
-      return Effect.forEach(
->>>>>>> upstream/main
+      return yield* Effect.forEach(
         events,
         (input) =>
           Effect.gen(function* (): Effect.fn.Return<
@@ -1031,10 +1011,18 @@ const layerBase: Layer.Layer<
       const { events, normalized = false } = input;
       if (
         events.length === 0 ||
+        (onCommitted !== undefined &&
+          (onCommitted.eventTypes === undefined ||
+            events.some((event) => onCommitted.eventTypes!.has(event.type)))) ||
         events.some(
           (event) =>
+            event.type === "thread.created" ||
             ProjectionStore.projectionReadsStoredRow(event) ||
-            (!normalized && normalizationReadsStoredRow(event, input.keepStoredContextUsage)),
+            (!normalized &&
+              (normalizationReadsStoredRow(event, input.keepStoredContextUsage) ||
+                (event.type === "context-handoff.updated" && Boolean(event.payload.recovery)) ||
+                (event.type === "message.updated" && event.payload.role === "user") ||
+                (event.type === "turn-item.updated" && event.payload.type === "user_message"))),
         )
       ) {
         return undefined;
@@ -1296,13 +1284,23 @@ const layerBase: Layer.Layer<
         const outcomes = yield* prepareKnownOutcomes(input.events);
         const prepared = outcomes && (yield* prepareWrite(input));
         if (prepared !== undefined) {
-          return yield* coordinator.barrier(
+          const sealedGuard = prepareAtomicSealedThreadGuard(sql, [
+            ...projectedThreadIds(input.events),
+            ...input.effects.map((effect) => effect.threadId),
+          ]);
+          const committed = yield* coordinator.barrier(
             commitAtomicAndPublish(
-              (batch) => batch(prepared.statements).pipe(Effect.map(prepared.stored)),
-              (stored) => publishWrite(input.effects, stored, outcomes!),
+              (batch) =>
+                batch([...sealedGuard, ...prepared.statements]).pipe(
+                  Effect.map((results) => prepared.stored(results.slice(sealedGuard.length))),
+                  Effect.catchIf(isAtomicSealedThreadGuardError, () => Effect.undefined),
+                ),
+              (stored) =>
+                stored === undefined ? Effect.void : publishWrite(input.effects, stored, outcomes!),
             ),
             projectedThreadIds(input.events),
           );
+          if (committed !== undefined) return committed;
         }
       }
       const { committed } = yield* commitThenPublish(
@@ -1350,8 +1348,12 @@ const layerBase: Layer.Layer<
               ? yield* prepareWrite({ ...input, events: guardedEvents })
               : undefined;
           if (prepared !== undefined) {
+            yield* assertSealedWriteAllowed(sql, guardedEvents, input.effects);
             const committed = prepared.stored(yield* sql.batch(prepared.statements));
-            return { committed, outcomes: yield* runOutcomes.prepare(committed) };
+            return {
+              committed,
+              publish: publishStoredEvents(committed, yield* runOutcomes.prepare(committed)),
+            };
           }
           const normalized = yield* normalizeEvents(
             guardedEvents,
@@ -1375,9 +1377,10 @@ const layerBase: Layer.Layer<
                 AND event_type = 'provider-session.updated'
             `;
           }
-<<<<<<< origin/main
-          const publish = yield* applyStoredEvents(committed);
-          yield* effectOutbox.enqueue(input.effects);
+          const publish = yield* applyStoredEvents(
+            committed,
+            yield* effectOutbox.prepareEnqueue(input.effects),
+          );
           return { committed, publish };
         }).pipe(Effect.withTracerEnabled(false)),
         ({ publish }) =>
@@ -1390,15 +1393,6 @@ const layerBase: Layer.Layer<
             }
             yield* publish;
           }),
-=======
-          const outcomes = yield* applyStoredEvents(
-            committed,
-            yield* effectOutbox.prepareEnqueue(input.effects),
-          );
-          return { committed, outcomes };
-        }).pipe(Effect.withTracerEnabled(false)),
-        ({ committed, outcomes }) => publishWrite(input.effects, committed, outcomes),
->>>>>>> upstream/main
       );
       return committed;
     });
@@ -1523,9 +1517,7 @@ const layerBase: Layer.Layer<
               undefined,
               input.keepStoredContextUsage,
             );
-<<<<<<< origin/main
             yield* assertSealedWriteAllowed(sql, normalized, input.effects ?? []);
-=======
             const prepared =
               input.cancelUnsettledEffects === undefined
                 ? yield* prepareWrite({
@@ -1540,34 +1532,27 @@ const layerBase: Layer.Layer<
               return {
                 committed: true as const,
                 storedEvents,
-                outcomes: yield* runOutcomes.prepare(storedEvents),
+                publish: publishStoredEvents(
+                  storedEvents,
+                  yield* runOutcomes.prepare(storedEvents),
+                ),
                 cancelledEffectIds: [] as ReadonlyArray<string>,
               };
             }
->>>>>>> upstream/main
             const storedEvents = yield* eventStore.append({
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
               events: normalized,
             });
-<<<<<<< origin/main
-            const publish = yield* applyStoredEvents(storedEvents);
-=======
             const outboxWrites = yield* effectOutbox.prepareEnqueue(input.effects ?? []);
             const cancels = input.cancelUnsettledEffects !== undefined;
-            const outcomes = yield* applyStoredEvents(storedEvents, cancels ? [] : outboxWrites);
->>>>>>> upstream/main
+            const publish = yield* applyStoredEvents(storedEvents, cancels ? [] : outboxWrites);
             const cancelledEffectIds = yield* cancelUnsettledEffects(
               input.threadId,
               input.cancelUnsettledEffects,
             );
-<<<<<<< origin/main
-            yield* effectOutbox.enqueue(input.effects ?? []);
-            return { committed: true as const, storedEvents, publish, cancelledEffectIds };
-=======
             // Queued after the cancellation, which would otherwise take these effects too.
             if (cancels) yield* sql.batch(outboxWrites);
-            return { committed: true as const, storedEvents, outcomes, cancelledEffectIds };
->>>>>>> upstream/main
+            return { committed: true as const, storedEvents, publish, cancelledEffectIds };
           }),
           (result) =>
             Effect.gen(function* () {
@@ -1843,21 +1828,32 @@ const layerBase: Layer.Layer<
             status: "accepted",
             error: null,
           };
+          const sealedGuard = prepareAtomicSealedThreadGuard(sql, [
+            input.threadId,
+            ...(input.targetThreadIds ?? []),
+            ...projectedThreadIds(input.events),
+            ...input.effects.map((effect) => effect.threadId),
+          ]);
           const { reserve, settle } = commandReceipts.prepareCommit(reserved);
           const storedEvents = yield* coordinator.barrier(
             commitAtomicAndPublish(
               (batch) =>
-                batch([reserve, ...prepared.statements, settle]).pipe(
-                  Effect.map((results) => prepared.stored(results.slice(1))),
+                batch([...sealedGuard, reserve, ...prepared.statements, settle]).pipe(
+                  Effect.map((results) => prepared.stored(results.slice(sealedGuard.length + 1))),
+                  Effect.catchIf(isAtomicSealedThreadGuardError, () =>
+                    Effect.succeed("sealed" as const),
+                  ),
                   Effect.catchIf(isCommandIdTaken, () => Effect.undefined),
                 ),
               (stored) =>
-                stored === undefined ? Effect.void : publishWrite(input.effects, stored, outcomes!),
+                stored === undefined || stored === "sealed"
+                  ? Effect.void
+                  : publishWrite(input.effects, stored, outcomes!),
             ),
             [input.threadId, ...projectedThreadIds(input.events)],
             "command",
           );
-          if (storedEvents !== undefined) {
+          if (storedEvents !== undefined && storedEvents !== "sealed") {
             return {
               receipt: { ...reserved, resultSequence: storedEvents.at(-1)!.sequence },
               storedEvents,
@@ -1865,15 +1861,17 @@ const layerBase: Layer.Layer<
               cancelledEffectCount: 0,
             };
           }
-          const existing = yield* sql
-            .withTransaction(existingCommandResult(input.commandId))
-            .pipe(NodeSqliteClient.readOnly);
-          return {
-            receipt: existing.receipt,
-            storedEvents: existing.storedEvents,
-            committed: false,
-            cancelledEffectCount: 0,
-          };
+          if (storedEvents === undefined) {
+            const existing = yield* sql
+              .withTransaction(existingCommandResult(input.commandId))
+              .pipe(NodeSqliteClient.readOnly);
+            return {
+              receipt: existing.receipt,
+              storedEvents: existing.storedEvents,
+              committed: false,
+              cancelledEffectCount: 0,
+            };
+          }
         }
       }
       const result = yield* commitThenPublish(
@@ -1999,15 +1997,6 @@ const layerBase: Layer.Layer<
               new Error(`Command ${input.commandId} produced no orchestration events.`),
             );
           }
-<<<<<<< origin/main
-          const publish = yield* applyStoredEvents(storedEvents);
-          const cancelledEffectIds = yield* cancelUnsettledEffects(
-            input.threadId,
-            input.cancelUnsettledEffects,
-          );
-          yield* effectOutbox.enqueue(input.effects);
-=======
->>>>>>> upstream/main
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,
@@ -2017,30 +2006,19 @@ const layerBase: Layer.Layer<
             status: "accepted",
             error: null,
           };
-<<<<<<< origin/main
-          yield* commandReceipts.upsert(receipt);
-          return {
-            receipt,
-            storedEvents,
-            publish,
-            committed: true as const,
-            cancelledEffectIds,
-          };
-=======
           const trailingWrites = [
             ...(yield* effectOutbox.prepareEnqueue(input.effects)),
             commandReceipts.prepareUpsert(receipt),
           ];
           const cancels = input.cancelUnsettledEffects !== undefined;
-          const outcomes = yield* applyStoredEvents(storedEvents, cancels ? [] : trailingWrites);
+          const publish = yield* applyStoredEvents(storedEvents, cancels ? [] : trailingWrites);
           const cancelledEffectIds = yield* cancelUnsettledEffects(
             input.threadId,
             input.cancelUnsettledEffects,
           );
           // Queued after the cancellation, which would otherwise take these effects too.
           if (cancels) yield* sql.batch(trailingWrites);
-          return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
->>>>>>> upstream/main
+          return { receipt, storedEvents, publish, committed: true as const, cancelledEffectIds };
         }),
         (result) =>
           Effect.gen(function* () {

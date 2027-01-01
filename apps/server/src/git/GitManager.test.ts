@@ -12,7 +12,8 @@ import {
   GitCommandError,
   TextGenerationError,
 } from "@t3tools/contracts/git";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type PullRequestActionInput,
   type PullRequestSummary,
@@ -2606,8 +2607,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-<<<<<<< origin/main
-=======
   const claudeWorkProvider: ServerProvider = {
     instanceId: ProviderInstanceId.make("claude_work"),
     driver: ProviderDriverKind.make("claudeAgent"),
@@ -2888,7 +2887,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
->>>>>>> upstream/main
   describe("createPullRequest and the repository's push hooks", () => {
     /** A feature branch with one unpushed commit, and hooks kept in the checkout as husky does. */
     const hookedRepo = Effect.fn(function* () {

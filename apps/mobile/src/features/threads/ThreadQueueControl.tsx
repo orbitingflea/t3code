@@ -379,7 +379,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           composerModelMentionsToPlainText(
             value,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
-<<<<<<< origin/main
           );
         const title =
           withModelNames(controls.displayText) ||
@@ -393,8 +392,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               {`${context.guest.name}  `}
             </Text>
           );
-=======
-          ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the action.
         const removeAccessibility: ThreadSwipeAccessibility = {
           accessibilityActions: controls.canDismiss
@@ -404,7 +401,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             if (nativeEvent.actionName === "remove") void act(run.id, "remove");
           },
         };
->>>>>>> upstream/main
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -454,12 +450,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   }
                 >
                   <Pressable
-<<<<<<< origin/main
+                    {...removeAccessibility}
                     // The voice player and Retry inside need their own screen reader stops.
                     accessible={voiceTranscripts === undefined}
-=======
-                    {...removeAccessibility}
->>>>>>> upstream/main
                     accessibilityRole="button"
                     accessibilityLabel={title}
                     accessibilityHint={

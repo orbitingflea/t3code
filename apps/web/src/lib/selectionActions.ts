@@ -1,4 +1,4 @@
-<<<<<<< origin/main
+import { isElectron } from "~/env";
 import {
   resolveNonOverlappingSelectionToolbarPosition,
   type SelectionToolbarPositionInput,
@@ -6,16 +6,9 @@ import {
 
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
-=======
-import { isElectron } from "~/env";
-
-export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
-const SELECTION_SCROLL_SETTLE_MS = 150;
-const SELECTION_TOOLBAR_GAP = 6;
 // What the browser draws below a touch selection: Chromium its handles, iOS Safari its Copy bar.
 const TOUCH_HANDLE_HEIGHT = 32;
 const IOS_COPY_BAR_HEIGHT = 64;
->>>>>>> upstream/main
 const SELECTION_TOOLBAR_MARGIN = 8;
 export type SelectionPoint = { x: number; y: number };
 
@@ -33,35 +26,8 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 /**
  * Places a selection toolbar clear of both the visible selected text and the pointer release point.
  */
-<<<<<<< origin/main
 export function resolveSelectionToolbarPosition(options: SelectionToolbarPositionInput) {
   return resolveNonOverlappingSelectionToolbarPosition(options);
-=======
-export function resolveSelectionToolbarPosition(
-  options: SelectionToolbarSpace & {
-    selection: { top: number; bottom: number };
-    anchorLeft: number;
-    releaseX?: number | null;
-    touchClearance?: number;
-    size: { width: number; height: number };
-  },
-) {
-  const { bounds, selection, anchorLeft, releaseX, size, viewport } = options;
-  const minLeft = Math.max(bounds.left, 0) + SELECTION_TOOLBAR_MARGIN;
-  const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;
-  const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
-  const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
-  const left = releaseX == null ? anchorLeft : releaseX - RELEASE_INSET;
-  const below = Math.max(
-    selection.bottom + (options.touchClearance ?? 0) + SELECTION_TOOLBAR_GAP,
-    minTop,
-  );
-  const above = Math.min(selection.top - SELECTION_TOOLBAR_GAP - size.height, maxTop);
-  return {
-    x: Math.max(minLeft, Math.min(left, maxLeft)),
-    y: below <= maxTop ? below : above >= minTop ? above : Math.max(minTop, maxTop),
-  };
->>>>>>> upstream/main
 }
 
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
@@ -124,18 +90,13 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-<<<<<<< origin/main
-  /** `release` is where a mouse or pen selection let go; null for every other selection. */
-  onSelection: (release: SelectionPoint | null) => void;
-=======
   /** Only take over a touch context menu when this surface can act on the selection. */
   canHandleTouchSelection?: (target: EventTarget | null) => boolean;
   /**
-   * `releaseX` is where a single-click mouse or pen drag let go; null for every other selection.
+   * `release` is where a mouse or pen selection let go; null for every other selection.
    * `touchClearance` is the space to leave below a touch selection; 0 for every other one.
    */
-  onSelection: (releaseX: number | null, touchClearance: number) => void;
->>>>>>> upstream/main
+  onSelection: (release: SelectionPoint | null, touchClearance: number) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
@@ -173,15 +134,7 @@ export function observeSelectionActions({
     cancel();
     onDismiss("cancel");
   };
-<<<<<<< origin/main
-  const onContextMenu = () => {
-    cancel();
-    onDismiss("interaction");
-  };
   const schedule = (delay: number, point: SelectionPoint | null = null) => {
-=======
-  const schedule = (delay: number, x: number | null = null) => {
->>>>>>> upstream/main
     restorable = true;
     release = point;
     cancelPending();
@@ -189,11 +142,7 @@ export function observeSelectionActions({
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-<<<<<<< origin/main
-        onSelection(point);
-=======
-        onSelection(x, touchClearance);
->>>>>>> upstream/main
+        onSelection(point, touchClearance);
       });
     }, delay);
   };

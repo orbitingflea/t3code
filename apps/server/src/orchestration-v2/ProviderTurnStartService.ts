@@ -1355,9 +1355,7 @@ export const layer: Layer.Layer<
         )
           ? firstHandoff
           : undefined;
-<<<<<<< origin/main
       const uncovered = Recovery.uncovered(projection.contextHandoffs, run);
-=======
       // A server stopped before the prompt went out queues the run again, and the session it had
       // opened resumes without the unsent history. A later rewind can discard turns that history
       // quotes, but a range from another thread (a fork source, a merge-back) numbers other runs.
@@ -1405,7 +1403,6 @@ export const layer: Layer.Layer<
               later.delivery.status !== "pending" &&
               later.coveredRunOrdinals.to >= handoff.coveredRunOrdinals.to,
           ));
->>>>>>> upstream/main
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
@@ -2401,11 +2398,7 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = handoffs;
       let resumeFellBack = false;
-<<<<<<< origin/main
-=======
-      const slashCommand = isSlashCommandMessage(providerMessage);
       const deferInline = defersInlineContext(providerMessage);
->>>>>>> upstream/main
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -2861,7 +2854,7 @@ export const layer: Layer.Layer<
       };
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
-          const { missedRunIds, isCovered, missedRuns } = context;
+          const { missedRunIds, isCovered, missedRuns, acceptedAttempts } = context;
           const missedHistory =
             missedRunIds.size === 0
               ? []
@@ -2899,18 +2892,6 @@ export const layer: Layer.Layer<
           // History delivery (inline or injected) is text only, so missed images ride on prompts
           // until a later run's is accepted. Slash commands and wake-ups carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
-<<<<<<< origin/main
-          const unsent = sessionMissedRunIds();
-          const userItems = missedHistory.filter(
-            (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
-              "type" in item &&
-              item.type === "user_message" &&
-              item.runId !== null &&
-              unsent.has(item.runId),
-          );
-          const attachments = userItems.flatMap((item) => item.attachments);
-          return { handoffs, attachments, userItems };
-=======
           const promptsAfter = (
             ordinal: number,
             runs: ReadonlyArray<OrchestrationV2Run>,
@@ -2924,14 +2905,13 @@ export const layer: Layer.Layer<
                 !deferringMessageIds.has(source.userMessageId),
             );
           const ordinals = new Map(missedRuns.map((source) => [source.id, source.ordinal]));
-          const files = missedHistory.flatMap((item) => {
+          const missedUserItems = missedHistory.flatMap((item) => {
             if (!("type" in item) || item.type !== "user_message" || item.runId === null) return [];
             const ordinal = ordinals.get(item.runId);
-            return ordinal === undefined || item.attachments.length === 0
-              ? []
-              : [{ ordinal, attachments: item.attachments }];
+            return ordinal === undefined ? [] : [{ ordinal, item }];
           });
-          if (files.length === 0) return { handoffs, attachments: [] };
+          const files = missedUserItems.filter(({ item }) => item.attachments.length > 0);
+          if (files.length === 0) return { handoffs, attachments: [], userItems: [] };
           const firstFile = Math.min(...files.map((file) => file.ordinal));
           let prompts = promptsAfter(
             firstFile,
@@ -2972,11 +2952,11 @@ export const layer: Layer.Layer<
             prompts = candidates.filter((source) => !wakeUps.has(source.userMessageId));
           }
           const lastPromptOrdinal = Math.max(0, ...prompts.map((source) => source.ordinal));
-          const attachments = files
-            .filter((file) => file.ordinal > lastPromptOrdinal)
-            .flatMap((file) => file.attachments);
-          return { handoffs, attachments };
->>>>>>> upstream/main
+          const userItems = missedUserItems
+            .filter((entry) => entry.ordinal > lastPromptOrdinal)
+            .map((entry) => entry.item);
+          const attachments = userItems.flatMap((item) => item.attachments);
+          return { handoffs, attachments, userItems };
         },
       );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
@@ -3747,48 +3727,50 @@ export const layer: Layer.Layer<
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
       // prompt.
-<<<<<<< origin/main
-      const unansweredRunIds = yield* handedOverRunIds(
-        deliversEarlierHistory ? effectiveHandoffs : [],
-=======
-      const deliveryRuns = effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
-      const switched = effectiveHandoffs.flatMap((handoff) => {
-        if (
-          handoff.threadId !== projection.thread.id ||
-          handoff.toProviderThreadId !== providerThread.id
-        )
-          return [];
-        // Merge-back ranges number another thread's runs, so only this thread's provider
-        // threads count. The destination's own answers still end what is owed.
-        const covered = deliveryRuns.filter(
-          (source) =>
-            source.ordinal >= handoff.coveredRunOrdinals.from &&
-            source.ordinal <= handoff.coveredRunOrdinals.to &&
-            source.ordinal < run.ordinal &&
-            source.providerThreadId !== null &&
-            (source.providerThreadId === providerThread.id ||
-              handoff.fromProviderThreadIds.includes(source.providerThreadId)),
-        );
-        const missed = covered.filter(
-          (source) =>
-            source.providerThreadId !== providerThread.id &&
-            (source.status === "failed" || source.status === "interrupted"),
-        );
-        const [firstMissed] = missed;
-        if (firstMissed === undefined) return [];
-        const answers = covered.filter(
-          (source) =>
-            source.status === "completed" &&
-            source.ordinal > firstMissed.ordinal &&
-            !deferringMessageIds.has(source.userMessageId),
-        );
-        return [{ missed, answers }];
-      });
+      const deliveryRuns =
+        !deliversEarlierHistory || effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
+      const switched = !deliversEarlierHistory
+        ? []
+        : effectiveHandoffs.flatMap((handoff) => {
+            if (
+              handoff.threadId !== projection.thread.id ||
+              handoff.toProviderThreadId !== providerThread.id
+            )
+              return [];
+            // Merge-back ranges number another thread's runs, so only this thread's provider
+            // threads count. The destination's own answers still end what is owed.
+            const covered = deliveryRuns.filter(
+              (source) =>
+                source.ordinal >= handoff.coveredRunOrdinals.from &&
+                source.ordinal <= handoff.coveredRunOrdinals.to &&
+                source.ordinal < run.ordinal &&
+                source.providerThreadId !== null &&
+                (source.providerThreadId === providerThread.id ||
+                  handoff.fromProviderThreadIds.includes(source.providerThreadId)),
+            );
+            const missed = covered.filter(
+              (source) =>
+                source.providerThreadId !== providerThread.id &&
+                (source.status === "failed" || source.status === "interrupted"),
+            );
+            const [firstMissed] = missed;
+            if (firstMissed === undefined) return [];
+            const answers = covered.filter(
+              (source) =>
+                source.status === "completed" &&
+                source.ordinal > firstMissed.ordinal &&
+                !deferringMessageIds.has(source.userMessageId),
+            );
+            return [{ missed, answers }];
+          });
       // A wake-up before the switch answered nothing either, and turn start did not load it.
-      const switchedWakeUps = yield* projectionStore.getProviderWakeUpIds(
-        input.threadId,
-        switched.flatMap(({ answers }) => answers.map((source) => source.userMessageId)),
-      );
+      const switchedWakeUps =
+        switched.length === 0
+          ? new Set<MessageId>()
+          : yield* projectionStore.getProviderWakeUpIds(
+              input.threadId,
+              switched.flatMap(({ answers }) => answers.map((source) => source.userMessageId)),
+            );
       const unansweredRunIds = new Set(
         switched.flatMap(({ missed, answers }) => {
           const lastAnswered = Math.max(
@@ -3801,7 +3783,6 @@ export const layer: Layer.Layer<
             .filter((source) => source.ordinal > lastAnswered)
             .map((source) => source.id);
         }),
->>>>>>> upstream/main
       );
       const handedOffUserItems =
         unansweredRunIds.size === 0
@@ -4143,7 +4124,6 @@ export const layer: Layer.Layer<
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
-<<<<<<< origin/main
           const handoffs = [...effectiveHandoffs, ...retryHandoff.handoffs];
           const tracking = trackDelivery(handoffs, targetThread, (handoff) =>
             persistHandoff(handoff, unstoredHandoffIds.has(handoff.id)).pipe(
@@ -4155,12 +4135,13 @@ export const layer: Layer.Layer<
             Effect.gen(function* () {
               const delivered = yield* deliverContextHandoffs({
                 handoffs,
-                deferInline: compact || slashCommand,
+                deferInline: compact || deferInline,
                 providerThread: targetThread,
                 runId: run.id,
                 budget: deliveryTarget.budget,
                 alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
-                ...(session.injectHistory === undefined
+                // Injected history would settle the handoff without the files that wait for a prompt.
+                ...(session.injectHistory === undefined || (deferInline && !slashCommand)
                   ? {}
                   : {
                       inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
@@ -4176,23 +4157,6 @@ export const layer: Layer.Layer<
                             }),
                           ),
                         ),
-=======
-          const delivery = yield* deliverContextHandoffs({
-            handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
-            deferInline: compact || deferInline,
-            providerThread: targetThread,
-            runId: run.id,
-            budget: deliveryTarget.budget,
-            alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
-            // Injected history would settle the handoff without the files that wait for a prompt.
-            ...(session.injectHistory === undefined || (deferInline && !slashCommand)
-              ? {}
-              : {
-                  inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
-                    session.injectHistory!({
-                      providerThread: targetThread,
-                      ...history,
->>>>>>> upstream/main
                     }),
                 persist: tracking.persist,
               }).pipe(Effect.tapError(tracking.failed));

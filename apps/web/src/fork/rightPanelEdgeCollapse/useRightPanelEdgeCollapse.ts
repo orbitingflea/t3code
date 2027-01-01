@@ -77,7 +77,7 @@ export function useRightPanelEdgeCollapse(
       width: startWidth,
       edge: "left",
       bounds: { min: inlineSize.minWidth, max: inlineSize.maxWidth },
-      cancelOnInterrupt: true,
+      cancelOnInterrupt: () => true,
       resize(_clampedWidth, rawWidth) {
         const live = readLive().inlineSize;
         const containerWidth = container?.clientWidth || host.parentElement?.clientWidth || 0;

@@ -148,6 +148,9 @@ function makeTestLayer(options?: {
         threadManagementLayer,
         Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
           getByCommandId: options?.readReceipt ?? (() => Effect.succeedNone),
+          prepareCommit: () => {
+            throw new Error("unused in test");
+          },
         }),
         threadLaunchLayer,
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-tree-test-" }).pipe(
@@ -820,7 +823,11 @@ it.effect(
 
     const fyiRuntimeLayer = Layer.mergeAll(
       threadManagementLayer,
-      Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({}),
+      Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
+        prepareCommit: () => {
+          throw new Error("unused in test");
+        },
+      }),
       NodeCrypto.layer,
       Layer.succeed(ServerConfig.ServerConfig, { baseDir: "/tmp/t3-tree-fyi-test" } as never),
       DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),

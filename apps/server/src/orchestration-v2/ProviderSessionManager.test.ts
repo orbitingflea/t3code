@@ -10,13 +10,9 @@ import {
   EventId,
   NodeId,
   ProjectId,
-<<<<<<< origin/main
-=======
-  ThreadId,
-  TurnItemId,
->>>>>>> upstream/main
   ProviderSessionId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {

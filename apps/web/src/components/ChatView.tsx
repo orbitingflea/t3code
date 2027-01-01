@@ -4689,12 +4689,8 @@ export default function ChatView(props: ChatViewProps) {
                                   isProjectCopying
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
-<<<<<<< origin/main
                                 voiceCreateBlockReason={voiceCreateBlockReason}
-                                scrollToEndShown={showScrollToBottom && !isThreadFindActive}
-=======
                                 scrollToEndShown={showScrollToBottom}
->>>>>>> upstream/main
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS

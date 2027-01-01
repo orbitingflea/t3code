@@ -178,7 +178,7 @@ it.effect(
                   diskFreeBytes: 100e9,
                   diskTotalBytes: 200e9,
                 }),
-                readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+                readPressure: Effect.succeed({ ...CALM_HOST_PRESSURE, unmeasured: [] }),
               }),
               Layer.mock(IssueService)({}),
               Layer.mock(LaunchNotices.LaunchNotices)({}),

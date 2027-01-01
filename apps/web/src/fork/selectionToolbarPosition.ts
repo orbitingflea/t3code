@@ -27,6 +27,7 @@ export interface SelectionToolbarPositionInput {
   };
   readonly anchorLeft: number;
   readonly release?: SelectionToolbarPoint | null;
+  readonly touchClearance?: number;
   readonly size: { readonly width: number; readonly height: number };
   readonly allowOutsideBounds?: boolean;
 }
@@ -65,7 +66,15 @@ function chooseHorizontalX(preferredX: number, space: SelectionToolbarRect, widt
 export function resolveNonOverlappingSelectionToolbarPosition(
   options: SelectionToolbarPositionInput,
 ): SelectionToolbarPoint {
-  const { bounds, viewport, selection, anchorLeft, release, allowOutsideBounds = false } = options;
+  const {
+    bounds,
+    viewport,
+    selection,
+    anchorLeft,
+    release,
+    touchClearance = 0,
+    allowOutsideBounds = false,
+  } = options;
   const width = Math.ceil(options.size.width);
   const height = Math.ceil(options.size.height);
 
@@ -85,16 +94,20 @@ export function resolveNonOverlappingSelectionToolbarPosition(
 
   const preferredX = release ? release.x - width / 2 : anchorLeft;
   const preferBelow =
-    Boolean(release) &&
-    (release!.y > avoid.bottom ||
-      (avoid.bottom - avoid.top > MULTILINE_PREFER_BELOW_HEIGHT &&
-        release!.y > (avoid.top + avoid.bottom) / 2));
+    touchClearance > 0 ||
+    (Boolean(release) &&
+      (release!.y > avoid.bottom ||
+        (avoid.bottom - avoid.top > MULTILINE_PREFER_BELOW_HEIGHT &&
+          release!.y > (avoid.top + avoid.bottom) / 2)));
 
   const aboveY = Math.floor(
     Math.min(avoid.top - TOOLBAR_GAP, release ? release.y - CURSOR_CLEARANCE : Infinity) - height,
   );
   const belowY = Math.ceil(
-    Math.max(avoid.bottom + TOOLBAR_GAP, release ? release.y + CURSOR_CLEARANCE : -Infinity),
+    Math.max(
+      avoid.bottom + touchClearance + TOOLBAR_GAP,
+      release ? release.y + CURSOR_CLEARANCE : -Infinity,
+    ),
   );
 
   const verticalSpaces: ReadonlyArray<{ space: SelectionToolbarRect; margin: number }> = [
@@ -114,7 +127,7 @@ export function resolveNonOverlappingSelectionToolbarPosition(
     const aboveBetweenY =
       release && release.y < avoid.top && aboveBetweenLo <= aboveBetweenHi ? aboveBetweenLo : null;
 
-    const belowBetweenLo = Math.max(minY, Math.ceil(avoid.bottom + TOOLBAR_GAP));
+    const belowBetweenLo = Math.max(minY, Math.ceil(avoid.bottom + touchClearance + TOOLBAR_GAP));
     const belowBetweenHi = release
       ? Math.min(maxY, Math.floor(release.y - CURSOR_CLEARANCE - height))
       : -Infinity;

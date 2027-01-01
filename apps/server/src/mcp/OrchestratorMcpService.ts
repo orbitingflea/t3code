@@ -1781,7 +1781,6 @@ function prepareTimelineItem(input: {
   >;
 }) {
   const { item } = input.row;
-<<<<<<< origin/main
   const view = input.view ?? "messages";
   const includeMetadata = input.includeMetadata ?? true;
   const voiceTranscripts = item.type === "user_message" ? item.voiceTranscripts : undefined;
@@ -1818,11 +1817,17 @@ function prepareTimelineItem(input: {
     } else {
       itemText = formatTraceTurnItemText(item, fallbackText);
     }
-    text = itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
+    text =
+      itemText === null
+        ? null
+        : withVisibleDel(withoutWebhookUrlToken(itemText + input.pastedTextSources));
     offset = textPageStart(text, input.textOffset ?? 0);
   } else {
     itemText = fallbackText(item);
-    text = itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
+    text =
+      itemText === null
+        ? null
+        : withVisibleDel(withoutWebhookUrlToken(itemText + input.pastedTextSources));
     offset = textPageStart(text, input.textOffset ?? 0);
     meta = includeMetadata
       ? sessionViewItemMetadata(item, message, view, {
@@ -1831,15 +1836,6 @@ function prepareTimelineItem(input: {
         })
       : undefined;
   }
-
-=======
-  const itemText = turnItemText(item);
-  const text =
-    itemText === null
-      ? null
-      : withVisibleDel(withoutWebhookUrlToken(itemText + input.pastedTextSources));
-  const offset = textPageStart(text, input.textOffset ?? 0);
->>>>>>> upstream/main
   const description =
     offset === 0 && item.type === "command_execution" && item.description !== undefined
       ? withVisibleDel(withoutWebhookUrlToken(item.description))
@@ -1852,37 +1848,9 @@ function prepareTimelineItem(input: {
           hasOutput: item.output !== undefined,
         }
       : undefined;
-<<<<<<< origin/main
   const operation = item.type === "file_change" ? fileChangeOperation(item) : undefined;
   const { args, ...restMeta } = meta ?? {};
   const base = {
-=======
-  const title = item.title === null ? null : withVisibleDel(item.title);
-  return { input, title, text, offset, description, command };
-}
-
-function timelineItem(
-  source: ReturnType<typeof prepareTimelineItem>,
-  maxChars = source.input.maxChars,
-): OrchestratorMcpThreadTimelineItem {
-  const { input, text, offset, description, command } = source;
-  const end = textPageEnd(text, offset, maxChars);
-  const textTruncated = text !== null && text.length > end;
-  const operation =
-    input.row.item.type === "file_change" ? fileChangeOperation(input.row.item) : undefined;
-  const messageId =
-    input.row.item.type === "user_message" || input.row.item.type === "assistant_message"
-      ? input.row.item.messageId
-      : null;
-  const message =
-    messageId === null
-      ? undefined
-      : input.messagesByThreadId
-          .get(input.row.sourceThreadId)
-          ?.find((candidate) => candidate.id === messageId);
-  const descriptionEnd = textPageEnd(description ?? null, 0, maxChars);
-  return {
->>>>>>> upstream/main
     position: input.row.position,
     visibility: input.row.visibility,
     sourceThreadId: input.row.sourceThreadId,
@@ -1896,9 +1864,8 @@ function timelineItem(
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
     type: item.type,
     ...(operation === undefined ? {} : { fileOperation: operation }),
-<<<<<<< origin/main
     status: item.status,
-    title: item.title,
+    title: item.title === null ? null : withVisibleDel(item.title),
     ...restMeta,
     ...(includeMetadata
       ? {
@@ -1924,10 +1891,6 @@ function timelineItem(
   const descriptionEnd = textPageEnd(description ?? null, 0, maxChars);
   return {
     ...base,
-=======
-    status: input.row.item.status,
-    title: source.title,
->>>>>>> upstream/main
     ...(description === undefined
       ? {}
       : { commandDescription: description.slice(0, descriptionEnd) }),
@@ -1975,7 +1938,7 @@ function timelineItemWithin(
     const chars = longestFitting(2, input.maxChars - 1, (n) => itemBytes(withText(n)) <= maxBytes);
     return withText(Math.max(chars, 1));
   };
-  const item = longestText(source.title);
+  const item = longestText(source.base.title);
   const title = item.title;
   if (title === null || itemBytes(item) <= maxBytes) return item;
   // Half the budget for the title keeps `textOffset` pages of the text useful.

@@ -74,13 +74,9 @@ import {
   MAX_REPORTED_DEPTH,
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
-<<<<<<< origin/main
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { advertisedJsonSchema, linkOnlyParameters } from "./advertisedJsonSchema.ts";
 import { customizeAdvertisedTool } from "../fork/threadSend/fyiForwarder.ts";
 import { makeLimitBashAccess, recordBashMcpListed } from "../fork/backgroundJobs/BashAccess.ts";
-=======
-import { advertisedJsonSchema, linkOnlyParameters } from "./advertisedJsonSchema.ts";
->>>>>>> upstream/main
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -925,18 +921,11 @@ type AdvertisedJsonSchema = ReturnType<typeof advertisedJsonSchema>;
  * `delegate_task`'s `target`, where a dropped key runs the task on another model. Other nested objects stay
  * lenient: the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
  */
-<<<<<<< origin/main
 const advertisedArgumentsOnly = (tool: Tool.Any, schema: AdvertisedJsonSchema) => {
   const { properties } = schema;
-  const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
-  const acceptedText = [...accepted].join(", ") || "none";
-=======
-const advertisedArgumentsOnly = (tool: Tool.Any) => {
-  const { properties } = advertisedJsonSchema(tool);
   const advertised = Predicate.isObject(properties) ? Object.keys(properties) : [];
   const accepted = new Set([...advertised, ...linkOnlyParameters(tool)]);
   const acceptedText = advertised.join(", ") || "none";
->>>>>>> upstream/main
   const targetSchema =
     tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;
   const acceptedTarget =

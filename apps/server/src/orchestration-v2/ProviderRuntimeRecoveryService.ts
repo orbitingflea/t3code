@@ -794,9 +794,6 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
-<<<<<<< origin/main
-      const heldRuns = [...retryableRuns, ...queuedRunsInDeliveryOrder({ runs: queuedRuns })];
-=======
       const continuationRun =
         continueAfterRestart && trigger === "startup"
           ? restartContinuationRun(
@@ -849,11 +846,7 @@ export const make = Effect.gen(function* () {
             ? []
             : stepWaits.filter((run) => run.queueHeld !== true || holdEnds);
       }
-      const heldRuns = [
-        ...retryableRuns,
-        ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
-      ];
->>>>>>> upstream/main
+      const heldRuns = [...retryableRuns, ...queuedRunsInDeliveryOrder({ runs: queuedRuns })];
       for (const [index, run] of heldRuns.entries()) {
         if (
           bufferedMessageIds.has(run.userMessageId) ||

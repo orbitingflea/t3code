@@ -192,13 +192,9 @@ export function useComposerAttachmentIntake(input: {
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
-<<<<<<< origin/main
-      readonly selection?: { start: number; end: number };
+      readonly selection?: { start: number; end: number } | undefined;
       /** Where the references go instead of the caret. The caller disposes it. */
       readonly insertion?: ComposerAttachmentInsertion | undefined;
-=======
-      readonly selection?: { start: number; end: number } | undefined;
->>>>>>> upstream/main
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
       /** Opened by a caller whose own preparation (a recording, a file read) came first. */

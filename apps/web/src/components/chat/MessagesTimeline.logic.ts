@@ -12,22 +12,14 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
-<<<<<<< origin/main
 import {
+  continuesSteerLabel,
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
   resolveUserMessagePresentation,
 } from "@t3tools/client-runtime/user-message";
 import {
-=======
-import {
-  continuesSteerLabel,
-  resolveUserMessagePresentation,
-} from "@t3tools/client-runtime/user-message";
-import {
-  isLiveSubagentTurnItem,
   changedWorkflowAgents,
->>>>>>> upstream/main
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   isLiveSubagentTurnItem,

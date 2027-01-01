@@ -92,6 +92,7 @@ const layerTest = GuestShareService.layer.pipe(
         origin: null,
         protocol: "http2",
         connectedOrConfiguredAt: Effect.succeed(0),
+        tunnelChanged: Effect.succeed(false),
       }),
     }),
   ),

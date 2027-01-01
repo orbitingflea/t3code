@@ -369,10 +369,7 @@ export function isSnoozed(
   ) {
     return false;
   }
-<<<<<<< origin/main
-=======
   // A missing or unreadable mark time wakes the thread, so the wait never stays hidden.
->>>>>>> upstream/main
   if (
     (thread.pendingBackgroundTasks ?? []).some(
       (task) =>
@@ -7912,7 +7909,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
-<<<<<<< origin/main
     const readUsageLimitContinuationChain = Effect.fn(
       "ProjectionStore.readUsageLimitContinuationChain",
     )(function* (threadId: ThreadId, startRunId: RunId) {
@@ -7975,10 +7971,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { runs, turnItems };
     });
 
-=======
     const unusedLimitRecoveryPaths = sql.literal(unusedThreadPaths(LimitRecoveryThread.fields));
     const damagedHistoryLogged = new Set<string>();
->>>>>>> upstream/main
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7991,19 +7985,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly requested_at: string;
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
-<<<<<<< origin/main
           readonly has_own_later_reset: number;
-          readonly run_model: string;
-          readonly last_error: string | null;
-        }>`
-          SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
-            json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
-            json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
-            item.payload_json AS failure_payload_json,
-            json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
-            ${laterReset} AS has_own_later_reset,
-=======
-          readonly refusals: number;
           readonly damaged_history: number;
           readonly run_model: string;
           readonly last_error: string | null;
@@ -8015,13 +7997,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ELSE t.payload_json
             END AS payload_json,
             t.updated_at, r.run_id, r.completed_at, r.requested_at,
+            json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
-            CASE WHEN ${refusedContinuation}
-              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
-              ELSE 0
-            END AS refusals,
+            ${laterReset} AS has_own_later_reset,
             -- Resuming decodes every run and error of the thread, so one damaged row refuses it.
             (
               EXISTS (
@@ -8033,7 +8013,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND NOT json_valid(damaged.payload_json)
               )
             ) AS damaged_history,
->>>>>>> upstream/main
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -15495,7 +15474,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .withTransaction(readShellSnapshotRows(options))
         .pipe(Effect.mapError(shellSnapshotReadError), Effect.flatMap(decodeShellSnapshot));
 
-<<<<<<< origin/main
     const getSettleWorktreeSnapshot: ProjectionStoreV2Shape["getSettleWorktreeSnapshot"] = (
       input,
     ) =>
@@ -15517,7 +15495,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             decodeShellSnapshot(rows).pipe(Effect.map((worktree) => ({ persisted, worktree }))),
           ),
         );
-=======
+
     // One transaction: a row repaired between two reads would be missing from both.
     const getWorktreeUse: ProjectionStoreV2Shape["getWorktreeUse"] = Effect.fn(
       "ProjectionStore.getWorktreeUse",
@@ -15591,7 +15569,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql.withTransaction,
       Effect.mapError(shellSnapshotReadError),
     );
->>>>>>> upstream/main
 
     const getPendingHandoffSnapshot = Effect.fn("ProjectionStore.getPendingHandoffSnapshot")(
       function* () {

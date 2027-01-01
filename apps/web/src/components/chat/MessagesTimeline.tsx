@@ -52,11 +52,7 @@ import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/s
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
-<<<<<<< origin/main
-=======
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
->>>>>>> upstream/main
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};

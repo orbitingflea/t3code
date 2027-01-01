@@ -52,6 +52,7 @@ import {
 function cacheableServerConfig(config: ServerConfig): ServerConfig {
   const {
     lastEventLoopStall: _stall,
+    hostPressure: _pressure,
     serverTime: _serverTime,
     ...rest
   } = withoutEnvironmentThemes(config);
@@ -202,24 +203,12 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       // A cached stall would read as a fresh freeze on the next launch, and
       // serverTime changes every connect, which would rewrite the cache each time.
       // Pressure is live-only.
-<<<<<<< origin/main
       const cacheable = cacheableServerConfig(config);
-      if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
-=======
-      const {
-        environmentThemes: _themes,
-        usageLimitSources: _sources,
-        lastEventLoopStall: _stall,
-        hostPressure: _pressure,
-        serverTime: _serverTime,
-        ...cacheable
-      } = config;
       if (
         lastPersisted !== undefined &&
         hasStoredServerConfigDigest(lastPersisted) &&
         sameCacheValue(lastPersisted, cacheable)
       ) {
->>>>>>> upstream/main
         return true;
       }
       // Hosts re-stamp every provider's `checkedAt` each status check, every few seconds across

@@ -1977,7 +1977,6 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
-<<<<<<< origin/main
 // regression: #372
 it("suppresses Taskboard Cite while answering a pending question in literal mode", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
@@ -2103,7 +2102,8 @@ it("suppresses Taskboard Cite while answering a pending question in literal mode
     .element(page.getByRole("button", { name: "Cite selection in composer" }))
     .toBeVisible();
   window.getSelection()?.removeAllRanges();
-=======
+});
+
 it("offers Cite after a touch long press and follows selection handle changes", async () => {
   await page.viewport(1100, 780);
   const thread = threadWithHistory("touch-selection", 1);
@@ -2136,7 +2136,6 @@ it("offers Cite after a touch long press and follows selection handle changes", 
   await userEvent.click(cite);
   await expect.element(page.getByLabelText("Comment on selected text")).toHaveFocus();
   await expect.element(page.getByText("Answer 0 for", { exact: true })).toBeVisible();
->>>>>>> upstream/main
 });
 
 it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
@@ -2255,7 +2254,6 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
 
-<<<<<<< origin/main
 it("keeps the timeline bottom inset aligned when live voice follows across a thread switch", async () => {
   const first = threadWithHistory("voice-follow-first", 2);
   const second = threadWithHistory("voice-follow-second", 2);
@@ -2331,7 +2329,8 @@ it("keeps the timeline bottom inset aligned when live voice follows across a thr
     expect(overlayHeight).toBeGreaterThan(barHeight);
     expect(spacerHeight).toBe(overlayHeight);
   });
-=======
+});
+
 it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
   await page.viewport(1400, 900);
   const parent = threadWithHistory("parent-draft", 1);
@@ -2360,5 +2359,4 @@ it("keeps an unused side chat with an unsent draft when closing its tab", async 
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
   );
->>>>>>> upstream/main
 });

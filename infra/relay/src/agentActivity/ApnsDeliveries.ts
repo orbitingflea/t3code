@@ -688,12 +688,8 @@ const make = Effect.gen(function* () {
     if (!currentTarget) {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
-<<<<<<< origin/main
-=======
-    deliveryTarget = currentTarget;
     const preferences = parsePreferences(currentTarget.preferences_json);
     const environmentId = preferences?.liveActivityEnvironmentId;
->>>>>>> upstream/main
     if (alert) {
       const queuedAlert = alert;
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);

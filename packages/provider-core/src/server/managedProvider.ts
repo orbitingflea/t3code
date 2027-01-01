@@ -389,7 +389,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             usageCredentialKeys.get(probedSnapshot.auth) !== usageCredentialKeys.get(previous) ||
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
-<<<<<<< origin/main
           const revokedDuringProbe =
             state.usageRevocationGeneration !== usageRevocationGeneration &&
             probedSnapshot.auth.status !== "unauthenticated";
@@ -401,23 +400,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                   state.snapshot.usageLimits !== usageBeforeProbe
                 ? state.snapshot.usageLimits
                 : resolveUsageLimitsAfterProbe({
-                    published: state.snapshot.usageLimits,
+                    published: limitsForSignIn(state.snapshot, probedSnapshot.auth),
                     probed: probedSnapshot.usageLimits,
                     retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
                     usageAccessAllowed,
                   });
-=======
-          const usageLimits = switchedAccount
-            ? probedSnapshot.usageLimits
-            : probedSnapshot.usageLimits === undefined &&
-                state.snapshot.usageLimits !== usageBeforeProbe
-              ? state.snapshot.usageLimits
-              : resolveUsageLimitsAfterProbe({
-                  published: limitsForSignIn(state.snapshot, probedSnapshot.auth),
-                  probed: probedSnapshot.usageLimits,
-                  retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
-                });
->>>>>>> upstream/main
           const workspaceId =
             switchedAccount ||
             !usageLimits ||

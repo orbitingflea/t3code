@@ -805,8 +805,6 @@ it.effect.each([
     change: makeNestedRepository,
   },
   {
-<<<<<<< origin/main
-=======
     name: "an untracked repository lost its .git but kept its files",
     reuses: true,
     setup: makeNestedRepository,
@@ -853,7 +851,6 @@ it.effect.each([
     change: ({ write }: CaptureIndexChange) => write("nested/small.txt", "edited\n"),
   },
   {
->>>>>>> upstream/main
     name: "HEAD now tracks a file that differs from it, under core.ignorestat",
     reuses: true,
     // The kept index takes HEAD's entry for the new path; it must not be marked assume-unchanged.
@@ -910,6 +907,12 @@ it.effect.each([
         }
       }),
   },
+  {
+    name: "the listing of captured paths ends early",
+    reuses: false,
+    cutListing: true,
+    change: ({ write }: CaptureIndexChange) => write(".gitignore", "small.txt\n"),
+  },
   ...(HostProcess.Platform.defaultValue() === "win32"
     ? []
     : [
@@ -922,17 +925,22 @@ it.effect.each([
       ]),
 ])(
   "checkpoint capture through a kept index stages what a rebuilt index would: $name",
-  ({ file = "nested/large.txt", workspace = "", newScope = false, reuses, setup, change }) =>
+  ({
+    file = "nested/large.txt",
+    workspace = "",
+    newScope = false,
+    cutListing = false,
+    reuses,
+    setup,
+    change,
+  }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const liveProcess = yield* VcsProcess.VcsProcess;
       let rebuilt = 0;
-<<<<<<< origin/main
-=======
       let matched: string | undefined;
       let afterPublish: Effect.Effect<void> = Effect.void;
->>>>>>> upstream/main
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
@@ -941,9 +949,6 @@ it.effect.each([
               input.args.includes("read-tree")
             )
               rebuilt++;
-<<<<<<< origin/main
-            return liveProcess.run(input);
-=======
             if (
               input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION &&
               input.args.includes("check-ignore")
@@ -968,7 +973,6 @@ it.effect.each([
             return input.args.includes("update-ref")
               ? liveProcess.run(input).pipe(Effect.tap(() => afterPublish))
               : liveProcess.run(input);
->>>>>>> upstream/main
           },
         }),
       );

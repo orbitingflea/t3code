@@ -63,11 +63,7 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-<<<<<<< origin/main
-      "bounds" | "selection" | "anchorLeft" | "release"
-=======
-      "bounds" | "selection" | "anchorLeft" | "releaseX" | "touchClearance"
->>>>>>> upstream/main
+      "bounds" | "selection" | "anchorLeft" | "release" | "touchClearance"
     >;
     sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
   } | null>(null);
@@ -150,11 +146,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-<<<<<<< origin/main
-    const update = (release: SelectionPoint | null) => {
-=======
-    const update = (releaseX: number | null, touchClearance: number) => {
->>>>>>> upstream/main
+    const update = (release: SelectionPoint | null, touchClearance: number) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -221,12 +213,8 @@ export function AssistantSelectionToolbar({
           ]),
           // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
-<<<<<<< origin/main
           release,
-=======
-          releaseX,
           touchClearance,
->>>>>>> upstream/main
         },
       });
     };

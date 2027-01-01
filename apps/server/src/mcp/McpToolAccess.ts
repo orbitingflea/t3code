@@ -27,11 +27,8 @@ import {
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
-<<<<<<< origin/main
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-=======
 import { linkOnlyParameters } from "./advertisedJsonSchema.ts";
->>>>>>> upstream/main
 import * as ToolFailures from "./ToolFailures.ts";
 import { assertMcpRemoteToolCallerNotSealed } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import {

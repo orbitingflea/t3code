@@ -223,13 +223,8 @@ export interface ComposerPromptEditorHandle {
   /** Focuses where this draft's caret or selection was last, or its end. */
   focusWhereLeft: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
-<<<<<<< origin/main
-  readSelectionRange: () => { start: number; end: number };
-  captureAttachmentInsertion: (markdownOffset?: number) => ComposerAttachmentInsertion | undefined;
-=======
   readSelectionRange: (purpose?: "dictation") => { start: number; end: number };
-  captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
->>>>>>> upstream/main
+  captureAttachmentInsertion: (markdownOffset?: number) => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;

@@ -614,14 +614,10 @@ export function NewTaskFlowProvider(
     return createNewTaskDraft(target, group);
   };
 
-<<<<<<< origin/main
-  const setProject = (project: EnvironmentProject, group?: ThreadGroup) => {
-    const picked = readFlow().pickedEnvironmentId;
-=======
   const setProject = (project: EnvironmentProject, group?: ThreadGroup): boolean => {
+    const picked = readFlow().pickedEnvironmentId;
     const draftKey = carryDraftContentTo(project, undefined, group);
     if (draftKey === null) return false;
->>>>>>> upstream/main
     updateFlow({
       draftKey,
       environmentId: project.environmentId,
@@ -643,6 +639,7 @@ export function NewTaskFlowProvider(
       keepPullRequestWorkspace: isSameRepository(match, selectedProject),
       keepWorktreeBase: true,
     });
+    if (draftKey === null) return false;
     updateFlow({
       draftKey,
       environmentId,
@@ -685,19 +682,14 @@ export function NewTaskFlowProvider(
       setSwitchingToEnvironmentId(null);
       return true;
     }
-<<<<<<< origin/main
     if (environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
       updateFlow({ pickedEnvironmentId: environmentId });
-=======
-    const { draftKey, projectKey } = readFlow();
-    if (draftKey !== null && isDraftTiedToMachine(draftKey)) return false;
-    if (!isScratchDraft) {
-      selectEnvironment(environmentId);
->>>>>>> upstream/main
       return true;
     }
+    const { draftKey, projectKey } = readFlow();
+    if (draftKey !== null && isDraftTiedToMachine(draftKey)) return false;
     if (!isScratchDraft) {
       return selectEnvironment(environmentId);
     }
@@ -720,17 +712,13 @@ export function NewTaskFlowProvider(
     if (result._tag === "Success") {
       // A secret saved, or still saving, since this started keeps the draft where it is.
       if (!setProject(result.value)) return false;
+      updateFlow({ pickedEnvironmentId: environmentId });
       if (triage?._tag === "Success" && draftKey !== null && readFlow().draftKey === draftKey) {
         // Read now, so text typed while the machine prepared the session is kept.
         const text = getComposerDraftSnapshot(draftKey).text;
         const nextText = replaceTriagePlaybookLink(text, triage.value.prompt);
         if (nextText !== text) setComposerDraftText(draftKey, nextText);
       }
-<<<<<<< origin/main
-      setProject(result.value);
-      updateFlow({ pickedEnvironmentId: environmentId });
-=======
->>>>>>> upstream/main
       return true;
     }
     if (!isAtomCommandInterrupted(result)) {

@@ -3,10 +3,6 @@ import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { appendBranchPageCursor, summarizeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-<<<<<<< origin/main
-import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
-=======
->>>>>>> upstream/main
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -35,12 +31,8 @@ import {
 } from "./threadGit.ts";
 
 const PAGE_SIZE = 100;
-<<<<<<< origin/main
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
-=======
 const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
 const NO_PAGES = Atom.make(summarizeBranchRefPages<unknown>([]));
->>>>>>> upstream/main
 
 /** apps/mobile's GitBranchesSheet: a new branch, a new worktree, or an existing local branch. */
 export function GitBranchesScreen() {
@@ -69,8 +61,12 @@ export function GitBranchesScreen() {
     );
   }, [cwd, threadRef.environmentId]);
 
-<<<<<<< origin/main
-  const [cursors, setCursors] = useState<ReadonlyArray<number | undefined>>([undefined]);
+  const targetKey = cwd === null ? null : JSON.stringify([threadRef.environmentId, cwd]);
+  const [pagination, setPagination] = useState<{
+    readonly targetKey: string | null;
+    readonly cursors: ReadonlyArray<number | undefined>;
+  }>({ targetKey, cursors: FIRST_PAGE });
+  const cursors = pagination.targetKey === targetKey ? pagination.cursors : FIRST_PAGE;
   const pageAtoms = useMemo(
     () =>
       cwd === null
@@ -90,66 +86,26 @@ export function GitBranchesScreen() {
   );
   const pagesAtom = useMemo(
     () =>
-      pageAtoms.length === 0 ? NO_PAGES : Atom.make((get) => pageAtoms.map((atom) => get(atom))),
+      pageAtoms.length === 0
+        ? NO_PAGES
+        : Atom.make((get) => summarizeBranchRefPages(pageAtoms.map((atom) => get(atom)))),
     [pageAtoms],
   );
-  const results = useAtomValue(pagesAtom);
-  const pages = results.flatMap((result) => {
-    const page = AsyncResult.getOrElse(result, () => null);
-    return page === null ? [] : [page];
-  });
-  const seen = new Map<string, VcsRef>();
-  for (const page of pages) for (const ref of page.refs) if (!ref.isRemote) seen.set(ref.name, ref);
-  const branches = [...seen.values()];
-  const failed = results.find((result) => result._tag === "Failure");
-  const error = failed?._tag === "Failure" ? formatQueryError(failed.cause, m) : null;
-  const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
-  const loading = pages.length === 0 && failed === undefined;
-  const retryBranches = () => {
-    for (const [index, atom] of pageAtoms.entries()) {
-      if (results[index]?._tag === "Failure") appAtomRegistry.refresh(atom);
-    }
-  };
-=======
-  const targetKey = cwd === null ? null : JSON.stringify([threadRef.environmentId, cwd]);
-  const [pagination, setPagination] = useState<{
-    readonly targetKey: string | null;
-    readonly cursors: ReadonlyArray<number | undefined>;
-  }>({ targetKey, cursors: FIRST_PAGE });
-  const cursors = pagination.targetKey === targetKey ? pagination.cursors : FIRST_PAGE;
-  const pagesAtom = useMemo(
-    () =>
-      cwd === null
-        ? NO_PAGES
-        : Atom.make((get) =>
-            summarizeBranchRefPages(
-              cursors.map((cursor) =>
-                get(
-                  vcsEnvironment.listRefs({
-                    environmentId: threadRef.environmentId,
-                    input: {
-                      cwd,
-                      refKind: "local",
-                      limit: PAGE_SIZE,
-                      ...(cursor === undefined ? {} : { cursor }),
-                    },
-                  }),
-                ),
-              ),
-            ),
-          ),
-    [cursors, cwd, threadRef.environmentId],
-  );
   const pages = useAtomValue(pagesAtom);
-  const error = pages.failed !== undefined ? formatQueryError(pages.failed.cause, m) : null;
+  const failed = pages.failed;
+  const error = failed !== undefined ? formatQueryError(failed.cause, m) : null;
   const branches = useMemo(
     () => (pages.data?.refs ?? []).filter((ref) => !ref.isRemote),
     [pages.data],
   );
   const nextCursor = pages.data?.nextCursor ?? null;
-  const loading = pages.loadingInitial;
+  const loading = cwd === null || pages.loadingInitial;
   const loadingMore = pages.loadingMore;
->>>>>>> upstream/main
+  const retryBranches = () => {
+    for (const [index, atom] of pageAtoms.entries()) {
+      if (pages.results[index]?._tag === "Failure") appAtomRegistry.refresh(atom);
+    }
+  };
 
   const currentBranch = resolveCheckoutBranch(
     git.status,
@@ -228,7 +184,6 @@ export function GitBranchesScreen() {
         <GroupedSection
           key="existing"
           title={m(msg("Existing branches"))}
-<<<<<<< origin/main
           {...(error !== null
             ? { problem: error }
             : loading
@@ -236,13 +191,6 @@ export function GitBranchesScreen() {
               : branches.length === 0
                 ? { footer: m(msg("No local branches found.")) }
                 : {})}
-=======
-          {...(loading
-            ? { footer: m(msg("Loading branches...")) }
-            : error !== null || branches.length === 0
-              ? { footer: error ?? m(msg("No local branches found.")) }
-              : {})}
->>>>>>> upstream/main
         >
           {branches.map((branch) => {
             const elsewhere =

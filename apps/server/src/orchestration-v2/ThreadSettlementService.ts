@@ -1053,7 +1053,7 @@ export const make = Effect.gen(function* () {
       const settledAt = queuedAt;
       const settledAtMs = DateTime.toEpochMillis(settledAt);
       if (settleActions.get(threadId)?.at === settledAtMs) return;
-<<<<<<< origin/main
+      const damageLogged = heldIn !== undefined && held?.damageLogged === true;
       const preOpenVerdict = decideTeardown({
         claimValid: pendingSettleScripts.isQueued(threadId, queuedAt),
         readOk: true,
@@ -1065,30 +1065,27 @@ export const make = Effect.gen(function* () {
       if (preOpenVerdict === "drop-stale-claim") return;
       if (preOpenVerdict === "dequeue") return yield* dequeue;
       if (preOpenVerdict === "hold-for-worktree") {
-        heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
+        heldSettleScripts.set(threadId, {
+          worktreePath,
+          settledAt: queuedAt,
+          damageLogged,
+        });
         if (worktreeChangeEpoch !== snapshotEpoch) {
           yield* scheduleSettleScript(threadId, queuedAt);
         }
-=======
-      // The parent's worktree belongs to the parent; shared-worktree children
-      // (subagents, forks, side chats) skip duplicate cleanup there.
-      if (thread.lineage.parentThreadId !== null) {
-        const parent = yield* projections.getThread(thread.lineage.parentThreadId).pipe(
-          Effect.catchTags({
-            ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-          }),
-        );
-        if (parent?.worktreePath === worktreePath) return yield* dequeue;
+        return;
       }
-      const isUsed = (worktree: OrchestrationV2ThreadShellSnapshot) =>
-        worktreeUsedByOtherThread(threadId, worktree);
-      const { worktree, unknownThreadIds } = yield* projections.getWorktreeUse(
+      if (thread === undefined) {
+        return yield* dequeue;
+      }
+      const isUsed = (snapshotWorktree: OrchestrationV2ThreadShellSnapshot) =>
+        worktreeUsedByOtherThread(threadId, snapshotWorktree);
+      const { worktree: checkedWorktree, unknownThreadIds } = yield* projections.getWorktreeUse(
         thread.projectId,
         worktreePath,
         isUsed,
       );
       // A thread whose damaged row hides its worktree may work in this one.
-      const damageLogged = heldIn !== undefined && held?.damageLogged === true;
       if (unknownThreadIds.length > 0 && !damageLogged) {
         yield* Effect.logWarning(
           "settle script waits: a damaged thread may still use the worktree",
@@ -1096,17 +1093,16 @@ export const make = Effect.gen(function* () {
         );
       }
       // Stays queued: the last thread to leave the worktree retries it.
-      if (unknownThreadIds.length > 0 || isUsed(worktree)) {
+      if (unknownThreadIds.length > 0 || isUsed(checkedWorktree)) {
         heldSettleScripts.set(threadId, {
           worktreePath,
           settledAt: queuedAt,
           damageLogged: damageLogged || unknownThreadIds.length > 0,
         });
->>>>>>> upstream/main
+        if (worktreeChangeEpoch !== snapshotEpoch) {
+          yield* scheduleSettleScript(threadId, queuedAt);
+        }
         return;
-      }
-      if (thread === undefined) {
-        return yield* dequeue;
       }
       const primary: {
         at: number;
@@ -1171,7 +1167,7 @@ export const make = Effect.gen(function* () {
             });
             if (verdict === "authorize") return true;
             if (verdict === "hold-for-worktree") {
-              heldSettleScripts.set(threadId, { worktreePath, settledAt });
+              heldSettleScripts.set(threadId, { worktreePath, settledAt, damageLogged });
               if (worktreeChangeEpoch !== authSnapshotEpoch) {
                 primary.waiting = true;
               }

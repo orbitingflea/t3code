@@ -10135,16 +10135,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const userInput = yield* requestUserInputWithAdmission(
                   handlerGeneration,
                   (context) =>
-<<<<<<< origin/main
                     Effect.sync(() => {
                       applySteerBoundaryPermissionRequest(context, params);
                       return {
-                        nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
-=======
-                    applySteerBoundaryPermissionRequest(context, params).pipe(
-                      Effect.as({
                         nativeItemId: `${context.nativeTurnId}:question:${params.toolCall.toolCallId}`,
->>>>>>> upstream/main
                         nativeMethod: "session/request_permission",
                         nativeRequestId: params.toolCall.toolCallId,
                         nativeSessionId: params.sessionId,

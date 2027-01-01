@@ -30,15 +30,12 @@ import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-<<<<<<< origin/main
+import * as HttpClient from "effect/http/HttpClient";
 import { encodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
 import {
   type ServerModelDictationContext,
   ServerModelDictationError,
 } from "@t3tools/contracts/fork/voiceTranscription";
-=======
-import * as HttpClient from "effect/http/HttpClient";
->>>>>>> upstream/main
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";

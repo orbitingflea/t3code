@@ -192,7 +192,6 @@ describe("HtmlRenderDocument", () => {
     await expect.element(cite).not.toBeInTheDocument();
   });
 
-<<<<<<< origin/main
   it("does not reopen a scroll-dismissed selection toolbar when clicking a control that preserves selection", async () => {
     const html = injectHtmlRenderBootstrap(
       `<!doctype html><html><body style="margin:0;height:3000px"><span style="position:absolute;top:100px">Revenue</span><button type="button" style="position:fixed;top:12px;left:12px;user-select:none">Toggle</button><script>
@@ -242,10 +241,7 @@ describe("HtmlRenderDocument", () => {
     await expect.element(cite).not.toBeInTheDocument();
   });
 
-  it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
-=======
   it("focuses the fullscreen document and closes only on an unhandled plain Escape", async () => {
->>>>>>> upstream/main
     const reported = vi.fn();
     const listener = new AbortController();
     using _listener = { [Symbol.dispose]: () => listener.abort() };

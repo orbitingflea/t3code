@@ -69,12 +69,8 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
-<<<<<<< origin/main
 import { THREAD_SNAPSHOT_IDLE_MAX_ENTRIES } from "./threadRetention.ts";
-import { resolveThreadSyncPhase } from "./threadState.ts";
-=======
 import { isThreadCatchingUp, resolveThreadSyncPhase } from "./threadState.ts";
->>>>>>> upstream/main
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,

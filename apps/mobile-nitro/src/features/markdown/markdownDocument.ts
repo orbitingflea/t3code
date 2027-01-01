@@ -1561,15 +1561,10 @@ const HTML_IMAGE = /<img\b/i;
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
-<<<<<<< origin/main
-  const markdown = markdownWithHtmlImages(text);
+  const markdown = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
   return nativeAutolinks
     ? escapeLinkLabelBrackets(markdownWithNativeAutolinks(markdown))
     : markdown;
-=======
-  const markdown = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
-  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
->>>>>>> upstream/main
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
@@ -1580,16 +1575,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       nativeAutolinks ? wrapNativeAutolinks(scripted.markdown) : scripted.markdown,
       fileLink,
     );
-<<<<<<< origin/main
-    const withLinks = markdownWithProseFileLinks(markdown, windowsDrivePaths);
+    const withLinks = prepareProseFileLinks(linked.markdown, windowsDrivePaths);
     return {
       markdown: nativeAutolinks ? escapeLinkLabelBrackets(withLinks) : withLinks,
-      closed,
-=======
-    return {
-      markdown: prepareProseFileLinks(linked.markdown, windowsDrivePaths),
       closed: scripted.closed && linked.closed,
->>>>>>> upstream/main
     };
   };
   const fold = createMarkdownBlockFold(
@@ -1616,11 +1605,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-<<<<<<< origin/main
-      const preparedWhole = markdownWithProseFileLinks(
-=======
-      return prepareProseFileLinks(
->>>>>>> upstream/main
+      const preparedWhole = prepareProseFileLinks(
         markdownWithMultilineFileLinks(
           markdownWithoutFileLinks(text, nativeAutolinks),
           windowsDrivePaths,

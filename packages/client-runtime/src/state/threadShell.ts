@@ -1349,17 +1349,8 @@ export function createEnvironmentThreadShellAtoms(input: {
         if (
           handoff?.state === "departed" &&
           enabled.has(handoff.environmentId) &&
-<<<<<<< origin/main
           !get(quietEnvironmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(
-            continuationGoneAtom(
-              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
-            ),
-          )
-=======
-          !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
           get(continuationGoneAtom(threadKey(handoff)))
->>>>>>> upstream/main
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }

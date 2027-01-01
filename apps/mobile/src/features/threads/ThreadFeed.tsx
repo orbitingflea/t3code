@@ -111,11 +111,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
-<<<<<<< origin/main
-=======
   withLiteralBareMarkers,
-  withoutVoiceReferences,
->>>>>>> upstream/main
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -306,11 +302,8 @@ import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
   isSecretRequestActivityGroup,
-<<<<<<< origin/main
   isSecretDeliveryActivityGroup,
-=======
   runFoldAgentsLink,
->>>>>>> upstream/main
   type ThreadFeedDisplay,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,

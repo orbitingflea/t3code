@@ -146,6 +146,9 @@ function makeToolkitLayer(
     threadManagementLayer,
     Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
       getByCommandId: () => Effect.succeedNone,
+      prepareCommit: () => {
+        throw new Error("unused in test");
+      },
     }),
     ServerConfig.layerTest(project, { prefix: "t3-tree-mcp-test-" }).pipe(
       Layer.provide(NodeServices.layer),

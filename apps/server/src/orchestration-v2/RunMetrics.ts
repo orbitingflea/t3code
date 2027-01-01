@@ -33,7 +33,7 @@ const elapsed = (start: DateTime.Utc | null, end: DateTime.Utc | null) =>
     ? undefined
     : DateTime.distance(start, end);
 
-interface RunOutcome {
+export interface RunOutcome {
   readonly runId: RunId;
   readonly attributes: ReturnType<typeof metricAttributes>;
   readonly queueWait: Duration.Duration | undefined;

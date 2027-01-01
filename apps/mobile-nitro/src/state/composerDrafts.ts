@@ -294,19 +294,17 @@ function save() {
           keepDraftFiles(Object.values(drafts));
         });
     })
-<<<<<<< origin/main
-    // A failed write leaves the draft in memory; the next edit writes again.
-    .then(
-      () => void (lastWriteFailed = false),
-      () => void (lastWriteFailed = true),
-    );
-=======
     // A failed write leaves the draft in memory; the next edit or flush writes again.
-    .catch(() => {
-      retryNeeded = true;
-      reportDraftSave(false);
-    });
->>>>>>> upstream/main
+    .then(
+      () => {
+        lastWriteFailed = false;
+      },
+      () => {
+        lastWriteFailed = true;
+        retryNeeded = true;
+        reportDraftSave(false);
+      },
+    );
 }
 
 function scheduleSave() {

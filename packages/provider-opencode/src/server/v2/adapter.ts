@@ -1399,17 +1399,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         unconfirmed?: boolean;
       }
     >();
-<<<<<<< origin/main
-    const runningShells = new Map<string, NonNullable<ReturnType<typeof shells.get>>>();
-=======
     type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
+    const runningShells = new Map<string, TrackedShell>();
     /** Shells settled by a provisional report, until `shell.exited` confirms how they ended. */
     const settledShells = new Map<string, TrackedShell>();
     const rememberBounded = <V>(map: Map<string, V>, id: string, value: V) => {
       map.set(id, value);
       if (map.size > 128) map.delete(map.keys().next().value!);
     };
->>>>>>> upstream/main
 
     // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
     const heldLaunch = (state: ThreadState, taskId: string) =>
@@ -1447,12 +1444,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const owesWork = (state: ThreadState) =>
       state.pendingScriptDiscovery !== undefined ||
       state.scriptJobs.size > 0 ||
-<<<<<<< origin/main
-      runningShells.values().some((shell) => shell.state === state) ||
-=======
       state.awaitedShellReports.size > 0 ||
-      [...shells.values()].some((shell) => shell.state === state && shell.running) ||
->>>>>>> upstream/main
+      runningShells.values().some((shell) => shell.state === state) ||
       [...state.imageJobs.values()].some((job) => job.status === "running") ||
       state.wakes.length > 0 ||
       // OpenCode can park these reports on interrupt or start a wake to deliver them.
@@ -2728,6 +2721,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   shellPollCancel = nextCancel;
                   return { kind: "resleep" as const, nextCancel };
                 }
+                const unconfirmed: Array<{
+                  readonly id: string;
+                  readonly shell: TrackedShell;
+                }> = [];
                 const snapshots: Array<{
                   readonly id: string;
                   readonly shell: TrackedShell;
@@ -2735,15 +2732,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   readonly output: string;
                 }> = [];
                 for (const [id, shell] of runningShells) {
-                  snapshots.push({ id, shell, cursor: shell.cursor, output: shell.output });
+                  if (shell.unconfirmed === true) unconfirmed.push({ id, shell });
+                  if (shell.unplaced !== true) {
+                    snapshots.push({ id, shell, cursor: shell.cursor, output: shell.output });
+                  }
                 }
-                return { kind: "poll" as const, snapshots };
+                return { kind: "poll" as const, unconfirmed, snapshots };
               }),
             );
             if (nextStep === undefined) return;
             if (nextStep.kind === "resleep") {
               cancelSleep = nextStep.nextCancel;
               continue;
+            }
+            for (const { id, shell } of nextStep.unconfirmed) {
+              if (shell.running && shell.unconfirmed === true)
+                yield* confirmShell(id, shell).pipe(Effect.ignore({ log: true }));
             }
             const isPollSnapshotCurrent = (snapshot: (typeof nextStep.snapshots)[number]) => {
               const shell = shells.get(snapshot.id);
@@ -3025,19 +3029,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               const root = rootOf(shell.state);
               const lost = backgroundTasks(root).find((task) => task.taskId === id);
               shellInfo.delete(id);
-<<<<<<< origin/main
               yield* setShellRunning(id, shell, false);
-              yield* emitShell(id, "interrupted");
-              yield* deleteShell(id);
-=======
-              shell.running = false;
               if (shell.unplaced === true) {
                 shell.ended = { status: "interrupted", directory: shell.directory };
               } else {
                 yield* emitShell(id, "interrupted");
-                shells.delete(id);
+                yield* deleteShell(id);
               }
->>>>>>> upstream/main
               if (shell.serverExited === true && lost !== undefined) {
                 // A new session first sees a recovered shell on the turn that resumed it.
                 const runId = shell.recoveredRunId ?? null;
@@ -3049,25 +3047,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             shell.startedAt = DateTime.makeUnsafe(info.time.started);
             const fromStart = shell.cursor === 0;
             const delta = yield* readShellDelta(id, info.status !== "running");
-<<<<<<< origin/main
             yield* setShellRunning(id, shell, info.status === "running");
-            if (!shell.running) {
-              if (shellInfo.has(id)) shellInfo.set(id, { ...info, directory: shell.directory });
-              yield* emitShell(
-                id,
-                info.status === "killed" ? "interrupted" : info.exit === 0 ? "completed" : "failed",
-                info.exit,
-              );
-              yield* deleteShell(id);
-=======
-            shell.running = info.status === "running";
             if (shell.unplaced === true) {
               if (!shell.running) shell.ended = endedShell(info, shell.directory);
             } else if (!shell.running) {
               if (shellInfo.has(id)) shellInfo.set(id, { ...info, directory: shell.directory });
               yield* emitShell(id, endedShellStatus(info), info.exit);
-              shells.delete(id);
->>>>>>> upstream/main
+              yield* deleteShell(id);
             } else {
               if (shell.published !== true || needsOutputRow(shell))
                 yield* emitShell(id, "running");
@@ -4314,16 +4300,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ended?.exit ?? known?.exit,
             );
             if (tracked.running) yield* emitShellOutputDelta(shellId, delta, true);
-<<<<<<< origin/main
-            if (ended !== undefined) yield* deleteShell(shellId);
-=======
             if (!tracked.running) {
-              shells.delete(shellId);
+              yield* deleteShell(shellId);
               shellInfo.delete(shellId);
               endedShells.delete(shellId);
               if (ended?.provisional === true) rememberBounded(settledShells, shellId, tracked);
             }
->>>>>>> upstream/main
             yield* syncRosterAncestors(state);
             return;
           }
@@ -4622,22 +4604,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (shell?.stopping !== true) {
           if (shell?.running === true) {
             yield* readShellOutput(id, true).pipe(Effect.ignore({ log: true }));
-<<<<<<< origin/main
             yield* setShellRunning(id, shell, false);
-            const outcome = reportOutcome(stringField(payload.metadata, "state"));
-            yield* emitShell(
-              id,
-              outcome === "failed"
-                ? "failed"
-                : outcome === "cancelled"
-                  ? "interrupted"
-                  : "completed",
-            );
-=======
-            shell.running = false;
             yield* emitShell(id, reported.status, reported.exit);
             if (reported.provisional) rememberBounded(settledShells, id, shell);
->>>>>>> upstream/main
           }
           yield* deleteShell(id);
           shellInfo.delete(id);
@@ -6016,53 +5985,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* connection.events.pipe(Effect.provideService(Scope.Scope, currentScope)),
     ).pipe(Effect.forkScoped);
 
-<<<<<<< origin/main
-=======
-    yield* Effect.gen(function* () {
-      for (const [id, shell] of shells) {
-        if (shell.running && shell.unconfirmed === true)
-          yield* confirmShell(id, shell).pipe(Effect.ignore({ log: true }));
-      }
-      const snapshots = yield* lock.withPermit(
-        Effect.sync(() =>
-          [...shells]
-            .filter(([, shell]) => shell.running && shell.unplaced !== true)
-            .map(([id, shell]) => ({
-              id,
-              shell,
-              cursor: shell.cursor,
-              output: shell.output,
-            })),
-        ),
-      );
-      yield* Effect.forEach(
-        snapshots,
-        (snapshot) =>
-          fetchShellOutput(snapshot.id, snapshot).pipe(
-            Effect.flatMap((next) =>
-              lock.withPermit(
-                Effect.gen(function* () {
-                  const shell = shells.get(snapshot.id);
-                  // An exit, Stop, or recovery may have consumed this cursor while the request was in flight.
-                  if (
-                    shell !== snapshot.shell ||
-                    !shell.running ||
-                    shell.cursor !== snapshot.cursor
-                  )
-                    return;
-                  const delta = commitShellOutput(shell, next);
-                  if (needsOutputRow(shell)) yield* emitShell(snapshot.id, "running");
-                  yield* emitShellOutputDelta(snapshot.id, delta, snapshot.cursor === 0);
-                }),
-              ),
-            ),
-            Effect.ignore({ log: true }),
-          ),
-        { concurrency: 4, discard: true },
-      );
-    }).pipe(Effect.repeat(Schedule.spaced("2 seconds")), Effect.forkScoped);
-
->>>>>>> upstream/main
     // External servers outlive T3; stop their turns before losing observation.
     if (connection.external) {
       yield* Effect.addFinalizer(() =>

@@ -1,8 +1,5 @@
-<<<<<<< origin/main
-import { DefaultEnvironmentSetting } from "./DefaultEnvironmentSetting";
-=======
 import { routeHttpBaseUrl } from "@t3tools/client-runtime/connection";
->>>>>>> upstream/main
+import { DefaultEnvironmentSetting } from "./DefaultEnvironmentSetting";
 import {
   connectedPairingEndpoints,
   delegatableScopes,

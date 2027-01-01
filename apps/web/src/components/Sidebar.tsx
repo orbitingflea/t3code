@@ -2967,14 +2967,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         case "settle": {
           const navigateAfterSettle = planForwardNavigation(activeKey);
           if (navigateAfterSettle) departRouteThread(activeKey);
-<<<<<<< origin/main
           const settled = await run(
             settleThread(threadRef),
             hiddenCopy()?.failedToHide ?? gt`Failed to settle thread`,
-          ).finally(() => settlingThreadKeysRef.current.delete(activeKey));
-=======
-          const settled = await run(settleThread(threadRef), gt`Failed to settle thread`);
->>>>>>> upstream/main
+          );
           if (
             settled &&
             shouldNavigateAfterThreadPark({

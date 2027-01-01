@@ -168,6 +168,34 @@ export const hasPrunedWorkerLedgerTable = (sql: SqlClient.SqlClient) =>
         }),
       );
 
+export const prepareAtomicSealedThreadGuard = (
+  sql: SqlClient.SqlClient,
+  threadIds: Iterable<ThreadId | string>,
+) => {
+  if (!sqlClientsWithPrunedLedger.has(sql)) return [];
+  const unique = [...new Set(threadIds)];
+  if (unique.length === 0) return [];
+  return [
+    sql`
+      UPDATE fork_pruned_worker_threads
+      SET thread_id = NULL
+      WHERE thread_id IN ${sql.in(unique)}
+    `,
+  ];
+};
+
+export const isAtomicSealedThreadGuardError = (error: unknown): boolean => {
+  if (!Predicate.isObject(error) || !("reason" in error) || !Predicate.isObject(error.reason)) {
+    return false;
+  }
+  const cause = "cause" in error.reason ? error.reason.cause : undefined;
+  return (
+    Predicate.isObject(cause) &&
+    "message" in cause &&
+    cause.message === "NOT NULL constraint failed: fork_pruned_worker_threads.thread_id"
+  );
+};
+
 export const runtimeExcludePrunedBindingFragment = (sql: SqlClient.SqlClient, kind: string) =>
   kind === "runtime"
     ? hasPrunedWorkerLedgerTable(sql).pipe(

@@ -19,16 +19,12 @@ import {
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
-<<<<<<< origin/main
 import {
   escapeLinkLabelBrackets,
   mathKind,
   parseMarkdownWithMath,
 } from "@t3tools/shared/markdownMath";
-=======
-import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
->>>>>>> upstream/main
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 
@@ -501,30 +497,22 @@ function htmlTagMarkdown(
     return `![${alt}](${markdownDestination(src)})`;
   }
   // A blank line inside an open link label would end the paragraph before its "]".
-<<<<<<< origin/main
-  const blockBreak = anchors.open > 0 ? " " : options.inTableCell ? TABLE_CELL_BREAK : "\n\n";
-=======
   const blockBreak =
     anchors.open > 0 || options.inLink
       ? " "
       : options.inTableCell
-        ? cellBreak
+        ? TABLE_CELL_BREAK
         : (options.blockBreak ?? "\n\n");
->>>>>>> upstream/main
   if (/^<summary\b/i.test(tag)) return `${blockBreak}**`;
   if (/^<\/summary\s*>/i.test(tag)) return `**${blockBreak}`;
   // An HTML parser reads `</br>` as `<br>`.
   if (/^<\/?br[\s/>]/i.test(tag))
-<<<<<<< origin/main
     return options.inTableCell
       ? TABLE_CELL_BREAK
       : anchors.open > 0 && anchors.lineEnd
         ? "\\\n"
         : "  \n";
-=======
-    return options.inTableCell ? cellBreak : anchors.open > 0 && anchors.lineEnd ? "\\\n" : "  \n";
   if (/^<\/?center\b/i.test(tag)) return options.suppressCenterBreak ? "" : blockBreak;
->>>>>>> upstream/main
   if (/^<\/?(?:p|div|details)\b/i.test(tag)) return blockBreak;
   return "";
 }
@@ -542,7 +530,6 @@ export function markdownHasHtml(markdown: string): boolean {
   return holdsHtml(parse(markdown));
 }
 
-<<<<<<< origin/main
 /**
  * Returns `markdown` unchanged when it has no raw HTML, rewrites only table-cell `<br>` tags
  * when no other HTML is present and no residual HTML remains, or returns `null` otherwise.
@@ -576,7 +563,8 @@ export function markdownWithTableBreakHtml(markdown: string): string | null {
   if (edits.length === 0) return markdown;
   const html = applyMarkdownEdits(markdown, edits);
   return markdownHasHtml(html) ? null : html;
-=======
+}
+
 function listItemContinuationPrefix(source: string, offset: number): string {
   let lineStart = offset;
   while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r") {
@@ -702,7 +690,6 @@ function hasVisibleFollowingSibling(children: readonly MarkdownNode[], fromIndex
     }
   }
   return false;
->>>>>>> upstream/main
 }
 
 export function markdownWithHtml(markdown: string): string {

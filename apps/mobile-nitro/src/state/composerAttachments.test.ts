@@ -28,11 +28,8 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   addPastedImages,
   addPastedTextAttachment,
-<<<<<<< origin/main
-  addVoiceRecording,
-=======
   addSharedAttachmentFiles,
->>>>>>> upstream/main
+  addVoiceRecording,
   clearDraftAttachments,
   draftAttachmentKeysAtom,
   draftImportsPending,
@@ -481,7 +478,6 @@ it("attaches a document pasted on iOS under its original name, within the server
   expect(onFailure).toHaveBeenCalledTimes(1);
 });
 
-<<<<<<< origin/main
 it("drops silent M4A recordings and keeps audible or undecodable ones", async () => {
   const { environmentId } = environment("voice-m4a", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
@@ -573,7 +569,6 @@ it("drops silent M4A recordings and keeps audible or undecodable ones", async ()
 });
 
 const cancelVoice = vi.fn();
-=======
 const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive);
 const threadShellAtom = Atom.family((_key: string) =>
   Atom.make<{ handoff: (ScopedThreadRef & { state: "departed" }) | null }>({ handoff: null }).pipe(
@@ -646,8 +641,6 @@ it("holds files to the limits of the server their thread moved to while they wer
     }
   }
 });
-
->>>>>>> upstream/main
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
 vi.mock("../features/voice/voiceSession.ts", () => ({
   globalVoiceSession: { cancel: cancelVoice },
