@@ -1,6 +1,10 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  hasVoiceTranscripts,
+  rewriteVoiceMessageForNonAudioModel,
+} from "@t3tools/shared/fork/voiceTranscription";
 import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
@@ -19,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
+import { areVoiceMessagesTranscribed } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
@@ -96,6 +101,22 @@ function referencedThreadIdCandidates(
   ids.delete(message.threadId);
   return [...ids];
 }
+
+/** The title model reads a transcribed recording as typed text. */
+const withTranscribedVoice = (
+  message: OrchestrationV2ConversationMessage,
+): OrchestrationV2ConversationMessage =>
+  hasVoiceTranscripts(message.voiceTranscripts) && areVoiceMessagesTranscribed([message])
+    ? {
+        ...message,
+        context: undefined,
+        ...rewriteVoiceMessageForNonAudioModel({
+          ...message,
+          messageId: message.id,
+          voiceTranscripts: message.voiceTranscripts!,
+        }),
+      }
+    : message;
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -201,6 +222,9 @@ const make = Effect.gen(function* () {
         return { status: "failed" as const, message: "This thread's project no longer exists." };
       }
 
+      const messages = projection.messages
+        .filter((message) => !message.streaming)
+        .map(withTranscribedVoice);
       let context: {
         readonly message: string;
         readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -208,9 +232,7 @@ const make = Effect.gen(function* () {
       let referencedTitles: ReadonlyArray<string> = [];
       if (input.kind.type === "initial") {
         const messageId = input.kind.messageId;
-        const message = projection.messages.find(
-          (candidate) => candidate.id === messageId && !candidate.streaming,
-        );
+        const message = messages.find((candidate) => candidate.id === messageId);
         context =
           message === undefined
             ? { message: "", attachments: [] }
@@ -220,9 +242,7 @@ const make = Effect.gen(function* () {
               };
         if (message !== undefined) referencedTitles = yield* referencedThreadTitles(message);
       } else {
-        context = formatThreadTitleContext(
-          projection.messages.filter((message) => !message.streaming),
-        );
+        context = formatThreadTitleContext(messages);
       }
       // A deleted source should not cost the fork its title.
       const inherited = yield* forkSource(projection.thread).pipe(

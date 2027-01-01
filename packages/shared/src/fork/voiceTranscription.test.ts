@@ -15,7 +15,10 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.ts";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  formatComposerContextReference,
+} from "../composerContextReferences.ts";
 
 import { createLiveVoiceContextRecord } from "./liveVoicePrompt.ts";
 import {
@@ -27,6 +30,7 @@ import {
   encodeServerModelDictationRequest,
   filterVoiceTranscriptionProviders,
   isSilentVoiceSamples,
+  isVoiceOnlyMessage,
   modelSupportsNativeAudioInput,
   renderVoiceMessageText,
   resolveServerModelDictationStatus,
@@ -76,6 +80,25 @@ const voiceSettings = {
 };
 
 describe("voiceTranscription shared helpers", () => {
+  it("tells a voice-only message from one with typed text", () => {
+    const attachment = voiceAttachment("voice-1", "recording-1734300000000.wav");
+    const context = voiceContext([{ contextId: "file_voice_1", attachment }]);
+    const chip = formatComposerContextReference(context.records[0]!);
+    const isVoiceOnly = (text: string) =>
+      isVoiceOnlyMessage({
+        text,
+        attachments: [attachment],
+        context,
+        voiceTranscripts: { "voice-1": { status: "pending", updatedAt: "2027-01-01T00:00:00Z" } },
+      });
+    for (const nothing of ["", chip, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT]) {
+      expect(isVoiceOnly(nothing)).toBe(true);
+      // Claude's ultrathink effort puts a prefix on every prompt.
+      expect(isVoiceOnly(`Ultrathink:\n${nothing}`)).toBe(true);
+    }
+    expect(isVoiceOnly(`${chip} and fix the login`)).toBe(false);
+  });
+
   it("keeps fenced code chips literal while resolving real voice attachments", () => {
     const first = voiceAttachment("att-1", "Voice.wav");
     const second = voiceAttachment("att-2", "Voice 2.wav");

@@ -34,6 +34,7 @@ import * as Schema from "effect/Schema";
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
+  restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "../composerContextReferences.ts";
 import { disarmSlashCommands } from "../model.ts";
@@ -591,6 +592,20 @@ export function splitVoiceMessageSegments(input: {
   }
 
   return segments;
+}
+
+/** Whether nothing was sent with the recordings. The composer's chips for them count as nothing. */
+export function isVoiceOnlyMessage(
+  input: Parameters<typeof splitVoiceMessageSegments>[0],
+): boolean {
+  const typed = splitVoiceMessageSegments(input)
+    .map((segment) => (segment.type === "text" ? segment.text : ""))
+    .join("");
+  return (
+    input.attachments.length > 0 &&
+    input.attachments.every(({ id }) => input.voiceTranscripts?.[id] !== undefined) &&
+    isAttachmentOnlyBootstrapPrompt(restoreAttachmentOnlyBootstrapPrompt(typed, true))
+  );
 }
 
 function voiceEntryText(

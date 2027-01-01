@@ -217,7 +217,7 @@ export function withoutChatVoiceAttachments(
 }
 
 /** A run that ended without an answer, so its messages may still have to be sent. */
-const UNANSWERED_RUN_STATUSES = ["failed", "interrupted", "cancelled"] as const;
+export const UNANSWERED_RUN_STATUSES = ["failed", "interrupted", "cancelled"] as const;
 
 /**
  * The messages whose words a continuation of this run needs: its own, those it sends again, and
