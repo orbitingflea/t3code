@@ -2120,7 +2120,11 @@ export function createAcpForegroundIdleAdapterController<
         if (owner.nativeThreadId !== sessionId) continue;
         const tool = owner.tools.get(toolCallId);
         const status = tool === undefined ? undefined : input.normalizeToolStatus(tool.status);
-        if (tool !== undefined && (status === "pending" || status === "running")) {
+        if (
+          tool !== undefined &&
+          !isDaemonTool(tool) &&
+          (status === "pending" || status === "running")
+        ) {
           yield* input.emitTool(owner, { ...tool, status: "completed" }, "completed");
         }
       }

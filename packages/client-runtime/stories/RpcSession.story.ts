@@ -938,7 +938,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         (c) => c.usageLimitSources?.length === 2,
         (c) => expect(c.usageLimitSources?.[0]?.coversWholePool).toBe(true),
       ),
-      Story.advance("1 second"),
+      Story.advance("4 seconds"),
       Story.Host.dropSockets(host, { code: 1006 }),
       Story.Client.awaitPhase(host, "backoff"),
       Rpc.openDurableConfig(host, COMPACT_CONFIG_OPTS),

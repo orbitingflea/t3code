@@ -3897,7 +3897,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               continue;
             }
             const tool = owner.tools.get(toolCallId);
-            if (tool === undefined) continue;
+            if (tool === undefined || flavor.toolDaemonOutlivesPrompt?.(tool) === true) continue;
             if (options?.commandsOnly) {
               if (isDetachableOpenPromptCommand(tool)) return true;
               continue;
@@ -4111,10 +4111,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
         const endedDetachedToolLimit = 16;
         const detachUnawaitedTools = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
-          if (context.unawaitedToolCallIds.size === 0) return;
+          const toDetach = new Set<string>(context.unawaitedToolCallIds);
+          if (flavor.toolDaemonOutlivesPrompt !== undefined) {
+            for (const tool of context.tools.values()) {
+              const status = toolStatus(tool.status);
+              if (
+                (status === "pending" || status === "running") &&
+                flavor.toolDaemonOutlivesPrompt(tool) === true
+              ) {
+                toDetach.add(tool.toolCallId);
+              }
+            }
+          }
+          if (toDetach.size === 0) return;
           yield* Ref.update(detachedUnawaitedTools, (current) => {
             const next = new Map(current);
-            for (const toolCallId of context.unawaitedToolCallIds) {
+            for (const toolCallId of toDetach) {
               if (context.tools.has(toolCallId)) next.set(toolCallId, context);
             }
             const ended = [...next].filter(([toolCallId, turn]) => {
@@ -8162,14 +8174,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (active?.finalized === false && active.tools.has(update.toolCallId)) return none;
           if (yield* Ref.get(stoppedRunQuarantine)) return none;
           if (notification.sessionId !== (yield* Ref.get(activeSessionId))) return none;
+          const activeTool = active?.tools.get(update.toolCallId);
           const owner =
             (active?.finalized === true &&
             active.finalizedStatus === "completed" &&
-            active.unawaitedToolCallIds.has(update.toolCallId) &&
-            active.tools.has(update.toolCallId)
+            activeTool !== undefined &&
+            (active.unawaitedToolCallIds.has(update.toolCallId) ||
+              flavor.toolDaemonOutlivesPrompt?.(activeTool) === true)
               ? active
               : undefined) ?? (yield* Ref.get(detachedUnawaitedTools)).get(update.toolCallId);
           if (owner === undefined) return none;
+          if (active?.finalized === false && update.sessionUpdate === "tool_call") {
+            const existingTool = owner.tools.get(update.toolCallId);
+            const existingStatus =
+              existingTool === undefined ? "completed" : toolStatus(existingTool.status);
+            if (existingStatus !== "pending" && existingStatus !== "running") return none;
+          }
           for (const event of parseSessionUpdateEvent(notification).events) {
             if (event._tag === "ToolCallUpdated") yield* emitTool(owner, event.toolCall);
           }
@@ -13388,7 +13408,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           hasRunningDetachedCommand: () => {
             for (const [toolCallId, owner] of Ref.getUnsafe(detachedUnawaitedTools)) {
               const tool = owner.tools.get(toolCallId);
-              if (tool === undefined) continue;
+              if (tool === undefined || flavor.toolDaemonOutlivesPrompt?.(tool) === true) continue;
               const status = toolStatus(tool.status);
               if (status === "pending" || status === "running") return true;
             }

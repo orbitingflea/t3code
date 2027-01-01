@@ -246,7 +246,7 @@ describe("threadSend options & pure helpers", () => {
         },
         "Run periodic check.",
       ),
-    ).toContain("on linked environment");
+    ).toContain("on another environment");
   });
 
   it("refuses idleOnly dispatches on every busy or ineligible state and allows eligible states", () => {
