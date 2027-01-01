@@ -8,10 +8,11 @@ import {
 const SELECT_BEFORE_SPEAKING_MS = 4_000;
 const MAX_KEPT = 50;
 
-/** Reports a settled selection, or undefined once nothing is selected. */
-export type RecordLiveVoiceSelection = (text: string | undefined, atMs: number) => void;
+/** Reports what is now selected in one place, such as a window or a terminal; empty for nothing. */
+export type RecordLiveVoiceSelection = (source: object, text: string, atMs: number) => void;
 
 interface KeptSelection {
+  readonly source: object;
   readonly text: string;
   readonly at: number;
   clearedAt: number | null;
@@ -24,13 +25,13 @@ export class LiveVoiceSelectionTracker {
   private kept: KeptSelection[] = [];
   private lastUtteranceId: string | undefined;
 
-  readonly record: RecordLiveVoiceSelection = (raw, at) => {
+  readonly record: RecordLiveVoiceSelection = (source, raw, at) => {
     const text = normalizeLiveVoiceSelectedText(raw);
-    const current = this.current();
+    const current = this.kept.find((entry) => entry.source === source && entry.clearedAt === null);
     if (text === current?.text) return;
     if (current) current.clearedAt = at;
     if (text === undefined) return;
-    this.kept.push({ text, at, clearedAt: null, sentTo: null });
+    this.kept.push({ source, text, at, clearedAt: null, sentTo: null });
     if (this.kept.length > MAX_KEPT) this.kept.shift();
   };
 
@@ -48,8 +49,10 @@ export class LiveVoiceSelectionTracker {
       if (entry.clearedAt !== null && entry.clearedAt < startedAt - SELECT_BEFORE_SPEAKING_MS)
         return [];
       const { text } = entry;
-      if (entry.sentTo === threadKey)
-        return continues || entry.clearedAt !== null ? [] : [{ atMs: 0, text, held: true }];
+      if (entry.sentTo === threadKey) {
+        const heldAtStart = entry.clearedAt === null || entry.clearedAt > startedAt;
+        return continues || !heldAtStart ? [] : [{ atMs: 0, text, held: true }];
+      }
       entry.sentTo = threadKey;
       return [{ atMs: Math.round(Math.min(durationMs, entry.at - startedAt)), text }];
     });
@@ -57,13 +60,13 @@ export class LiveVoiceSelectionTracker {
     return limitLiveVoiceSelections(selections);
   }
 
+  /** A message did not reach its thread, so the next one carries the whole texts again. */
+  forgetSent(): void {
+    for (const entry of this.kept) entry.sentTo = null;
+  }
+
   clear(): void {
     this.kept = [];
     this.lastUtteranceId = undefined;
-  }
-
-  private current(): KeptSelection | undefined {
-    const last = this.kept.at(-1);
-    return last?.clearedAt === null ? last : undefined;
   }
 }

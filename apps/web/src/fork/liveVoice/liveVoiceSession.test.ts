@@ -156,7 +156,7 @@ describe("LiveVoiceSessionController", () => {
   it("completes a turn on Smart Turn completion, attaches optional selected text, and handles Esc to draft", async () => {
     const h = createHarness({
       observeSelection: (record) => {
-        record("  selected code line  ", 0);
+        record({}, "  selected code line  ", 0);
         return { flush: () => {}, stop: () => {} };
       },
     });
@@ -623,6 +623,10 @@ describe("LiveVoiceSessionController", () => {
 
     let failFirst = true;
     const h = createHarness({
+      observeSelection: (record) => {
+        record({}, "chosen", 0);
+        return { flush: () => {}, stop: () => {} };
+      },
       dispatchVoiceTurn: async (input) => {
         if (failFirst) {
           failFirst = false;
@@ -647,6 +651,7 @@ describe("LiveVoiceSessionController", () => {
       expect(h.sent).toHaveLength(1);
     });
     expect(h.sent[0]!.chunkRole).toBeUndefined();
+    expect(h.sent[0]!.selections).toEqual([{ atMs: expect.any(Number), text: "chosen" }]);
     await h.controller.hangUp();
   });
 

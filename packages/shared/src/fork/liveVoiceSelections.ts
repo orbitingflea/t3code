@@ -57,7 +57,7 @@ export const liveVoiceSelectionsOf = (
   payload?.selections ??
   (payload?.selectedText === undefined ? [] : [{ atMs: 0, text: payload.selectedText }]);
 
-export function escapeSelectedTextForPrompt(text: string): string {
+function escapeSelectedTextForPrompt(text: string): string {
   return disarmSlashCommands(text)
     .replace(
       /<(?=\/?(?:live_voice_discussion_mode|spoken_voice_call|screen_selections|voice_updates)\b)/gi,
@@ -133,7 +133,10 @@ export function insertSelectionMarks(input: {
   let cursor = 0;
   for (const [index, selection] of selections.entries()) {
     if (style === "excerpt" && selection.held === true) continue;
-    const offset = Math.max(cursor, atWordStart(transcript, offsets[index]!));
+    const offset = Math.max(
+      cursor,
+      atWordStart(transcript, headOf(transcript, offsets[index]!).length),
+    );
     const mark =
       style === "numbered"
         ? `[selection ${index + 1}]`

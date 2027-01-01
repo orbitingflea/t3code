@@ -218,6 +218,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.turns = new LiveVoiceTurnQueue(deps, {
       translate: this.translate,
       onReportError: (target, message) => this.reportError(target, message),
+      onNotSent: () => this.selections.forgetSent(),
       onPendingChange: () => {
         if (this.fsm && this.targets.target) return this.syncActiveSnapshot(this.gen);
         this.publish({ ...this.snapshot, pendingSends: this.turns.pendingSends });

@@ -43,6 +43,8 @@ export interface LiveVoiceTurnQueueDeps<Target> {
 interface TurnQueueHost<Target> {
   readonly translate: M;
   readonly onReportError: (target: Target, message: string) => void;
+  /** What a recording carried did not reach the agent; the recording becomes a draft. */
+  readonly onNotSent: () => void;
   readonly onPendingChange: () => void;
 }
 
@@ -122,6 +124,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
             this.recordSplit(utteranceId, [...(preceding ?? []), messageId]);
           }
         } catch (error) {
+          this.host.onNotSent();
           if (utteranceId !== undefined && chunkRole === "preliminary")
             this.recordSplit(utteranceId, "failed");
           let message = this.errorText(error, msg("Could not send live voice message."));
@@ -155,6 +158,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
   }
 
   async attachDraft(target: Target, wav: Uint8Array<ArrayBuffer>): Promise<void> {
+    this.host.onNotSent();
     try {
       await this.deps.attachUtteranceToDraft(target, wav);
     } catch (error) {

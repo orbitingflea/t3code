@@ -42,25 +42,18 @@ function readWindowSelection(view: Window): string {
 
 /** Follows what the user selects in this page, its thread pop-outs and its terminals. */
 export function observeScreenSelection(
-  record: (text: string | undefined, atMs: number) => void,
+  record: (source: object, text: string, atMs: number) => void,
 ): LiveVoiceSelectionObserver {
-  const selected = new Map<object, string>();
-  const changed = new Map<object, ReadSelection>();
+  const changed = new Map<object, { readonly read: ReadSelection; readonly at: number }>();
   const watched = new Map<Window, () => void>();
-  let changedAt = 0;
   let pressed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const flush = () => {
     clearTimeout(timer);
-    if (pressed || changed.size === 0) return;
-    for (const [source, read] of changed) {
-      const text = read();
-      selected.delete(source);
-      if (text.trim() !== "") selected.set(source, text);
-    }
+    if (pressed) return;
+    for (const [source, { read, at }] of changed) record(source, read(), at);
     changed.clear();
-    record([...selected.values()].at(-1), changedAt);
   };
   const settle = () => {
     clearTimeout(timer);
@@ -68,8 +61,7 @@ export function observeScreenSelection(
   };
   const change = (source: object, read: ReadSelection) => {
     changed.delete(source);
-    changed.set(source, read);
-    changedAt = Date.now();
+    changed.set(source, { read, at: Date.now() });
     settle();
   };
 

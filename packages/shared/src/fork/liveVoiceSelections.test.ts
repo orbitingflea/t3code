@@ -68,6 +68,14 @@ describe("live voice selections", () => {
       }),
     ).toBe('Rename this [selected: "second choice"] to that please. [selected: "third choice"]');
     expect(
+      insertSelectionMarks({
+        transcript: "Ship it 🚀🎉",
+        offsets: [9],
+        selections: chosen.slice(0, 1),
+        style: "numbered",
+      }),
+    ).toBe("Ship it [selection 1] 🚀🎉");
+    expect(
       insertSelectionMarks({ transcript, offsets: [0], selections: chosen, style: "numbered" }),
     ).toBe(transcript);
   });
