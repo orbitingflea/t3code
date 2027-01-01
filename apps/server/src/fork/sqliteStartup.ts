@@ -484,7 +484,5 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* syncMessageSearchTriggers(sql);
   yield* ensureSealedWorkerThreadsSchema(sql);
   yield* ensureTreeChatSchema(sql);
-  yield* sql`DROP TABLE IF EXISTS fork_voice_duplex_updates;`;
-  yield* sql`DROP TABLE IF EXISTS fork_voice_duplex_cursors;`;
   yield* ensureLogicalSessionSchema(sql);
 });

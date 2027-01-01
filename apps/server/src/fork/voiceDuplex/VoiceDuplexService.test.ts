@@ -57,7 +57,10 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { makeLogicalSessionStore } from "../logicalSession/LogicalSessionStore.ts";
+import {
+  ensureLogicalSessionSchema,
+  makeLogicalSessionStore,
+} from "../logicalSession/LogicalSessionStore.ts";
 import * as SpokenCallService from "../spokenCall/SpokenCallService.ts";
 import { voiceProvidersLayer } from "../voiceTranscription/testFixture.ts";
 import * as VoiceDuplexService from "./VoiceDuplexService.ts";
@@ -1320,6 +1323,83 @@ describe("VoiceDuplexService", () => {
         });
         expect(allowed.spokenMessage.text).toBe("Fresh generation reply.");
       }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect(
+      "migrates legacy voice duplex tables and preserves broadcasts arriving during message delivery",
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const store = yield* makeLogicalSessionStore;
+          const legacyThread = ThreadId.make("thread-legacy");
+
+          yield* sql`
+            CREATE TABLE fork_voice_duplex_updates (
+              seq INTEGER PRIMARY KEY AUTOINCREMENT,
+              thread_id TEXT NOT NULL,
+              recipient TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              text TEXT NOT NULL,
+              heard TEXT,
+              delivered INTEGER NOT NULL DEFAULT 0
+            )
+          `;
+          yield* sql`
+            CREATE TABLE fork_voice_duplex_cursors (
+              thread_id TEXT NOT NULL,
+              recipient TEXT NOT NULL,
+              message_id TEXT NOT NULL,
+              through_seq INTEGER NOT NULL,
+              PRIMARY KEY (thread_id, recipient, message_id)
+            )
+          `;
+          yield* sql`
+            INSERT INTO fork_voice_duplex_updates (seq, thread_id, recipient, kind, text, delivered)
+            VALUES
+              (1, ${legacyThread}, 'slow', 'speech', 'Fast spoke before restart.', 0),
+              (2, ${legacyThread}, 'fast', 'draft', 'Draft before restart.', 0)
+          `;
+          yield* sql`
+            INSERT INTO fork_voice_duplex_cursors (thread_id, recipient, message_id, through_seq)
+            VALUES (${legacyThread}, 'slow', 'old-msg', 0)
+          `;
+
+          yield* ensureLogicalSessionSchema(sql);
+
+          const slowPending = yield* store.undelivered(
+            legacyThread,
+            LogicalRunnerId.make("primary"),
+          );
+          expect(slowPending.updates.map(({ update }) => update)).toEqual([
+            { kind: "speech", text: "Fast spoke before restart." },
+          ]);
+          expect(
+            yield* store.draftText(legacyThread, LogicalRunnerId.make("fast"), "draft-2"),
+          ).toBe("Draft before restart.");
+
+          // A broadcast arriving after reading undelivered must stay unread for the message.
+          const primaryId = LogicalRunnerId.make("primary");
+          const fastId = LogicalRunnerId.make("fast");
+          const snap = yield* store.undelivered(legacyThread, primaryId);
+          yield* store.recordSpeech({
+            threadId: legacyThread,
+            authorRunnerId: fastId,
+            text: "Arrived mid-delivery.",
+          });
+          yield* store.recordMessageDelivery({
+            threadId: legacyThread,
+            runnerId: primaryId,
+            messageId: MessageId.make("mid-msg"),
+            updates: snap.updates,
+            snapshotSeq: snap.throughSeq,
+          });
+          const unread = yield* store.unreadSpeech(
+            legacyThread,
+            primaryId,
+            MessageId.make("mid-msg"),
+          );
+          expect(unread.map(({ update }) => update.text)).toEqual(["Arrived mid-delivery."]);
+        }).pipe(Effect.scoped, Effect.provide(layer())),
     );
   });
 });

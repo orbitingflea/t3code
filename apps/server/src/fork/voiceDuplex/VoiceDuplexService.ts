@@ -223,10 +223,13 @@ const make = Effect.gen(function* () {
     readonly context: OrchestrationMessageContext;
     readonly voice: LiveVoiceContextPayload;
     readonly modelSelection: ModelSelection;
+    readonly expectedGeneration: number;
   }) {
-    const { message, projectId, context, voice, modelSelection } = input;
+    const { message, projectId, context, voice, modelSelection, expectedGeneration } = input;
+    if ((yield* store.ensureGeneration(message.threadId)) !== expectedGeneration) return false;
     const threadId = voiceFastThreadIdOf(message.threadId);
     yield* ensureFastThread(message.threadId);
+    if ((yield* store.ensureGeneration(message.threadId)) !== expectedGeneration) return false;
     yield* store.activateRunner({
       threadId: message.threadId,
       runnerId: FAST_VOICE_RUNNER_ID,
@@ -234,8 +237,8 @@ const make = Effect.gen(function* () {
       physicalThreadId: threadId,
     });
     const replaced = yield* compaction.replacedSession({ projectId, threadId });
-    const allUnread = yield* store.undelivered(message.threadId, FAST_VOICE_RUNNER_ID);
-    const unread = updatesThatFit(allUnread, replaced?.updates);
+    const pending = yield* store.undelivered(message.threadId, FAST_VOICE_RUNNER_ID);
+    const unread = updatesThatFit(pending.updates, replaced?.updates);
     const activity = yield* store.activitySince({
       threadId: message.threadId,
       physicalThreadId: threadId,
@@ -269,8 +272,10 @@ const make = Effect.gen(function* () {
       runnerId: FAST_VOICE_RUNNER_ID,
       messageId: message.messageId,
       updates: unread,
-      truncated: unread.length < allUnread.length,
+      snapshotSeq: pending.throughSeq,
+      truncated: unread.length < pending.updates.length,
     });
+    return true;
   });
 
   const inOrder = <E>(threadId: ThreadId, relay: Effect.Effect<void, E>) =>
@@ -289,15 +294,16 @@ const make = Effect.gen(function* () {
     const voice = extractLiveVoiceContext(context);
     const existingPrimary = yield* store.getRunner(threadId, PRIMARY_RUNNER_ID);
     const readPrimaryUnread = Effect.gen(function* () {
-      const allUnread = yield* store.undelivered(threadId, PRIMARY_RUNNER_ID);
-      const unread = updatesThatFit(allUnread);
+      const pending = yield* store.undelivered(threadId, PRIMARY_RUNNER_ID);
+      const unread = updatesThatFit(pending.updates);
       const markRead = store
         .recordMessageDelivery({
           threadId,
           runnerId: PRIMARY_RUNNER_ID,
           messageId: message.messageId,
           updates: unread,
-          truncated: unread.length < allUnread.length,
+          snapshotSeq: pending.throughSeq,
+          truncated: unread.length < pending.updates.length,
         })
         .pipe(Effect.ignore({ log: "Warn" }));
       return { updates: unread.map(({ update }) => update), markRead };
@@ -321,7 +327,7 @@ const make = Effect.gen(function* () {
     }
     const modelSelection = yield* fastModelFor(voice, projectId);
     if (modelSelection === null) return single;
-    yield* store.activateRunner({
+    const primary = yield* store.activateRunner({
       threadId,
       runnerId: PRIMARY_RUNNER_ID,
       role: "primary",
@@ -334,12 +340,22 @@ const make = Effect.gen(function* () {
         markRead,
         inOrder(
           threadId,
-          relayToFast({ message, projectId, context, voice, modelSelection }).pipe(
+          relayToFast({
+            message,
+            projectId,
+            context,
+            voice,
+            modelSelection,
+            expectedGeneration: primary.generation,
+          }).pipe(
             Effect.retry(FAST_RETRY),
             Effect.tapCause(() => tellSlow(message)),
-            Effect.andThen(
-              logFailure(threadId, watchFast(message, projectId)).pipe(Effect.forkIn(scope)),
+            Effect.flatMap((relayed) =>
+              relayed
+                ? logFailure(threadId, watchFast(message, projectId)).pipe(Effect.forkIn(scope))
+                : Effect.void,
             ),
+            Effect.asVoid,
           ),
         ),
       ),
@@ -397,12 +413,22 @@ const make = Effect.gen(function* () {
     readonly runnerId: LogicalRunnerId;
     readonly role: LogicalRunnerRole;
     readonly physicalThreadId: ThreadId;
+    readonly expectedGeneration: number;
     readonly text: string;
     readonly afterMessageId: MessageId;
     readonly voice: LiveVoiceContextPayload | null;
     readonly cancelled: Deferred.Deferred<void>;
   }) {
-    const { threadId, runnerId, role, physicalThreadId, afterMessageId, voice, cancelled } = input;
+    const {
+      threadId,
+      runnerId,
+      role,
+      physicalThreadId,
+      expectedGeneration,
+      afterMessageId,
+      voice,
+      cancelled,
+    } = input;
     const text = input.text.trim();
     if (yield* Deferred.isDone(cancelled)) return yield* Effect.interrupt;
 
@@ -410,16 +436,21 @@ const make = Effect.gen(function* () {
       .ensureGeneration(threadId)
       .pipe(Effect.mapError(unavailable));
     const runner = yield* store.getRunner(threadId, runnerId).pipe(Effect.mapError(unavailable));
-    if (runner === undefined) {
-      yield* store
-        .activateRunner({ threadId, runnerId, role, physicalThreadId })
-        .pipe(Effect.mapError(unavailable));
-    } else if (runner.status !== "active" || runner.generation < currentGeneration) {
+    if (
+      currentGeneration !== expectedGeneration ||
+      (runner !== undefined &&
+        (runner.status !== "active" || runner.generation < currentGeneration))
+    ) {
       return yield* new SpokenCallError({
         code: "stale_generation",
         message:
           "Speech blocked: this session was stopped or rolled back. Nothing reached the user.",
       });
+    }
+    if (runner === undefined) {
+      yield* store
+        .activateRunner({ threadId, runnerId, role, physicalThreadId })
+        .pipe(Effect.mapError(unavailable));
     }
 
     const gateOnUserSpeech =
@@ -476,34 +507,37 @@ const make = Effect.gen(function* () {
             text,
           })
         : undefined;
-    const result =
-      voice?.replyMode === "spoken"
-        ? yield* spokenCall
-            .speak({
-              threadId,
-              text,
-              afterMessageId,
-              gateOnUserSpeech,
-              started: item?.write({ status: "running" }),
-              cancelled: Deferred.await(cancelled),
-            })
-            .pipe(
-              Effect.tapError((error) =>
-                error.code === "playback_error" && item !== undefined
-                  ? item.write({ status: "failed" })
-                  : Effect.void,
-              ),
-              Effect.catchIf(
-                ({ code }) => code === "user_speaking" || code === "unread_user_message",
-                blockedByUser,
-              ),
-            )
-        : shownInFull(text);
+    const isSpoken = voice?.replyMode === "spoken";
+    const result = isSpoken
+      ? yield* spokenCall
+          .speak({
+            threadId,
+            text,
+            afterMessageId,
+            gateOnUserSpeech,
+            started: item?.write({ status: "running" }),
+            cancelled: Deferred.await(cancelled),
+          })
+          .pipe(
+            Effect.tapError((error) =>
+              error.code === "playback_error" && item !== undefined
+                ? item.write({ status: "failed" })
+                : Effect.void,
+            ),
+            Effect.catchIf(
+              ({ code }) => code === "user_speaking" || code === "unread_user_message",
+              blockedByUser,
+            ),
+          )
+      : shownInFull(text);
 
     const postGeneration = yield* store
       .ensureGeneration(threadId)
       .pipe(Effect.mapError(unavailable));
-    if (postGeneration !== currentGeneration && result.spokenMessage.heardCount === 0) {
+    if (
+      postGeneration !== expectedGeneration &&
+      (!isSpoken || result.spokenMessage.heardCount === 0)
+    ) {
       yield* item?.write({ status: "failed" }) ?? Effect.void;
       return yield* new SpokenCallError({
         code: "stale_generation",
@@ -522,18 +556,21 @@ const make = Effect.gen(function* () {
         heard,
         selfUnseen: wasCancelled,
       });
-    } else if (wasCancelled) {
-      // A call that ended with its agent's turn returned nothing, so the next message tells the agent.
-      yield* store.addHandoff({
-        threadId,
-        authorRunnerId: runnerId,
-        targetRunnerId: runnerId,
-        kind: "speech",
-        text,
-        heard,
-      });
-    } else if (role === "primary" && result.spokenMessage.interruptReason === "barge_in") {
-      yield* handToFast(threadId, text, voice);
+    } else {
+      if (role === "primary" && result.spokenMessage.interruptReason === "barge_in") {
+        yield* handToFast(threadId, text, voice);
+      }
+      if (wasCancelled) {
+        // A call that ended with its agent's turn returned nothing, so the next message tells the agent.
+        yield* store.addHandoff({
+          threadId,
+          authorRunnerId: runnerId,
+          targetRunnerId: runnerId,
+          kind: "speech",
+          text,
+          heard,
+        });
+      }
     }
     return result;
   });
@@ -581,6 +618,9 @@ const make = Effect.gen(function* () {
           ...(voice?.surface === "meeting" ? { gateOnUserSpeech: false } : {}),
         });
       }
+      const expectedGeneration = yield* store
+        .ensureGeneration(threadId)
+        .pipe(Effect.mapError(unavailable));
       const cancelled = yield* Deferred.make<void>();
       const playback = yield* gate
         .withLock(
@@ -590,6 +630,7 @@ const make = Effect.gen(function* () {
             runnerId: resolved.runnerId,
             role: resolved.role,
             physicalThreadId: callerThreadId,
+            expectedGeneration,
             text,
             afterMessageId,
             voice,
@@ -627,16 +668,20 @@ const make = Effect.gen(function* () {
     return yield* speak({ callerThreadId, text, afterMessageId });
   });
 
-  const shareNotes: VoiceDuplexService["Service"]["shareNotes"] = ({ callerThreadId, text }) =>
-    store
+  const shareNotes: VoiceDuplexService["Service"]["shareNotes"] = Effect.fn(
+    "VoiceDuplexService.shareNotes",
+  )(function* ({ callerThreadId, text }) {
+    const resolved = yield* resolveCaller(callerThreadId).pipe(Effect.mapError(unavailable));
+    yield* store
       .addHandoff({
-        threadId: callerThreadId,
-        authorRunnerId: PRIMARY_RUNNER_ID,
+        threadId: resolved.threadId,
+        authorRunnerId: resolved.runnerId,
         targetRunnerId: FAST_VOICE_RUNNER_ID,
         kind: "notes",
         text,
       })
       .pipe(Effect.mapError(unavailable), Effect.asVoid);
+  });
 
   return VoiceDuplexService.of({ prepare, speak, releaseDraft, shareNotes });
 });

@@ -14,6 +14,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeLogicalSessionActivity } from "./logicalSessionActivity.ts";
 
+export interface UndeliveredBatch {
+  readonly updates: ReadonlyArray<StoredLogicalUpdate>;
+  readonly throughSeq: number;
+}
+
 export interface StoredLogicalUpdate {
   readonly seq: number;
   readonly directed: boolean;
@@ -94,7 +99,7 @@ export const ensureLogicalSessionSchema = Effect.fn("LogicalSessionStore.ensureS
     )
   `;
   yield* sql`
-    CREATE INDEX IF NOT EXISTS fork_logical_session_runners_physical_idx
+    CREATE UNIQUE INDEX IF NOT EXISTS fork_logical_session_runners_physical_idx
       ON fork_logical_session_runners (physical_thread_id)
   `;
   yield* sql`
@@ -127,6 +132,57 @@ export const ensureLogicalSessionSchema = Effect.fn("LogicalSessionStore.ensureS
       PRIMARY KEY (thread_id, runner_id, message_id)
     )
   `;
+  const legacyTables = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master
+    WHERE type = 'table' AND name IN ('fork_voice_duplex_updates', 'fork_voice_duplex_cursors')
+  `;
+  const hasLegacyUpdates = legacyTables.some(({ name }) => name === "fork_voice_duplex_updates");
+  const hasLegacyCursors = legacyTables.some(({ name }) => name === "fork_voice_duplex_cursors");
+  if (hasLegacyUpdates) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`
+      INSERT OR IGNORE INTO fork_logical_sessions (thread_id, generation, updated_at)
+      SELECT DISTINCT thread_id, 1, ${now} FROM fork_voice_duplex_updates
+    `.pipe(Effect.asVoid);
+    yield* sql`
+      INSERT OR IGNORE INTO fork_logical_session_runners (
+        thread_id, runner_id, role, physical_thread_id, generation,
+        cursor_seq, acknowledged_seq, status, updated_at
+      )
+      SELECT DISTINCT thread_id, 'primary', 'primary', thread_id, 1, 0, 0, 'active', ${now}
+      FROM fork_voice_duplex_updates
+    `.pipe(Effect.asVoid);
+    yield* sql`
+      INSERT OR IGNORE INTO fork_logical_session_updates (
+        seq, thread_id, author_runner_id, target_runner_id, kind, text, heard, delivered
+      )
+      SELECT
+        seq,
+        thread_id,
+        CASE WHEN recipient = 'fast' THEN 'primary' ELSE 'fast' END,
+        CASE WHEN recipient = 'slow' THEN 'primary' ELSE recipient END,
+        kind,
+        text,
+        heard,
+        CASE WHEN delivered > 0 THEN 1 ELSE 0 END
+      FROM fork_voice_duplex_updates
+    `.pipe(Effect.asVoid);
+  }
+  if (hasLegacyCursors) {
+    yield* sql`
+      INSERT OR IGNORE INTO fork_logical_session_cursors (
+        thread_id, runner_id, message_id, through_seq
+      )
+      SELECT
+        thread_id,
+        CASE WHEN recipient = 'slow' THEN 'primary' ELSE recipient END,
+        message_id,
+        through_seq
+      FROM fork_voice_duplex_cursors
+    `.pipe(Effect.asVoid);
+  }
+  yield* sql`DROP TABLE IF EXISTS fork_voice_duplex_updates;`;
+  yield* sql`DROP TABLE IF EXISTS fork_voice_duplex_cursors;`;
 });
 
 /**
@@ -246,19 +302,21 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
     threadId: ThreadId,
     nextStatus: Exclude<LogicalRunnerStatus, "active">,
   ) {
-    const next = (yield* ensureGeneration(threadId)) + 1;
     const now = yield* nowIso;
-    yield* sql`
-      UPDATE fork_logical_sessions
-      SET generation = ${next}, updated_at = ${now}
-      WHERE thread_id = ${threadId}
-    `.pipe(Effect.asVoid);
+    const rows = yield* sql<{ readonly generation: number }>`
+      INSERT INTO fork_logical_sessions (thread_id, generation, updated_at)
+      VALUES (${threadId}, 2, ${now})
+      ON CONFLICT (thread_id) DO UPDATE SET
+        generation = generation + 1,
+        updated_at = ${now}
+      RETURNING generation
+    `;
     yield* sql`
       UPDATE fork_logical_session_runners
       SET status = ${nextStatus}, updated_at = ${now}
       WHERE thread_id = ${threadId} AND status = 'active'
     `.pipe(Effect.asVoid);
-    return next;
+    return rows[0]!.generation;
   });
 
   const recordSpeech = Effect.fn("LogicalSessionStore.recordSpeech")(function* (input: {
@@ -318,6 +376,7 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
   ) {
     const runner = yield* getRunner(threadId, runnerId);
     const effectiveSeq = Math.max(runner?.cursorSeq ?? 0, runner?.acknowledgedSeq ?? 0);
+    const throughSeq = Math.max(effectiveSeq, yield* latestBroadcastSeq(threadId));
     const rows = yield* sql<UpdateRow>`
       SELECT seq, target_runner_id, kind, text, heard
       FROM fork_logical_session_updates
@@ -327,12 +386,13 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
           OR (
             target_runner_id IS NULL
             AND seq > ${effectiveSeq}
+            AND seq <= ${throughSeq}
             AND (author_runner_id <> ${runnerId} OR self_unseen = 1)
           )
         )
       ORDER BY seq
     `.pipe(NodeSqliteClient.readOnly);
-    return rows.map(updateFromRow);
+    return { updates: rows.map(updateFromRow), throughSeq } satisfies UndeliveredBatch;
   });
 
   const markHandoffsDelivered = (updates: ReadonlyArray<StoredLogicalUpdate>) => {
@@ -351,6 +411,7 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
       readonly runnerId: LogicalRunnerId;
       readonly messageId: MessageId;
       readonly updates: ReadonlyArray<StoredLogicalUpdate>;
+      readonly snapshotSeq: number;
       readonly truncated?: boolean | undefined;
     }) {
       yield* markHandoffsDelivered(input.updates);
@@ -363,7 +424,7 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
       const throughSeq =
         input.truncated === true
           ? maxDeliveredBroadcast
-          : Math.max(maxDeliveredBroadcast, yield* latestBroadcastSeq(input.threadId));
+          : Math.max(maxDeliveredBroadcast, input.snapshotSeq);
       const now = yield* nowIso;
       yield* sql`
       UPDATE fork_logical_session_runners
