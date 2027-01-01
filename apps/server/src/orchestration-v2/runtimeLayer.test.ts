@@ -4305,14 +4305,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { name: "blank", text: "blank", settled: false },
-    { name: "chip", text: "chip", settled: false },
-    { name: "settled", text: "blank", settled: true },
-    { name: "interrupted", text: "blank", settled: true },
-    { name: "resumed", text: "blank", settled: true },
+    { name: "blank", text: "blank", opening: "completed", transcript: "failed" },
+    { name: "chip", text: "chip", opening: "completed", transcript: "failed" },
+    { name: "late", text: "blank", opening: "completed", transcript: "failed-after-reply" },
+    { name: "interrupted", text: "blank", opening: "interrupted", transcript: "failed" },
+    {
+      name: "resumed",
+      text: "blank",
+      opening: "interrupted",
+      transcript: "failed-after-reply",
+    },
+    { name: "failed", text: "blank", opening: "failed", transcript: "failed" },
+    { name: "stopped", text: "blank", opening: "cancelled", transcript: "abandoned" },
   ] as const)(
-    "titles a voice-only thread again on its first completed turn ($name)",
-    ({ name, text, settled }) =>
+    "titles a voice-only thread without a transcript from its first completed turn ($name)",
+    ({ name, text, opening, transcript }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -4378,19 +4385,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         let run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
         if (run === undefined) return yield* Effect.die(new Error("Run missing."));
         const requestId = `command:voice-thread-title:${run.id}`;
-        if (settled) {
-          // The first try failed or kept the placeholder before the reply arrived.
+        const messageId = run.userMessageId;
+        const failTranscript = Effect.gen(function* () {
+          const message = (yield* orchestrator.getMessagesById(threadId, [messageId])).get(
+            messageId,
+          );
           yield* orchestrator.dispatch({
-            type: "thread.title.regeneration.complete",
-            commandId: CommandId.make(`runtime-layer-voice-title-${name}-title-complete`),
+            type: "thread.voice-transcript.apply",
+            commandId: CommandId.make(`runtime-layer-voice-title-${name}-transcript`),
             threadId,
-            requestId: CommandId.make(`runtime-layer-voice-title-${name}-message`),
+            messageId,
+            attachmentId: recording.id,
+            attempt: message!.voiceTranscripts![recording.id]!.updatedAt,
+            outcome: { status: "failed", error: "No words." },
           });
-          const projection = yield* orchestrator.getThreadProjection(threadId);
-          assert.isNull(projection.thread.titleRegeneration);
-        }
+        });
+        if (transcript === "failed") yield* failTranscript;
+        const waiting = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(waiting.thread.title, "Voice");
+        assert.isNotOk(waiting.thread.titleRegeneration);
 
-        if (name === "interrupted" || name === "resumed") {
+        if (opening !== "completed") {
           const now = yield* DateTime.now;
           yield* eventSink.write({
             events: [
@@ -4400,7 +4415,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 threadId,
                 runId: run.id,
                 occurredAt: now,
-                payload: { ...run, status: "interrupted", startedAt: now, completedAt: now },
+                payload: {
+                  ...run,
+                  status: opening,
+                  startedAt: opening === "cancelled" ? null : now,
+                  completedAt: now,
+                },
               },
             ],
           });
@@ -4448,6 +4468,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             },
           ],
         });
+        if (transcript === "failed-after-reply") yield* failTranscript;
         yield* Fiber.join(retitled);
 
         const effect = yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`);

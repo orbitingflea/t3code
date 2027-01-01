@@ -365,6 +365,81 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
+  it.effect("titles a thread opened by a voice message alone from its transcript", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () => Effect.succeed({ title: "Flaky login test" }),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:voice:create",
+          thread: "thread:title:voice",
+        });
+        const messageId = MessageId.make("command:title:voice:message");
+        const recording = {
+          type: "file" as const,
+          id: "recording",
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:title:voice"),
+          threadId,
+          messageId,
+          text: "",
+          titleSeed: "Seed title",
+          attachments: [recording],
+          modelSelection,
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const titleJobs = Effect.gen(function* () {
+          const { thread, runs } = yield* threads.getThreadProjection(threadId);
+          const ids = ["command:title:voice", `command:voice-thread-title:${runs[0]?.id}`];
+          const jobs = yield* Effect.forEach(ids, (id) =>
+            outbox.listByCommandId(CommandId.make(id)),
+          );
+          return {
+            thread,
+            jobs: jobs.flat().filter(({ request }) => request.type === "thread-title.generate"),
+          };
+        });
+        const waiting = yield* titleJobs;
+        assert.isEmpty(waiting.jobs);
+        assert.equal(waiting.thread.title, "Seed title");
+        assert.isNotOk(waiting.thread.titleRegeneration);
+
+        const message = (yield* threads.getMessagesById(threadId, [messageId])).get(messageId);
+        yield* threads.dispatch({
+          type: "thread.voice-transcript.apply",
+          commandId: CommandId.make("command:title:voice:transcript"),
+          threadId,
+          messageId,
+          attachmentId: recording.id,
+          attempt: message!.voiceTranscripts![recording.id]!.updatedAt,
+          outcome: { status: "completed", transcript: "Investigate the flaky login test" },
+        });
+        const { thread, jobs } = yield* titleJobs;
+        assert.lengthOf(jobs, 1);
+        const { commandId: requestId, request } = jobs[0]!;
+        assert.equal(thread.titleRegeneration?.requestId, requestId);
+        if (request.type !== "thread-title.generate") return assert.fail("Title job missing.");
+        yield* titleRegeneration.execute({ threadId, requestId, kind: request.kind });
+
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.equal(call?.message, "Investigate the flaky login test");
+        assert.isEmpty(call?.attachments);
+        assert.equal((yield* titleJobs).thread.title, "Flaky login test");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("arms and clears the regeneration marker through metadata commands", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
