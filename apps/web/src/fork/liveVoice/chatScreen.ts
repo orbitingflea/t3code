@@ -7,6 +7,7 @@ import {
   type MessagesTimelineRow,
   resolveTimelineIsAtEnd,
 } from "../../components/chat/MessagesTimeline.logic";
+import { isWindowInView } from "../../lib/documentActivity";
 import { readThreadShell } from "../../state/entities";
 
 interface Band {
@@ -33,7 +34,7 @@ export function registerChatTimeline(scrollNode: HTMLElement, threadKey: () => s
 /** The part of a chat that is really displayed: above its composer and not behind a panel. */
 function displayedBand(scrollNode: HTMLElement): Band | null {
   const doc = scrollNode.ownerDocument;
-  if (doc.visibilityState !== "visible") return null;
+  if (doc.defaultView === null || !isWindowInView(doc.defaultView)) return null;
   const rect = scrollNode.getBoundingClientRect();
   const composer = scrollNode
     .closest("[data-chat-column]")

@@ -1,8 +1,22 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { readChatScreen, registerChatTimeline } from "./chatScreen";
+
+const desktop = await vi.hoisted(async () => {
+  const state = { setHidden: (_hidden: boolean): void => {} };
+  Object.assign(window, {
+    desktopBridge: {
+      onWindowHiddenStateChange: (listener: (hidden: boolean) => void) => {
+        state.setHidden = listener;
+      },
+    },
+  });
+  await import("../../lib/documentActivity");
+  delete window.desktopBridge;
+  return state;
+});
 
 const target = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -40,6 +54,11 @@ it("reads only the text that the chat displays, and nothing once it is covered",
     page.append(panel);
     expect(readChatScreen(target)).toEqual({ shows: "nothing" });
     panel.remove();
+    // A minimized desktop window still reads as visible while a thread pop-out is open.
+    desktop.setHidden(true);
+    expect(readChatScreen(target)).toEqual({ shows: "nothing" });
+    desktop.setHidden(false);
+    expect(read().shows).toBe("latest");
     expect(
       readChatScreen({ ...target, environmentId: EnvironmentId.make("another machine") }),
     ).toEqual({ shows: "nothing" });
