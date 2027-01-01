@@ -11,7 +11,6 @@ import {
 import {
   LIVE_VOICE_CONTEXT_KIND,
   type LiveVoiceContextPayload,
-  type LiveVoiceReplyMode,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import {
   createLiveVoiceContextRecord,
@@ -129,10 +128,11 @@ export function typedContextWithUpdates(
 }
 
 export const draftVoiceContext = (
-  replyMode: LiveVoiceReplyMode | undefined,
+  voice: Pick<LiveVoiceContextPayload, "replyMode" | "surface"> | null | undefined,
   draft: VoiceDuplexUpdate,
 ): OrchestrationMessageContext =>
   newVoiceContext({
-    ...(replyMode === undefined ? {} : { replyMode }),
+    ...(voice?.replyMode === undefined ? {} : { replyMode: voice.replyMode }),
+    ...(voice?.surface === undefined ? {} : { surface: voice.surface }),
     duplex: { track: "fast", updates: [draft] },
   });

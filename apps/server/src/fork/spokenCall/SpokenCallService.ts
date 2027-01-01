@@ -56,6 +56,8 @@ interface SpokenCallSpeakInput {
   readonly threadId: ThreadId;
   readonly text: string;
   readonly afterMessageId: MessageId;
+  /** Whether to block when a newer user message arrived or the user is speaking. Defaults to true. */
+  readonly gateOnUserSpeech?: boolean | undefined;
   /** Runs once the client is told to play. */
   readonly started?: Effect.Effect<void> | undefined;
   /** Ends the playback when it completes, and still waits for the client to say what was heard. */
@@ -319,13 +321,16 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
       });
     }
 
-    const latestUserMessageId = yield* resolveLatestUserMessageId(input.threadId);
-    if (latestUserMessageId === undefined || latestUserMessageId !== input.afterMessageId) {
-      return yield* new SpokenCallError({
-        code: "unread_user_message",
-        message:
-          "Speech blocked: a newer user message arrived or afterMessageId does not match the latest user message. Nothing was spoken aloud. Read the incoming user message before calling voice_speak again.",
-      });
+    const gateOnUserSpeech = input.gateOnUserSpeech !== false;
+    if (gateOnUserSpeech) {
+      const latestUserMessageId = yield* resolveLatestUserMessageId(input.threadId);
+      if (latestUserMessageId === undefined || latestUserMessageId !== input.afterMessageId) {
+        return yield* new SpokenCallError({
+          code: "unread_user_message",
+          message:
+            "Speech blocked: a newer user message arrived or afterMessageId does not match the latest user message. Nothing was spoken aloud. Read the incoming user message before calling voice_speak again.",
+        });
+      }
     }
 
     const utteranceId = SpokenCallUtteranceId.make(`utt_${++nextUtteranceSeq}`);
@@ -344,7 +349,7 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
           message: "The live voice call disconnected before playback started. Nothing was spoken.",
         });
       }
-      if (subscriber.userSpeaking) {
+      if (gateOnUserSpeech && subscriber.userSpeaking) {
         return yield* new SpokenCallError({
           code: "user_speaking",
           message:

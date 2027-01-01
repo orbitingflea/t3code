@@ -62,6 +62,15 @@ export const ensureVoiceDuplexSchema = Effect.fn("VoiceDuplexStore.ensureSchema"
     CREATE INDEX IF NOT EXISTS fork_voice_duplex_updates_recipient_idx
       ON fork_voice_duplex_updates (thread_id, recipient, delivered, seq)
   `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_voice_duplex_cursors (
+      thread_id TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      through_seq INTEGER NOT NULL,
+      PRIMARY KEY (thread_id, recipient, message_id)
+    )
+  `;
 });
 
 /** What each of the two voice agents still has to be told about the other, kept across restarts. */
@@ -95,6 +104,74 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
       ? Effect.void
       : sql`
           UPDATE fork_voice_duplex_updates SET delivered = 1
+          WHERE seq IN ${sql.in(updates.map(({ seq }) => seq))}
+        `.pipe(Effect.asVoid);
+
+  const recordMessageDelivery = Effect.fn("VoiceDuplexStore.recordMessageDelivery")(function* (
+    threadId: ThreadId,
+    recipient: VoiceDuplexTrack,
+    messageId: MessageId,
+    updates: ReadonlyArray<StoredUpdate>,
+  ) {
+    yield* markDelivered(updates);
+    yield* sql`
+      INSERT INTO fork_voice_duplex_cursors (thread_id, recipient, message_id, through_seq)
+      VALUES (
+        ${threadId},
+        ${recipient},
+        ${messageId},
+        COALESCE(
+          (
+            SELECT MAX(seq) FROM fork_voice_duplex_updates
+            WHERE thread_id = ${threadId}
+              AND recipient = ${recipient}
+              AND delivered > 0
+          ),
+          0
+        )
+      )
+      ON CONFLICT (thread_id, recipient, message_id) DO NOTHING
+    `.pipe(Effect.asVoid);
+  });
+
+  const unreadSpeech = Effect.fn("VoiceDuplexStore.unreadSpeech")(function* (
+    threadId: ThreadId,
+    recipient: VoiceDuplexTrack,
+    afterMessageId: MessageId,
+  ) {
+    const cursorRows = yield* sql<{ readonly through_seq: number }>`
+      SELECT through_seq FROM fork_voice_duplex_cursors
+      WHERE thread_id = ${threadId}
+        AND recipient = ${recipient}
+        AND message_id = ${afterMessageId}
+    `;
+    const throughSeq = cursorRows[0]?.through_seq;
+    const rows =
+      throughSeq === undefined
+        ? yield* sql<UpdateRow>`
+            SELECT seq, kind, text, heard FROM fork_voice_duplex_updates
+            WHERE thread_id = ${threadId}
+              AND recipient = ${recipient}
+              AND kind = 'speech'
+              AND delivered = 0
+            ORDER BY seq
+          `
+        : yield* sql<UpdateRow>`
+            SELECT seq, kind, text, heard FROM fork_voice_duplex_updates
+            WHERE thread_id = ${threadId}
+              AND recipient = ${recipient}
+              AND kind = 'speech'
+              AND (delivered = 0 OR (delivered = 1 AND seq > ${throughSeq}))
+            ORDER BY seq
+          `;
+    return rows.map(updateFromRow);
+  });
+
+  const markAcknowledged = (updates: ReadonlyArray<StoredUpdate>) =>
+    updates.length === 0
+      ? Effect.void
+      : sql`
+          UPDATE fork_voice_duplex_updates SET delivered = 2
           WHERE seq IN ${sql.in(updates.map(({ seq }) => seq))}
         `.pipe(Effect.asVoid);
 
@@ -187,7 +264,17 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
     return lines.length === 0 ? undefined : lines.join("\n");
   });
 
-  return { add, undelivered, markDelivered, draftText, messageRun, activitySince };
+  return {
+    add,
+    undelivered,
+    markDelivered,
+    recordMessageDelivery,
+    unreadSpeech,
+    markAcknowledged,
+    draftText,
+    messageRun,
+    activitySince,
+  };
 });
 
 export type VoiceDuplexStore = Effect.Success<typeof makeVoiceDuplexStore>;

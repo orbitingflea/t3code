@@ -189,7 +189,7 @@ export function appendLiveVoicePromptContext(
   const { duplex } = liveVoice;
   const promptLines = [
     duplex !== undefined
-      ? formatVoiceDuplexPrompt(duplex, liveVoice.replyMode ?? "text")
+      ? formatVoiceDuplexPrompt(duplex, liveVoice.replyMode ?? "text", liveVoice.surface)
       : spoken
         ? SPOKEN_CALL_SYSTEM_PROMPT
         : LIVE_VOICE_SYSTEM_PROMPT,

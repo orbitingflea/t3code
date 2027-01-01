@@ -83,6 +83,54 @@ describe("SpokenCallService", () => {
     }).pipe(Effect.provide(makeServiceLayer(() => MessageId.make("msg-1")))),
   );
 
+  it.effect(
+    "delivers speech when gateOnUserSpeech is false despite newer user messages or active speech",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* SpokenCallService.SpokenCallService;
+        const events = yield* Queue.unbounded<SpokenCallStreamEvent>();
+        const subFiber = yield* service
+          .subscribe({ threadId: THREAD_ID, clientId: CLIENT_ID })
+          .pipe(
+            Stream.runForEach((event) => Queue.offer(events, event)),
+            Effect.forkChild,
+          );
+        expect(yield* Queue.take(events)).toEqual({ type: "ready" });
+
+        yield* service.reportClientState({
+          threadId: THREAD_ID,
+          clientId: CLIENT_ID,
+          userSpeaking: true,
+        });
+
+        const speakFiber = yield* service
+          .speak({
+            threadId: THREAD_ID,
+            text: "Meeting answer.",
+            afterMessageId: MessageId.make("msg-1"),
+            gateOnUserSpeech: false,
+          })
+          .pipe(Effect.forkChild);
+
+        const playEvent = yield* Queue.take(events);
+        expect(playEvent.type).toBe("play");
+        if (playEvent.type !== "play") throw new Error("Expected play event");
+        yield* service.reportPlayback({
+          threadId: THREAD_ID,
+          clientId: CLIENT_ID,
+          utteranceId: playEvent.utteranceId,
+          outcome: "completed",
+          spokenSentenceCount: 1,
+        });
+
+        const result = yield* Fiber.join(speakFiber);
+        expect(result.spokenMessage.status).toBe("completed");
+        expect(result.spokenMessage.text).toBe("Meeting answer.");
+
+        yield* Fiber.interrupt(subFiber);
+      }).pipe(Effect.provide(makeServiceLayer(() => MessageId.make("msg-2")))),
+  );
+
   it.effect("delivers play events and returns exact heard cutoff on barge-in interruption", () =>
     Effect.gen(function* () {
       const latest = MessageId.make("msg-1");

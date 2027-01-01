@@ -716,7 +716,9 @@ describe("VoiceDuplexService", () => {
       const fastMsgId = MessageId.make("text-fast");
       const dual = yield* send(fastMsgId, voiceContext({ replyMode: "text", fastAgent: true }));
       expect(dual?.duplex).toEqual({ track: "slow" });
-      expect(duplexOf(yield* fast)).toEqual({
+      const fastCopy = yield* fast;
+      expect(fastCopy.deliveryIntent).toBe("auto");
+      expect(duplexOf(fastCopy)).toEqual({
         track: "fast",
         latestUserMessageId: fastMsgId,
       });
@@ -744,6 +746,142 @@ describe("VoiceDuplexService", () => {
       }
       expect(yield* Queue.size(toFast)).toBe(0);
     }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect(
+    "allows duplex text replies despite newer user speech while preserving mutual agent consistency",
+    () =>
+      Effect.gen(function* () {
+        const { service, send, fast } = yield* conversation;
+        const first = MessageId.make("text-1");
+        const second = MessageId.make("text-2");
+        const third = MessageId.make("text-3");
+        const textDuplex = voiceContext({ replyMode: "text", fastAgent: true });
+
+        yield* send(first, textDuplex);
+        expect((yield* fast).deliveryIntent).toBe("auto");
+
+        yield* send(second, textDuplex);
+        expect((yield* fast).deliveryIntent).toBe("auto");
+
+        const fastFirst = yield* service.speak({
+          callerThreadId: FAST,
+          text: "Looking into the first question.",
+          afterMessageId: first,
+        });
+        expect(fastFirst.spokenMessage.status).toBe("completed");
+
+        const slowThird = yield* send(third, textDuplex);
+        expect(slowThird?.duplex?.updates).toEqual([
+          { kind: "speech", text: "Looking into the first question." },
+        ]);
+        expect((yield* fast).deliveryIntent).toBe("auto");
+
+        const slowBlocked = yield* Effect.flip(
+          service.speak({
+            callerThreadId: THREAD,
+            text: "Checking the first question.",
+            afterMessageId: first,
+          }),
+        );
+        expect(slowBlocked.code).toBe("unread_agent_speech");
+        expect(slowBlocked.message).toContain("Looking into the first question.");
+
+        const slowAnswer = yield* service.speak({
+          callerThreadId: THREAD,
+          text: "The index was missing.",
+          afterMessageId: first,
+        });
+        expect(slowAnswer.spokenMessage.status).toBe("completed");
+
+        const fourth = MessageId.make("text-4");
+        yield* send(fourth, textDuplex);
+        expect(duplexOf(yield* fast)?.updates).toEqual([
+          { kind: "speech", text: "The index was missing." },
+        ]);
+
+        const fastBlocked = yield* Effect.flip(
+          service.speak({
+            callerThreadId: FAST,
+            text: "Still checking that.",
+            afterMessageId: second,
+          }),
+        );
+        expect(fastBlocked.code).toBe("unread_agent_speech");
+        expect(fastBlocked.message).toContain("The index was missing.");
+
+        const fastFollowUp = yield* service.speak({
+          callerThreadId: FAST,
+          text: "Adding that to the answer.",
+          afterMessageId: second,
+        });
+        expect(fastFollowUp.spokenMessage.status).toBe("completed");
+
+        const bogus = yield* Effect.flip(
+          service.speak({
+            callerThreadId: FAST,
+            text: "Unknown message.",
+            afterMessageId: MessageId.make("missing-id"),
+          }),
+        );
+        expect(bogus.code).toBe("unread_user_message");
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect(
+    "steers the fast agent in meetings and removes the newer-user-message gate while keeping mutual consistency",
+    () =>
+      Effect.gen(function* () {
+        const { service, send, play, fast } = yield* conversation;
+        const first = MessageId.make("meeting-1");
+        const second = MessageId.make("meeting-2");
+        const meeting = voiceContext({ replyMode: "spoken", surface: "meeting" });
+
+        yield* send(first, meeting);
+        expect((yield* fast).deliveryIntent).toBe("auto");
+        yield* send(second, meeting);
+        expect((yield* fast).deliveryIntent).toBe("auto");
+
+        const fastReply = yield* service
+          .speak({ callerThreadId: FAST, text: "Checking now.", afterMessageId: first })
+          .pipe(Effect.forkChild);
+        expect(yield* play("all")).toBe("Checking now.");
+        expect((yield* Fiber.join(fastReply)).spokenMessage.status).toBe("completed");
+
+        const third = MessageId.make("meeting-3");
+        yield* send(third, meeting);
+        yield* fast;
+
+        const slowBlocked = yield* Effect.flip(
+          service.speak({ callerThreadId: THREAD, text: "Answer.", afterMessageId: first }),
+        );
+        expect(slowBlocked.code).toBe("unread_agent_speech");
+        expect(slowBlocked.message).toContain("Checking now.");
+
+        const slowReply = yield* service
+          .speak({ callerThreadId: THREAD, text: "Here is the answer.", afterMessageId: first })
+          .pipe(Effect.forkChild);
+        expect(yield* play("all")).toBe("Here is the answer.");
+        expect((yield* Fiber.join(slowReply)).spokenMessage.status).toBe("completed");
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect("allows single-agent meeting replies after newer meeting messages arrive", () =>
+    Effect.gen(function* () {
+      const { service, send, play } = yield* conversation;
+      const first = MessageId.make("meeting-single-1");
+      const second = MessageId.make("meeting-single-2");
+      const meeting = voiceContext({ replyMode: "spoken", surface: "meeting" });
+
+      yield* send(first, meeting);
+      yield* send(second, meeting);
+
+      const reply = yield* service
+        .speak({ callerThreadId: THREAD, text: "Posted to meeting.", afterMessageId: first })
+        .pipe(Effect.forkChild);
+      expect(yield* play("all")).toBe("Posted to meeting.");
+      expect((yield* Fiber.join(reply)).spokenMessage.status).toBe("completed");
+    }).pipe(Effect.scoped, Effect.provide(layer({ voiceDuplexMeetings: false }))),
   );
 
   describe("when the fast agent's session holds minutes of recordings", () => {

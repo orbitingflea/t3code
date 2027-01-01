@@ -15,10 +15,7 @@ import {
   voiceParentThreadIdOf,
   type VoiceDuplexTrack,
 } from "@t3tools/contracts/fork/voiceDuplex";
-import type {
-  LiveVoiceContextPayload,
-  LiveVoiceReplyMode,
-} from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import type { LiveVoiceContextPayload } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isDelegatedAppThread,
@@ -27,7 +24,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import { splitSpokenCallSentences } from "@t3tools/shared/fork/spokenCallSentences";
-import { formatVoiceDuplexUpdates } from "@t3tools/shared/fork/voiceDuplexPrompt";
+import {
+  formatVoiceDuplexUpdates,
+  isSpokenVoiceCall,
+} from "@t3tools/shared/fork/voiceDuplexPrompt";
 import {
   resolveVoiceDuplexFastModel,
   voiceDuplexEnabled,
@@ -248,12 +248,12 @@ const make = Effect.gen(function* () {
         ],
       }),
       modelSelection,
-      deliveryIntent: "restart",
+      deliveryIntent: isSpokenVoiceCall(voice) ? "restart" : "auto",
       dispatchMode: { type: "start_immediately" },
       createdBy: message.createdBy,
       creationSource: message.creationSource,
     });
-    yield* store.markDelivered(unread);
+    yield* store.recordMessageDelivery(message.threadId, "fast", message.messageId, unread);
   });
 
   const inOrder = <E>(threadId: ThreadId, relay: Effect.Effect<void, E>) =>
@@ -271,7 +271,9 @@ const make = Effect.gen(function* () {
 
     const voice = extractLiveVoiceContext(context);
     const unread = updatesThatFit(yield* store.undelivered(threadId, "slow"));
-    const markRead = store.markDelivered(unread).pipe(Effect.ignore({ log: "Warn" }));
+    const markRead = store
+      .recordMessageDelivery(threadId, "slow", message.messageId, unread)
+      .pipe(Effect.ignore({ log: "Warn" }));
     const updates = unread.map(({ update }) => update);
     if (context === undefined || voice === null) {
       return unread.length === 0
@@ -321,7 +323,7 @@ const make = Effect.gen(function* () {
   const handToFast = Effect.fn("VoiceDuplexService.handToFast")(function* (
     threadId: ThreadId,
     text: string,
-    replyMode: LiveVoiceReplyMode | undefined,
+    voice: LiveVoiceContextPayload | null,
   ) {
     const draft = yield* store.add({ threadId, recipient: "fast", kind: "draft", text });
     const id = `voice-draft:${yield* random.uuidV4()}`;
@@ -336,7 +338,7 @@ const make = Effect.gen(function* () {
           messageId: MessageId.make(id),
           text: "The other agent has a draft for the user.",
           attachments: [],
-          context: draftVoiceContext(replyMode, draft.update),
+          context: draftVoiceContext(voice, draft.update),
           deliveryIntent: "auto",
           dispatchMode: { type: "start_immediately" },
           createdBy: "system",
@@ -352,17 +354,19 @@ const make = Effect.gen(function* () {
     readonly track: VoiceDuplexTrack;
     readonly text: string;
     readonly afterMessageId: MessageId;
-    readonly replyMode: LiveVoiceReplyMode | undefined;
+    readonly voice: LiveVoiceContextPayload | null;
     readonly cancelled: Deferred.Deferred<void>;
   }) {
-    const { threadId, track, afterMessageId, replyMode, cancelled } = input;
+    const { threadId, track, afterMessageId, voice, cancelled } = input;
     const text = input.text.trim();
     if (yield* Deferred.isDone(cancelled)) return yield* Effect.interrupt;
+    const gateOnUserSpeech =
+      voice === null || voice.surface === "typed" || isSpokenVoiceCall(voice);
 
     const blockedByUser = (error: SpokenCallError) =>
       track === "fast"
         ? Effect.fail(error)
-        : handToFast(threadId, text, replyMode).pipe(
+        : handToFast(threadId, text, voice).pipe(
             Effect.mapError(unavailable),
             Effect.andThen(
               new SpokenCallError({
@@ -373,22 +377,24 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const latest = yield* spokenCall.latestUserMessageId(threadId);
-    if (latest === undefined || latest !== afterMessageId) {
-      return yield* blockedByUser(
-        new SpokenCallError({
-          code: "unread_user_message",
-          message:
-            "Speech blocked: a newer user message arrived. Nothing reached the user. Read it, or end your turn and wait for it.",
-        }),
-      );
+    if (gateOnUserSpeech) {
+      const latest = yield* spokenCall.latestUserMessageId(threadId);
+      if (latest === undefined || latest !== afterMessageId) {
+        return yield* blockedByUser(
+          new SpokenCallError({
+            code: "unread_user_message",
+            message:
+              "Speech blocked: a newer user message arrived. Nothing reached the user. Read it, or end your turn and wait for it.",
+          }),
+        );
+      }
     }
 
-    const unread = (yield* store
-      .undelivered(threadId, track)
-      .pipe(Effect.mapError(unavailable))).filter(({ update }) => update.kind === "speech");
+    const unread = yield* store
+      .unreadSpeech(threadId, track, afterMessageId)
+      .pipe(Effect.mapError(unavailable));
     if (unread.length > 0) {
-      yield* store.markDelivered(unread).pipe(Effect.mapError(unavailable));
+      yield* store.markAcknowledged(unread).pipe(Effect.mapError(unavailable));
       return yield* new SpokenCallError({
         code: "unread_agent_speech",
         message: [
@@ -409,12 +415,13 @@ const make = Effect.gen(function* () {
           })
         : undefined;
     const result =
-      replyMode === "spoken"
+      voice?.replyMode === "spoken"
         ? yield* spokenCall
             .speak({
               threadId,
               text,
               afterMessageId,
+              gateOnUserSpeech,
               started: item?.write({ status: "running" }),
               cancelled: Deferred.await(cancelled),
             })
@@ -436,7 +443,7 @@ const make = Effect.gen(function* () {
     if (result.spokenMessage.heardCount > 0) {
       yield* store.add({ ...said, recipient: track === "fast" ? "slow" : "fast" });
     } else if (track === "slow" && result.spokenMessage.interruptReason === "barge_in") {
-      yield* handToFast(threadId, text, replyMode);
+      yield* handToFast(threadId, text, voice);
     }
     // A call that ended with its agent's turn returned nothing, so the next message tells the agent.
     if (yield* Deferred.isDone(cancelled)) yield* store.add({ ...said, recipient: track });
@@ -453,7 +460,12 @@ const make = Effect.gen(function* () {
       );
       const voice = extractLiveVoiceContext(message?.context);
       if (parentThreadId === undefined && voice?.duplex === undefined) {
-        return yield* spokenCall.speak({ threadId, text, afterMessageId });
+        return yield* spokenCall.speak({
+          threadId,
+          text,
+          afterMessageId,
+          ...(voice?.surface === "meeting" ? { gateOnUserSpeech: false } : {}),
+        });
       }
       const cancelled = yield* Deferred.make<void>();
       const playback = yield* gate
@@ -464,7 +476,7 @@ const make = Effect.gen(function* () {
             track: parentThreadId === undefined ? "slow" : "fast",
             text,
             afterMessageId,
-            replyMode: voice?.replyMode,
+            voice,
             cancelled,
           }),
         )

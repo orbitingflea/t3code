@@ -837,6 +837,10 @@ it.effect("a deleted thread keeps only its tombstone", () =>
         INSERT INTO fork_voice_duplex_updates (thread_id, recipient, kind, text)
         VALUES (${thread.id}, 'fast', 'notes', ${`notes in ${thread.id}`})
       `;
+      yield* sql`
+        INSERT INTO fork_voice_duplex_cursors (thread_id, recipient, message_id, through_seq)
+        VALUES (${thread.id}, 'fast', ${`msg-${thread.id}`}, 0)
+      `;
     }
     const liveProjection = yield* projections.getThreadProjection(live.id);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 1);

@@ -213,6 +213,33 @@ describe("liveVoicePrompt", () => {
     expect(typed).toMatch(/^hello\n\n<voice_updates/);
     expect(typed).not.toContain("<spoken_voice_call>");
     expect(typed).not.toContain("<live_voice_discussion_mode>");
+
+    const textSlow = prompt({ replyMode: "text", fastAgent: true, duplex: { track: "slow" } });
+    expect(textSlow).toContain("New user speech does not block `voice_speak`");
+    expect(textSlow).not.toContain("rejected because the user spoke");
+    const textFast = prompt({
+      replyMode: "text",
+      fastAgent: true,
+      duplex: { track: "fast", latestUserMessageId: MessageId.make("user-id") },
+    });
+    expect(textFast).not.toContain("voice_release_draft");
+
+    const meetingSlow = prompt({
+      replyMode: "spoken",
+      surface: "meeting",
+      duplex: { track: "slow" },
+    });
+    expect(meetingSlow).toContain("New user speech does not block `voice_speak`");
+    expect(meetingSlow).toContain("delivery conflict");
+    const meetingFast = prompt({
+      replyMode: "spoken",
+      surface: "meeting",
+      duplex: { track: "fast", latestUserMessageId: MessageId.make("user-id") },
+    });
+    expect(meetingFast).toContain("voice_release_draft");
+
+    expect(slow).toContain("rejected because the user spoke");
+    expect(fast).toContain("voice_release_draft");
   });
 
   it("recognizes a silent reply only when it is the whole reply", () => {
