@@ -298,7 +298,12 @@ describe("VoiceDuplexService", () => {
           }),
         );
         expect(refused.code).toBe("user_speaking");
-        const draft = duplexOf(yield* fast)?.updates?.[0];
+        const draftMessage = yield* fast;
+        expect(draftMessage).toMatchObject({
+          deliveryIntent: "auto",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const draft = duplexOf(draftMessage)?.updates?.[0];
         expect(draft).toMatchObject({ kind: "draft", text: "The result is 42." });
 
         yield* call.reportClientState({ threadId: THREAD, clientId: CLIENT, userSpeaking: false });
