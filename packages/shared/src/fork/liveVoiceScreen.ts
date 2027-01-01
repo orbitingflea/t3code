@@ -34,7 +34,7 @@ const NOTE =
 const SHOWS = {
   latest: "latest messages",
   earlier: "scrolled up to earlier messages",
-  nothing: "no chat on screen",
+  nothing: "no chat messages on screen",
 } as const;
 
 export function formatLiveVoiceScreen(views: ReadonlyArray<LiveVoiceScreenView>): string | null {

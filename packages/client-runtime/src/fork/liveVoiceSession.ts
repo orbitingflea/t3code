@@ -128,8 +128,8 @@ export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoice
   readonly notifyError: (message: string) => void;
   /** Reports what the user selects on screen, from what is selected now. */
   readonly observeSelection?: (record: RecordLiveVoiceSelection) => LiveVoiceSelectionObserver;
-  /** Looks at what the chat shows right now; null when that cannot be told. */
-  readonly readScreen?: (target: Target) => LiveVoiceScreen | null;
+  /** Looks at what the chat shows right now. */
+  readonly readScreen?: (target: Target) => LiveVoiceScreen;
   /** Puts the session's own errors in the app's language. */
   readonly translate?: M;
 }

@@ -6,7 +6,7 @@ const row = (key: string, top: number, bottom: number, text: string) => ({
   key,
   top,
   bottom,
-  readText: () => text,
+  readMarkdown: () => text,
 });
 
 it("gives the visible share of each message, in screen order", () => {
@@ -26,5 +26,29 @@ it("gives the visible share of each message, in screen order", () => {
   expect(describeChatScreen({ top: 100, bottom: 900, lastKey: "later", rows })).toMatchObject({
     shows: "earlier",
   });
-  expect(describeChatScreen({ top: 0, bottom: 900, lastKey: undefined, rows: [] })).toBeNull();
+  expect(describeChatScreen({ top: 0, bottom: 900, lastKey: undefined, rows: [] })).toEqual({
+    shows: "nothing",
+  });
+});
+
+it("gives what a message shows, and not the addresses behind it", () => {
+  const markdown = [
+    "## Plan",
+    "See **the** [report](https://a.test/x?key=1 (title)) ![chart](https://a.test/y?key=2).",
+    "```ts",
+    "const [a](b) = 1;",
+    "```",
+    "Open <https://b.test> or [this][ref] <b>now</b> [https://c.test](<https://a.test/w?key=4>).",
+    "",
+    "[ref]: https://a.test/z?key=3",
+  ].join("\n");
+  const { visibleText } = describeChatScreen({
+    top: 0,
+    bottom: 100,
+    lastKey: "a",
+    rows: [row("a", 0, 100, markdown)],
+  });
+  expect(visibleText?.replace(/\s+/gu, " ").trim()).toBe(
+    "Plan See the report . const [a](b) = 1; Open https://b.test or this now https://c.test.",
+  );
 });

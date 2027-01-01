@@ -10,7 +10,7 @@ const earlier = (visibleText: string): LiveVoiceScreen => ({ shows: "earlier", v
 function speak(
   tracker: LiveVoiceScreenTracker,
   startedAt: number,
-  looks: ReadonlyArray<LiveVoiceScreen | null>,
+  looks: ReadonlyArray<LiveVoiceScreen>,
 ) {
   looks.forEach((look, index) => tracker.record(look, startedAt + 300 + index * 1_000));
   return tracker.take({ startedAt, durationMs: looks.length * 1_000 });
@@ -50,7 +50,21 @@ describe("LiveVoiceScreenTracker", () => {
       { atMs: 0, shows: "earlier", from: "plan" },
     ]);
     tracker.clear();
-    expect(speak(tracker, 90_000, [null])).toEqual([]);
+    expect(tracker.take({ startedAt: 90_000, durationMs: 1_000 })).toEqual([]);
+  });
+
+  it("leaves what was shown after a speech to the next one", () => {
+    const tracker = new LiveVoiceScreenTracker();
+    tracker.record(latest("end"), 300);
+    tracker.record(earlier("plan"), 4_000);
+    tracker.record(earlier("notes"), 7_000);
+    expect(tracker.take({ startedAt: 0, durationMs: 3_000 })).toEqual([
+      { atMs: 0, shows: "latest", from: "end" },
+    ]);
+    expect(tracker.take({ startedAt: 3_000, durationMs: 5_000 })).toEqual([
+      { atMs: 0, shows: "earlier", from: "plan" },
+      { atMs: 4_000, shows: "earlier", from: "notes" },
+    ]);
   });
 
   it("stays small however long the user speaks and however much is on screen", () => {

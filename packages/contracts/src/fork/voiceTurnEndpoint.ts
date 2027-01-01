@@ -12,7 +12,7 @@ export const LIVE_VOICE_CONTEXT_KIND = "fork-live-voice" as const;
 export const LIVE_VOICE_MAX_SELECTED_TEXT_CHARS = 2_000 as const;
 export const LIVE_VOICE_MAX_SELECTIONS = 20 as const;
 export const LIVE_VOICE_MAX_SCREEN_VIEWS = 8 as const;
-export const LIVE_VOICE_MAX_SCREEN_EXCERPT_CHARS = 160 as const;
+const LIVE_VOICE_MAX_SCREEN_EXCERPT_CHARS = 160 as const;
 
 export const LiveVoiceChunkRole = Schema.Literals(["preliminary", "final"]);
 export type LiveVoiceChunkRole = typeof LiveVoiceChunkRole.Type;

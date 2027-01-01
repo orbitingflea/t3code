@@ -20,7 +20,7 @@ interface Chat {
 interface ShownMessage {
   readonly threadKey: string;
   readonly key: string;
-  readonly readText: () => string;
+  readonly readMarkdown: () => string;
 }
 
 const focusedChats = new Set<Chat>();
@@ -54,7 +54,7 @@ export function registerChatComposer(threadKey: string, view: View): () => void 
   };
 }
 
-function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen | null {
+function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
   const threadKey = scopedThreadKey(ref);
   const screen = root.view.getFrameInWindow();
   const composer = composers.get(threadKey)?.getFrameInWindow();
@@ -74,7 +74,7 @@ function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen | nu
 }
 
 /** What the chat shows now, preferring the thread that the user speaks to. */
-export function readChatScreen(target: ScopedThreadRef): LiveVoiceScreen | null {
+export function readChatScreen(target: ScopedThreadRef): LiveVoiceScreen {
   if (currentAppState() === "background") return { shows: "nothing" };
   // Another machine's chats are not this agent's business.
   const chats = [...focusedChats].filter(({ ref }) => ref.environmentId === target.environmentId);
@@ -83,6 +83,5 @@ export function readChatScreen(target: ScopedThreadRef): LiveVoiceScreen | null 
   const other = chats[0];
   const title =
     other && appAtomRegistry.get(environmentThreadShells.threadShellAtom(other.ref))?.title;
-  const screen = other && title ? readChat(other) : null;
-  return screen ? { ...screen, otherThread: title } : { shows: "nothing" };
+  return other && title ? { ...readChat(other), otherThread: title } : { shows: "nothing" };
 }

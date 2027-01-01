@@ -2261,14 +2261,16 @@ function isMessageEntry(entry: ThreadFeedEntry): entry is MessageEntry {
   );
 }
 
-/** The text that the user can read in a message's cell. */
-function readMessageEntryText(threadRef: ScopedThreadRef, entry: MessageEntry): string {
+/** What a message's cell renders. */
+function readMessageEntryMarkdown(threadRef: ScopedThreadRef, entry: MessageEntry): string {
   if (entry.type === "sent-message") return entry.text;
   if (entry.type === "spoken-message") return spokenCallMessageMarkdown(entry.spokenMessage);
   const { message } = entry;
   if (message.role === "user") {
-    // An automation's prompt is folded behind its title.
-    return isAutomationMessage(message) ? "" : resolveUserMessageText(message).shown;
+    // The prompt of an automation or of a thread move is not what the cell shows.
+    return isAutomationMessage(message) || isThreadMoveMessage(message)
+      ? ""
+      : resolveUserMessageText(message).shown;
   }
   const itemId = message.projectedItem?.item.id;
   const liveText =
@@ -2290,7 +2292,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
         return registerShownMessage(view, {
           threadKey: scopedThreadKey(threadRef),
           key: entry.id,
-          readText: () => readMessageEntryText(threadRef, entry),
+          readMarkdown: () => readMessageEntryMarkdown(threadRef, entry),
         });
       }}
       style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}

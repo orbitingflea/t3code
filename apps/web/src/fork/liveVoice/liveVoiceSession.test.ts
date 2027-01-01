@@ -661,18 +661,23 @@ describe("LiveVoiceSessionController", () => {
       let visibleText = "first";
       const h = createHarness({ readScreen: () => ({ shows: "earlier", visibleText }) });
       await h.controller.start(makeTarget("a", "env-1"));
-      h.emitSpeech(20, 0.9);
-      vi.setSystemTime(12_000);
+      const hear = (seconds: number, probability: number) => {
+        for (let frame = 0; frame < seconds * 31.25; frame += 1) {
+          vi.setSystemTime(Date.now() + 32);
+          h.emitSpeech(1, probability);
+        }
+      };
+      hear(1.5, 0.9);
       visibleText = "second";
-      h.emitSpeech(1, 0.9);
-      h.emitSpeech(20, 0.05);
+      hear(2, 0.9);
+      hear(0.7, 0.05);
       await vi.waitFor(() => expect(h.sent).toHaveLength(1));
       expect(h.sent[0]!.screen.map(({ from }) => from)).toEqual(["first", "second"]);
 
       await h.controller.retarget(makeTarget("b", "env-2"));
       visibleText = "on the other machine";
-      h.emitSpeech(20, 0.9);
-      h.emitSpeech(20, 0.05);
+      hear(1, 0.9);
+      hear(0.7, 0.05);
       await vi.waitFor(() => expect(h.sent).toHaveLength(2));
       expect(h.sent[1]!.screen.map(({ from }) => from)).toEqual(["on the other machine"]);
       await h.controller.hangUp();

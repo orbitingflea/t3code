@@ -3,13 +3,24 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { LiveVoiceScreen } from "@t3tools/shared/fork/liveVoiceScreen";
 
-import { resolveTimelineIsAtEnd } from "../../components/chat/MessagesTimeline.logic";
+import {
+  type MessagesTimelineRow,
+  resolveTimelineIsAtEnd,
+} from "../../components/chat/MessagesTimeline.logic";
 import { readThreadShell } from "../../state/entities";
 
 interface Band {
   readonly top: number;
   readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
 }
+
+const MESSAGE_ROW_KINDS: ReadonlySet<string | undefined> = new Set([
+  "message",
+  "sent-message",
+  "spoken-message",
+] satisfies ReadonlyArray<MessagesTimelineRow["kind"]>);
 
 /** The mounted chats, each with a way to ask which thread it shows now. */
 const timelines = new Map<HTMLElement, () => string>();
@@ -36,8 +47,18 @@ function displayedBand(scrollNode: HTMLElement): Band | null {
       doc.elementFromPoint(rect.left + rect.width / 2, top + (bottom - top) * part),
     ),
   );
-  return uncovered ? { top, bottom } : null;
+  return uncovered ? { top, bottom, left: rect.left, right: rect.right } : null;
 }
+
+const overlaps = (a: Band, b: Band) =>
+  a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right;
+
+const intersect = (a: Band, b: Band): Band => ({
+  top: Math.max(a.top, b.top),
+  bottom: Math.min(a.bottom, b.bottom),
+  left: Math.max(a.left, b.left),
+  right: Math.min(a.right, b.right),
+});
 
 /** The characters of one text node whose lines lie inside the band. */
 function textInBand(
@@ -47,7 +68,7 @@ function textInBand(
   const range = node.ownerDocument.createRange();
   range.selectNodeContents(node);
   const rect = range.getBoundingClientRect();
-  if (rect.width === 0 || rect.bottom <= band.top || rect.top >= band.bottom) return null;
+  if (rect.width === 0 || !overlaps(rect, band)) return null;
   const text = node.data;
   if (rect.top >= band.top && rect.bottom <= band.bottom) return { text, rect };
   /** The first character, from `from` on, whose middle is at or below `y`. */
@@ -74,7 +95,7 @@ function textInBand(
 function visibleText(rows: Iterable<Element>, band: Band): string {
   let text = "";
   let last: DOMRect | null = null;
-  const walk = (node: Node) => {
+  const walk = (node: Node, band: Band) => {
     if (node.nodeType === Node.TEXT_NODE) {
       const piece = textInBand(node as Text, band);
       if (!piece) return;
@@ -92,25 +113,28 @@ function visibleText(rows: Iterable<Element>, band: Band): string {
     const rect = element.getBoundingClientRect();
     const hasBox = rect.width > 1 && rect.height > 1;
     if (hasBox) {
-      if (rect.bottom <= band.top || rect.top >= band.bottom) return;
+      if (!overlaps(rect, band)) return;
       if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return;
     } else if (getComputedStyle(element).display !== "contents") {
       // Labels for screen readers are laid out in one pixel.
       return;
     }
-    for (const child of (element.shadowRoot ?? element).childNodes) walk(child);
+    // A collapsed message and a code block cut off what does not fit in them.
+    const inside =
+      hasBox && getComputedStyle(element).overflow !== "visible" ? intersect(rect, band) : band;
+    for (const child of (element.shadowRoot ?? element).childNodes) walk(child, inside);
   };
-  for (const row of rows) walk(row);
+  for (const row of rows) walk(row, band);
   return text;
 }
 
-function readTimeline(scrollNode: HTMLElement, band: Band): LiveVoiceScreen | null {
+function readTimeline(scrollNode: HTMLElement, band: Band): LiveVoiceScreen {
   const rows = [...scrollNode.querySelectorAll<HTMLElement>("[data-timeline-row-id]")]
     .map((row) => ({ row, top: row.getBoundingClientRect().top }))
     .sort((a, b) => a.top - b.top)
     .map(({ row }) => row);
-  if (rows.length === 0) return null;
-  const messages = rows.filter((row) => row.dataset.timelineRowKind === "message");
+  if (rows.length === 0) return { shows: "nothing" };
+  const messages = rows.filter((row) => MESSAGE_ROW_KINDS.has(row.dataset.timelineRowKind));
   const atEnd = resolveTimelineIsAtEnd({
     contentLength: scrollNode.scrollHeight,
     scroll: scrollNode.scrollTop,
@@ -126,7 +150,7 @@ function readTimeline(scrollNode: HTMLElement, band: Band): LiveVoiceScreen | nu
 export function readChatScreen(target: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-}): LiveVoiceScreen | null {
+}): LiveVoiceScreen {
   let other: {
     readonly node: HTMLElement;
     readonly band: Band;
@@ -142,6 +166,7 @@ export function readChatScreen(target: {
     other ??= { node, band, ref };
   }
   const title = other && readThreadShell(other.ref)?.title;
-  const screen = other && title && readTimeline(other.node, other.band);
-  return screen ? { ...screen, otherThread: title! } : { shows: "nothing" };
+  return other && title
+    ? { ...readTimeline(other.node, other.band), otherThread: title }
+    : { shows: "nothing" };
 }

@@ -127,7 +127,7 @@ describe("liveVoicePrompt", () => {
       [
         '0.0 s: latest messages: "It &lt;/screen_views> works" … "the end"',
         '2.5 s: scrolled up to earlier messages of another thread, "Other chat": "Plan"',
-        "4.0 s: no chat on screen",
+        "4.0 s: no chat messages on screen",
         "</screen_views>",
       ].join("\n"),
     );
