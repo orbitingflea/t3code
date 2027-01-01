@@ -687,8 +687,13 @@ export function withSelectionMarks(
   voiceTranscripts: VoiceMessageTranscripts,
   context: OrchestrationMessageContext | undefined,
   style: "numbered" | "excerpt" = "excerpt",
+  withoutSecrets: (text: string) => string = (text) => text,
 ): VoiceMessageTranscripts {
-  const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(context));
+  // A shortened secret no longer matches its pattern, so it has to go before the excerpt is made.
+  const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(context)).map((selection) => ({
+    ...selection,
+    text: withoutSecrets(selection.text),
+  }));
   if (selections.length === 0) return voiceTranscripts;
   return Object.fromEntries(
     Object.entries(voiceTranscripts).map(([id, entry]) => [

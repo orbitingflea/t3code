@@ -1800,7 +1800,12 @@ function prepareTimelineItem(input: {
             text: turnItem.text,
             attachments: turnItem.attachments,
             context: turnItem.context,
-            voiceTranscripts: withSelectionMarks(voiceTranscripts, turnItem.context),
+            voiceTranscripts: withSelectionMarks(
+              voiceTranscripts,
+              turnItem.context,
+              "excerpt",
+              withoutWebhookUrlToken,
+            ),
             mode: "display",
           }),
         )

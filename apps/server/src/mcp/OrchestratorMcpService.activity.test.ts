@@ -979,14 +979,19 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             "voice-1": {
               status: "completed",
               transcript: "Spoken follow-up",
-              selectionOffsets: [7],
+              selectionOffsets: [7, 16],
               updatedAt: "2026-12-20T01:00:00.000Z",
             },
           },
           context: {
             version: 1,
             records: [
-              createLiveVoiceContextRecord({ selections: [{ atMs: 900, text: "save button" }] }),
+              createLiveVoiceContextRecord({
+                selections: [
+                  { atMs: 900, text: "save button" },
+                  { atMs: 1_900, text: `https://t3.test/api/hooks/h/${"s".repeat(43)}` },
+                ],
+              }),
             ],
           },
           status: "completed",
@@ -1019,6 +1024,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         });
         const text = result.items[0]?.text ?? "";
         expect(text).toContain('Spoken [selected: "save button"] follow-up');
+        expect(text).toContain("[withheld]");
+        expect(text).not.toContain("sss");
         expect(text).toContain("<assistant_citations>");
         expect(text).toContain("Quoted excerpt");
         expect(text).toContain("Clarify this");
