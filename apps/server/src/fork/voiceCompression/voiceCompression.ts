@@ -1,7 +1,6 @@
 import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
-import { isChatVoiceAttachment } from "@t3tools/shared/fork/voiceTranscription";
 import { findVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
 import { m4aRecordingName, voiceMessageDuration } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
@@ -100,14 +99,11 @@ export const storeCompressedVoice = Effect.fn("voiceCompression.storeCompressedV
   }) {
     const { attachment } = input;
     const recordedAt = /^recording-(\d{13})\.wav$/.exec(attachment.name)?.[1];
-    if (recordedAt === undefined || !isChatVoiceAttachment(attachment)) return null;
-    const name = m4aRecordingName(
-      "voice.m4a",
-      undefined,
-      (voiceMessageDuration(attachment) ?? 0) * 1_000,
-      Number(recordedAt),
-      { voiceM4a: "decode" },
-    );
+    const duration = voiceMessageDuration(attachment);
+    if (recordedAt === undefined || duration === null) return null;
+    const name = m4aRecordingName("voice.m4a", undefined, duration * 1_000, Number(recordedAt), {
+      voiceM4a: "decode",
+    });
     const id = createAttachmentId(input.threadId, "m4a");
     if (name === null || id === null) return null;
 

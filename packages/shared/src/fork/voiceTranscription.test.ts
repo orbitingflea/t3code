@@ -26,7 +26,6 @@ import {
   defaultVoiceTranscriptionModelOptions,
   encodeServerModelDictationRequest,
   filterVoiceTranscriptionProviders,
-  isChatVoiceAttachment,
   isSilentVoiceSamples,
   modelSupportsNativeAudioInput,
   renderVoiceMessageText,
@@ -94,6 +93,7 @@ describe("voiceTranscription shared helpers", () => {
 
     const transcripts = buildInitialVoiceTranscripts({
       attachments: [first, second],
+      context: ctx,
       nowIso: "2026-12-20T01:00:00.000Z",
     });
     expect(transcripts).toEqual({
@@ -162,6 +162,7 @@ describe("voiceTranscription shared helpers", () => {
     const clip = voiceAttachment("att-1");
     const pending = buildInitialVoiceTranscripts({
       attachments: [clip],
+      context: undefined,
       nowIso: "2026-12-20T01:00:00.000Z",
     });
 
@@ -213,6 +214,7 @@ describe("voiceTranscription shared helpers", () => {
     const existing = { "att-1": completed, "att-2": { status: "pending", updatedAt } } as const;
     const edited = buildInitialVoiceTranscripts({
       attachments: [clip1, clip2],
+      context: undefined,
       nowIso: "2026-12-20T01:00:06.000Z",
       existing,
     });
@@ -340,15 +342,6 @@ describe("voiceTranscription shared helpers", () => {
     );
     expect(treeRewritten.attachments).toEqual([]);
 
-    expect(
-      isChatVoiceAttachment({
-        type: "file",
-        id: "att-m4a",
-        name: "recording-1734300000000-51408ms.m4a",
-        mimeType: "audio/mp4",
-        sizeBytes: 12_345,
-      }),
-    ).toBe(true);
     expect(
       canRecordRawAudioForModel(providers, { instanceId: agy, model: "gemini-3.8-flash" }),
     ).toBe(true);
