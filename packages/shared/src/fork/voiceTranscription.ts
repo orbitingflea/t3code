@@ -682,6 +682,32 @@ export const TREE_CHAT_VOICE_PLACEHOLDERS = [
   "[Voice message attached, listen to the attached audio file.]",
 ] as const;
 
+/** Puts a mark in each transcript where the user selected something while speaking. */
+export function withSelectionMarks(
+  voiceTranscripts: VoiceMessageTranscripts,
+  context: OrchestrationMessageContext | undefined,
+  style: "numbered" | "excerpt" = "excerpt",
+): VoiceMessageTranscripts {
+  const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(context));
+  if (selections.length === 0) return voiceTranscripts;
+  return Object.fromEntries(
+    Object.entries(voiceTranscripts).map(([id, entry]) => [
+      id,
+      entry.transcript === undefined
+        ? entry
+        : {
+            ...entry,
+            transcript: insertSelectionMarks({
+              transcript: entry.transcript,
+              offsets: entry.selectionOffsets,
+              selections,
+              style,
+            }),
+          },
+    ]),
+  );
+}
+
 /**
  * Replaces a message's recordings with their words. Spoken words never become a slash command that
  * the server or provider runs; typed ones keep working.
@@ -718,18 +744,14 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
       ? undefined
       : { ...input.context, records: remainingRecords };
 
-  const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(input.context));
   const voiceTranscripts: VoiceMessageTranscripts = Object.fromEntries(
-    Object.entries(input.voiceTranscripts).map(([id, entry]) => {
-      if (entry.transcript === undefined) return [id, entry];
-      const marked = insertSelectionMarks({
-        transcript: entry.transcript,
-        offsets: entry.selectionOffsets,
-        selections,
-        style: input.selectionMarks ?? "excerpt",
-      });
-      return [id, { ...entry, transcript: disarmSlashCommands(marked) }];
-    }),
+    Object.entries(
+      withSelectionMarks(input.voiceTranscripts, input.context, input.selectionMarks),
+    ).map(([id, entry]) =>
+      entry.transcript === undefined
+        ? [id, entry]
+        : [id, { ...entry, transcript: disarmSlashCommands(entry.transcript) }],
+    ),
   );
 
   if (parseTreeChatVoiceNodeId(input.messageId) !== null) {

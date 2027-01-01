@@ -222,6 +222,7 @@ import {
   hasPendingVoiceTranscripts,
   hasVoiceTranscripts,
   renderVoiceMessageText,
+  withSelectionMarks,
 } from "@t3tools/shared/fork/voiceTranscription";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -1791,13 +1792,15 @@ function prepareTimelineItem(input: {
       ? undefined
       : input.messagesByThreadId.get(input.row.sourceThreadId)?.get(messageId);
   const fallbackText = (turnItem: OrchestrationV2TurnItem) =>
-    turnItem.type === "user_message" && hasVoiceTranscripts(voiceTranscripts)
+    turnItem.type === "user_message" &&
+    voiceTranscripts !== undefined &&
+    hasVoiceTranscripts(voiceTranscripts)
       ? expandAssistantCitationsForProvider(
           renderVoiceMessageText({
             text: turnItem.text,
             attachments: turnItem.attachments,
             context: turnItem.context,
-            voiceTranscripts,
+            voiceTranscripts: withSelectionMarks(voiceTranscripts, turnItem.context),
             mode: "display",
           }),
         )

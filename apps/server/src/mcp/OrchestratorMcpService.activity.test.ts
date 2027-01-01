@@ -27,6 +27,7 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import { createLiveVoiceContextRecord } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -978,8 +979,15 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             "voice-1": {
               status: "completed",
               transcript: "Spoken follow-up",
+              selectionOffsets: [7],
               updatedAt: "2026-12-20T01:00:00.000Z",
             },
+          },
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({ selections: [{ atMs: 900, text: "save button" }] }),
+            ],
           },
           status: "completed",
           title: null,
@@ -1010,7 +1018,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           maxCharsPerItem: 2_000,
         });
         const text = result.items[0]?.text ?? "";
-        expect(text).toContain("Spoken follow-up");
+        expect(text).toContain('Spoken [selected: "save button"] follow-up');
         expect(text).toContain("<assistant_citations>");
         expect(text).toContain("Quoted excerpt");
         expect(text).toContain("Clarify this");
