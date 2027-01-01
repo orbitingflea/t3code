@@ -396,17 +396,15 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const runId = track === "fast" ? yield* store.messageRun(afterMessageId) : undefined;
     const item =
-      runId === undefined
-        ? undefined
-        : yield* speechItem({
+      track === "fast"
+        ? yield* speechItem({
             threadId,
-            runId,
             answers: afterMessageId,
             speechId: yield* random.uuidV4(),
             text,
-          });
+          })
+        : undefined;
     const result =
       replyMode === "spoken"
         ? yield* spokenCall

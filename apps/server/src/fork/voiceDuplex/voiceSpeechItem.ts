@@ -1,8 +1,8 @@
 import {
   CommandId,
   type MessageId,
-  type RunId,
   type ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -13,7 +13,10 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import type { SpokenCallSpeakResult } from "../spokenCall/SpokenCallService.ts";
 
-/** Shows what the fast agent said in the chat the user has open, as its own agent's speech is. */
+/**
+ * Shows what the fast agent said in the chat the user has open, as its own agent's speech is. It is
+ * a reply to the message it answers: it stands below that message and moves with it.
+ */
 export const makeVoiceSpeechItems = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
@@ -21,12 +24,13 @@ export const makeVoiceSpeechItems = Effect.gen(function* () {
 
   return Effect.fn("VoiceSpeechItems.make")(function* (input: {
     readonly threadId: ThreadId;
-    readonly runId: RunId;
     readonly answers: MessageId;
     readonly speechId: string;
     readonly text: string;
   }) {
-    const { threadId, runId, speechId, text } = input;
+    const { threadId, speechId, text } = input;
+    const itemId = TurnItemId.make(`voice-duplex:${speechId}`);
+    const messageItemId = ids.derive.userTurnItem({ messageId: input.answers });
     const startedAt = yield* DateTime.now;
     const write = Effect.fn("VoiceSpeechItems.write")(
       function* (
@@ -35,8 +39,12 @@ export const makeVoiceSpeechItems = Effect.gen(function* () {
           | { readonly status: "failed" }
           | { readonly status: "completed"; readonly output: SpokenCallSpeakResult },
       ) {
-        const run = yield* projections.getRun(threadId, runId);
-        if (run === undefined) return;
+        // Once written, the reply stays where it is until EventSink moves it with its message.
+        const place =
+          (yield* projections.getTurnItem({ threadId, itemId })) ??
+          (yield* projections.getTurnItem({ threadId, itemId: messageItemId }));
+        if (place === null) return;
+        const { runId, nodeId, providerThreadId } = place;
         const now = yield* DateTime.now;
         yield* eventSink.write({
           events: [
@@ -47,19 +55,18 @@ export const makeVoiceSpeechItems = Effect.gen(function* () {
               }),
               type: "turn-item.updated",
               threadId,
-              runId,
-              ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-              providerInstanceId: run.providerInstanceId,
+              ...(runId === null ? {} : { runId }),
+              ...(nodeId === null ? {} : { nodeId }),
               occurredAt: now,
               payload: {
-                id: ids.derive.runSignalTurnItem({ runId, signal: `voice-duplex:${speechId}` }),
+                id: itemId,
                 threadId,
                 runId,
-                nodeId: run.rootNodeId,
-                providerThreadId: run.providerThreadId,
+                nodeId,
+                providerThreadId: providerThreadId ?? null,
                 providerTurnId: null,
                 nativeItemRef: null,
-                parentItemId: null,
+                parentItemId: messageItemId,
                 // EventSink allocates the real position.
                 ordinal: 0,
                 status: state.status,
@@ -76,6 +83,8 @@ export const makeVoiceSpeechItems = Effect.gen(function* () {
           ],
         });
       },
+      // The message can move between the read and the write.
+      eventSink.withProviderBatch,
       Effect.catch((cause) =>
         Effect.logWarning("Could not show what the fast voice agent said", { threadId, cause }),
       ),

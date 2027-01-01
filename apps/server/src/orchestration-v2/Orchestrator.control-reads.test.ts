@@ -24,6 +24,7 @@ import {
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -41,6 +42,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import { createLiveVoiceContextRecord } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -5786,6 +5788,148 @@ it.effect("keeps an ended run's unread steer ahead of a racing send and preserve
       childAfter.runs.find((run) => run.userMessageId === followUpMsgId)?.status,
       "starting",
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps a message for both voice agents in the transcript while it waits", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:voice-wait");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:voice-wait"),
+      threadId,
+      projectId: ProjectId.make("project:voice-wait"),
+      title: "Voice",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const messageId = MessageId.make("msg:voice-wait");
+    const send = {
+      type: "message.dispatch",
+      threadId,
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    } as const;
+    yield* orchestrator.dispatch({
+      ...send,
+      commandId: CommandId.make("start:voice-wait"),
+      messageId: MessageId.make("msg:voice-first"),
+      text: "first",
+      dispatchMode: { type: "start_immediately" },
+    });
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    // The first turn is still starting, so the message can't go in yet.
+    yield* orchestrator.dispatch({
+      ...send,
+      commandId: CommandId.make("send:voice-wait"),
+      messageId,
+      text: "what broke?",
+      context: {
+        version: 1,
+        records: [
+          { ...createLiveVoiceContextRecord(), payload: { duplex: { track: "slow" as const } } },
+        ],
+      },
+      dispatchMode: { type: "steer_active", targetRunId: runs[0]!.id },
+    });
+
+    const waiting = Effect.gen(function* () {
+      const records = yield* projections.getThreadRecords(threadId, ["runs", "turnItems"]);
+      const run = records.runs.find((candidate) => candidate.userMessageId === messageId)!;
+      const item = records.turnItems.find((candidate) => candidate.runId === run.id);
+      return { run, item };
+    });
+    const { run, item } = yield* waiting;
+    assert.equal(run.status, "queued");
+    assert.deepInclude(item, {
+      type: "user_message",
+      messageId,
+      inputIntent: "queued_turn",
+      status: "pending",
+    });
+    // Each limit takes its own query path, and all of them must agree on what the transcript holds.
+    const readers = Effect.gen(function* () {
+      const opened = yield* projections.getThreadSnapshotWindow(threadId, { rowLimit: 50 });
+      const pages = yield* Effect.forEach([50, Number.POSITIVE_INFINITY], (limit) =>
+        projections.getTimelinePage(threadId, { limit }),
+      );
+      const shell = yield* projections.getThreadShell(threadId);
+      return {
+        shown: [opened.projection.visibleTurnItems, ...pages.map((page) => page.items)].map(
+          (rows) => rows.map((row) => row.sourceItemId),
+        ),
+        count: shell?.itemCount,
+      };
+    });
+    const whileWaiting = yield* readers;
+    for (const shown of whileWaiting.shown) {
+      assert.include(shown, item!.id);
+      assert.lengthOf(shown, whileWaiting.count!);
+    }
+
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel:voice-wait"),
+      threadId,
+      runId: run.id,
+    });
+    assert.equal((yield* waiting).item?.status, "cancelled");
+    assert.deepEqual(yield* readers, whileWaiting);
+
+    // Only the queue shows an ordinary message that came back to it, so its cancel changes no item.
+    const plainId = MessageId.make("msg:plain-wait");
+    yield* orchestrator.dispatch({
+      ...send,
+      commandId: CommandId.make("send:plain-wait"),
+      messageId: plainId,
+      text: "later",
+      dispatchMode: { type: "queue_after_active" },
+    });
+    const queued = (yield* projections.getThreadRecords(threadId, ["runs"])).runs.find(
+      (candidate) => candidate.userMessageId === plainId,
+    )!;
+    const { shownWhileQueued: _, ...ordinary } = item as Extract<
+      OrchestrationV2TurnItem,
+      { type: "user_message" }
+    >;
+    const returned = {
+      ...ordinary,
+      id: IdAllocator.derive.userTurnItem({ messageId: plainId }),
+      messageId: plainId,
+      runId: queued.id,
+      nodeId: queued.rootNodeId,
+      ordinal: ordinary.ordinal + 1_000_000,
+    };
+    const eventSink = yield* EventSink.EventSinkV2;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:plain-wait"),
+          type: "turn-item.updated",
+          threadId,
+          runId: queued.id,
+          occurredAt: returned.updatedAt,
+          payload: returned,
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel:plain-wait"),
+      threadId,
+      runId: queued.id,
+    });
+    const kept = yield* projections.getTurnItem({ threadId, itemId: returned.id });
+    assert.equal(kept?.status, "pending");
+    assert.deepEqual(yield* readers, whileWaiting);
   }).pipe(Effect.provide(layerTest)),
 );
 

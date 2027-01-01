@@ -4236,7 +4236,7 @@ it("holds back a run-less reply's footer only while run-less work is active", ()
 });
 
 it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
-  "keeps an unread pending steered notification after a streaming pre-steer reply in %s mode",
+  "keeps unread steers and the fast voice agent's reply after a pre-steer reply in %s mode",
   (toolCallVisibility) => {
     const prompt = userMessage();
     const pendingNotice: OrchestrationV2TurnItem = {
@@ -4248,8 +4248,32 @@ it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
       outcome: "failed",
       summary: 'Command "pytest" failed (exit 1)',
     };
+    const question: OrchestrationV2TurnItem = {
+      ...base("item-question", "2026-06-20T00:00:02.000Z", 2),
+      runId: RunId.make("run-waiting"),
+      status: "pending",
+      completedAt: null,
+      type: "user_message",
+      messageId: MessageId.make("message-question"),
+      createdBy: "user",
+      creationSource: "web",
+      inputIntent: "queued_turn",
+      shownWhileQueued: true,
+      text: "How long will it take?",
+      attachments: [],
+    };
+    const spokenReply: OrchestrationV2TurnItem = {
+      ...base("item-spoken-reply", "2026-06-20T00:00:02.000Z", 3),
+      runId: RunId.make("run-waiting"),
+      parentItemId: question.id,
+      status: "running",
+      completedAt: null,
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__voice_speak",
+      input: { text: "About a minute." },
+    };
     const reply: OrchestrationV2TurnItem = {
-      ...base("item-pre-steer-reply", "2026-06-20T00:00:03.000Z", 2),
+      ...base("item-pre-steer-reply", "2026-06-20T00:00:03.000Z", 4),
       status: "completed",
       completedAt: DateTime.makeUnsafe("2026-06-20T00:00:03.000Z"),
       type: "assistant_message",
@@ -4259,7 +4283,9 @@ it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
       phase: "final_answer",
     };
     const feed = buildThreadFeed(
-      [prompt, pendingNotice, reply].map((item, position) => projected(item, position)),
+      [prompt, pendingNotice, question, spokenReply, reply].map((item, position) =>
+        projected(item, position),
+      ),
     );
     const rows = deriveThreadFeedPresentation(
       feed,
@@ -4284,6 +4310,10 @@ it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
     );
     expect(replyIndex).toBeGreaterThan(-1);
     expect(noticeIndex).toBeGreaterThan(replyIndex);
+    expect(rows.slice(noticeIndex + 1)).toMatchObject([
+      { type: "message", message: { id: "message-question" } },
+      { type: "spoken-message", itemId: "item-spoken-reply" },
+    ]);
   },
 );
 

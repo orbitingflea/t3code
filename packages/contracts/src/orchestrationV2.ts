@@ -1933,6 +1933,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(ChatAttachment),
   voiceTranscripts: Schema.optional(VoiceMessageTranscripts),
+  /** While its run is queued, the message stands in the transcript instead of the queue. */
+  shownWhileQueued: Schema.optional(Schema.Literal(true)),
   mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
   streaming: Schema.Boolean,
   createdAt: Schema.DateTimeUtc,
@@ -2422,6 +2424,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       context: Schema.optional(OrchestrationMessageContext),
       attachments: Schema.Array(ChatAttachment),
       voiceTranscripts: OrchestrationV2ConversationMessage.fields.voiceTranscripts,
+      shownWhileQueued: OrchestrationV2ConversationMessage.fields.shownWhileQueued,
       modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
       steerDropped: Schema.optional(Schema.Literal(true)),
     }),

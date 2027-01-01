@@ -1,3 +1,4 @@
+import type { TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
@@ -29,7 +30,35 @@ type TimelineRunAttempt = Pick<OrchestrationV2RunAttempt, "runId" | "rootNodeId"
 type TimelineTurnItem = Pick<OrchestrationV2TurnItem, "type" | "runId" | "nodeId"> & {
   readonly status?: OrchestrationV2TurnItem["status"];
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
+  readonly shownWhileQueued?: true | undefined;
 };
+
+/** Whether this is a message that only the queue shows until its run starts. */
+export function isQueueOnlyInput(
+  item: Pick<TimelineTurnItem, "type" | "inputIntent" | "shownWhileQueued">,
+): boolean {
+  return (
+    item.type === "user_message" &&
+    item.inputIntent === "queued_turn" &&
+    item.shownWhileQueued !== true
+  );
+}
+
+/**
+ * Messages the thread's agent has not read come last. This tells which entries stand there, asked
+ * in timeline order: each unread message, and each reply the fast voice agent gave to one.
+ */
+export function createUnreadPlacement() {
+  const unreadItemIds = new Set<TurnItemId>();
+  return (entry: {
+    readonly unread: boolean;
+    readonly itemId: TurnItemId | undefined;
+    readonly answersItemId?: TurnItemId | null;
+  }): boolean => {
+    if (entry.unread && entry.itemId !== undefined) unreadItemIds.add(entry.itemId);
+    return entry.unread || (entry.answersItemId != null && unreadItemIds.has(entry.answersItemId));
+  };
+}
 
 function isOrchestrationV2SupersededInterrupt(input: {
   readonly item: TimelineTurnItem;
@@ -79,14 +108,7 @@ export function isOrchestrationV2TurnItemVisible(input: {
 
   // A steer can return to the queue before delivery. Keep its retained item out
   // of conversation history until its run starts; cancelled undelivered inputs stay hidden.
-  if (
-    item.type === "user_message" &&
-    item.inputIntent === "queued_turn" &&
-    run !== undefined &&
-    isHeldRun(run)
-  ) {
-    return false;
-  }
+  if (run !== undefined && isHeldRun(run) && isQueueOnlyInput(item)) return false;
 
   return !isOrchestrationV2SupersededInterrupt({
     item,
@@ -127,12 +149,7 @@ export function createOrchestrationV2TurnItemVisibility(input: {
   return (item) => {
     const status = item.runId === null ? undefined : statuses.get(item.runId);
     if (status === "rolled_back") return false;
-    if (
-      (status === "queued" || status === "cancelled") &&
-      item.type === "user_message" &&
-      item.inputIntent === "queued_turn"
-    )
-      return false;
+    if ((status === "queued" || status === "cancelled") && isQueueOnlyInput(item)) return false;
     return !(
       item.type === "run_interrupt_result" &&
       item.runId !== null &&

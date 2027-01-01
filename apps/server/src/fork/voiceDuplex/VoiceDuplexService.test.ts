@@ -1,7 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
   SpokenCallClientId,
@@ -20,6 +27,7 @@ import {
   extractLiveVoiceContext,
 } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -28,7 +36,19 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import {
+  makeDynamicToolItem,
+  makeMessage,
+  makeRun,
+  makeThread,
+  makeTurnItem,
+  messageUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../../config.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
@@ -210,11 +230,11 @@ const layer = (settings: Parameters<typeof voiceProvidersLayer>[1] = {}) =>
     Layer.provideMerge(layerCall),
     Layer.provide([
       layerThreads,
-      RuntimeLayer.layerEventSink,
-      ProjectionStore.layer,
-      IdAllocator.layer,
       voiceProvidersLayer([{ transcribeVoice: () => Effect.die("unused") }], settings),
     ]),
+    Layer.provideMerge(
+      Layer.mergeAll(RuntimeLayer.layerEventSink, ProjectionStore.layer, IdAllocator.layer),
+    ),
     Layer.provideMerge(
       Layer.mergeAll(
         layerWorld,
@@ -224,6 +244,90 @@ const layer = (settings: Parameters<typeof voiceProvidersLayer>[1] = {}) =>
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
+/** The user's question as an unread steer of the running run, with another run queued behind it. */
+const unreadQuestion = Effect.gen(function* () {
+  const eventSink = yield* EventSink.EventSinkV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const now = yield* DateTime.now;
+  const running = makeRun(THREAD, RunId.make("run-running"), now, { status: "running" });
+  const queued = makeRun(THREAD, RunId.make("run-queued"), now, { status: "queued", ordinal: 2 });
+  const question = makeTurnItem(
+    THREAD,
+    IdAllocator.derive.userTurnItem({ messageId: QUESTION }),
+    now,
+    {
+      type: "user_message",
+      status: "pending",
+      runId: running.id,
+      messageId: QUESTION,
+      inputIntent: "steer",
+      text: "What broke?",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    },
+  );
+  yield* eventSink.write({
+    events: [
+      threadCreatedEvent("thread", makeThread(THREAD, now)),
+      runEvent("running", "run.created", running),
+      runEvent("queued", "run.created", queued),
+      messageUpdatedEvent(
+        "message",
+        makeMessage(THREAD, QUESTION, now, { role: "user", runId: running.id }),
+      ),
+      turnItemUpdatedEvent("question", question),
+    ],
+  });
+  return {
+    question,
+    queued,
+    work: eventSink.write({
+      events: [
+        turnItemUpdatedEvent(
+          "work",
+          makeDynamicToolItem(THREAD, TurnItemId.make("work"), now, { runId: running.id }),
+        ),
+      ],
+    }),
+    read: eventSink.write({
+      events: [turnItemUpdatedEvent("read", { ...question, status: "completed" })],
+      moveTurnItemToEnd: question.id,
+    }),
+    startsNextRun: eventSink
+      .write({ events: [turnItemUpdatedEvent("requeue", { ...question, runId: queued.id })] })
+      .pipe(
+        Effect.andThen(
+          eventSink.write({
+            events: [
+              turnItemUpdatedEvent("start", {
+                ...question,
+                runId: queued.id,
+                status: "completed",
+              }),
+            ],
+          }),
+        ),
+      ),
+    transcript: projections
+      .getThreadRecords(THREAD, ["turnItems"])
+      .pipe(
+        Effect.map(({ turnItems }) =>
+          turnItems
+            .toSorted((left, right) => left.ordinal - right.ordinal)
+            .map((item) => [
+              item.runId,
+              item.type === "user_message"
+                ? "question"
+                : item.type === "dynamic_tool" && item.toolName?.endsWith("voice_speak")
+                  ? "reply"
+                  : item.id,
+            ]),
+        ),
+      ),
+  };
+});
 
 const duplexOf = (message: Dispatched) => extractLiveVoiceContext(message.context)?.duplex;
 
@@ -241,6 +345,35 @@ describe("VoiceDuplexService", () => {
         modelSelection: { instanceId: "antigravity", model: "gemini-helium" },
       });
       expect(duplexOf(copy)).toEqual({ track: "fast", latestUserMessageId: QUESTION });
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect("keeps the fast agent's reply under its message wherever the message goes", () =>
+    Effect.gen(function* () {
+      const { send, say } = yield* conversation;
+      const { question, queued, work, read, startsNextRun, transcript } = yield* unreadQuestion;
+      yield* send(QUESTION, spoken);
+      yield* say(FAST, "Let me look.");
+      yield* work;
+      expect(yield* transcript).toEqual([
+        [question.runId, "question"],
+        [question.runId, "reply"],
+        [question.runId, "work"],
+      ]);
+
+      yield* read;
+      expect(yield* transcript).toEqual([
+        [question.runId, "work"],
+        [question.runId, "question"],
+        [question.runId, "reply"],
+      ]);
+
+      yield* startsNextRun;
+      expect(yield* transcript).toEqual([
+        [question.runId, "work"],
+        [queued.id, "question"],
+        [queued.id, "reply"],
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layer())),
   );
 

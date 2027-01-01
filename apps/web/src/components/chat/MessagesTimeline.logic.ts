@@ -96,6 +96,7 @@ import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { createUnreadPlacement } from "@t3tools/shared/orchestrationV2Timeline";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
@@ -2068,25 +2069,37 @@ export function deriveMessagesTimelineRows(
   resolve: MessageResolver = mSource,
 ): MessagesTimelineRow[] {
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
-  const isPendingSteer = (
-    entry: TimelineEntry,
-  ): entry is Extract<TimelineEntry, { kind: "message" | "work" }> =>
+  const isUnread = (entry: TimelineEntry) =>
     (entry.kind === "message" &&
-      (entry.optimistic === true ||
-        (entry.projectedItem?.item.status === "pending" &&
-          entry.message.runId === unsettledRunId)) &&
-      timelineEntryIsSteer(entry)) ||
+      ((timelineEntryIsSteer(entry) &&
+        (entry.optimistic === true ||
+          (entry.projectedItem?.item.status === "pending" &&
+            entry.message.runId === unsettledRunId))) ||
+        (entry.message.inputIntent === "queued_turn" &&
+          entry.projectedItem?.item.status === "pending"))) ||
     (entry.kind === "work" &&
       entry.entry.projectedItem?.item.type === "notification" &&
       entry.entry.projectedItem.item.status === "pending" &&
       entry.entry.runId === unsettledRunId);
-  const pendingSteers = input.timelineEntries.filter(isPendingSteer);
-  if (pendingSteers.length) {
-    input = {
-      ...input,
-      timelineEntries: input.timelineEntries.filter((entry) => !isPendingSteer(entry)),
-    };
+  const standsUnread = createUnreadPlacement();
+  const readEntries: TimelineEntry[] = [];
+  const unreadEntries: Extract<TimelineEntry, { kind: "message" | "work" | "spoken-message" }>[] =
+    [];
+  for (const entry of input.timelineEntries) {
+    if (
+      (entry.kind === "message" || entry.kind === "work" || entry.kind === "spoken-message") &&
+      standsUnread({
+        unread: isUnread(entry),
+        itemId: entry.kind === "message" ? entry.projectedItem?.item.id : undefined,
+        answersItemId: entry.kind === "spoken-message" ? entry.answersItemId : null,
+      })
+    ) {
+      unreadEntries.push(entry);
+    } else {
+      readEntries.push(entry);
+    }
   }
+  if (unreadEntries.length) input = { ...input, timelineEntries: readEntries };
   const timelineEntries = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
@@ -2878,13 +2891,7 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "spoken-message") {
-      nextRows.push({
-        kind: "spoken-message",
-        id: timelineEntry.id,
-        historyEndOrdinal: timelineEntry.historyOrdinal,
-        createdAt: timelineEntry.createdAt,
-        spokenMessage: timelineEntry.spokenMessage,
-      });
+      nextRows.push(spokenMessageRow(timelineEntry));
       continue;
     }
 
@@ -3115,7 +3122,11 @@ export function deriveMessagesTimelineRows(
   }
 
   nextRows.push(...pendingSecrets);
-  for (const steer of pendingSteers) {
+  for (const steer of unreadEntries) {
+    if (steer.kind === "spoken-message") {
+      nextRows.push(spokenMessageRow(steer));
+      continue;
+    }
     if (steer.kind === "work") {
       nextRows.push({
         kind: "work",
@@ -3150,6 +3161,18 @@ export function deriveMessagesTimelineRows(
     if (!groupedWithNext && !groupedWithPrevious) return row;
     return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
   });
+}
+
+function spokenMessageRow(
+  entry: Extract<TimelineEntry, { kind: "spoken-message" }>,
+): Extract<MessagesTimelineRow, { kind: "spoken-message" }> {
+  return {
+    kind: "spoken-message",
+    id: entry.id,
+    historyEndOrdinal: entry.historyOrdinal,
+    createdAt: entry.createdAt,
+    spokenMessage: entry.spokenMessage,
+  };
 }
 
 function timelineRowIsOwnUserMessage(
