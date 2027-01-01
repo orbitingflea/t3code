@@ -2300,6 +2300,97 @@ it.effect(
 );
 
 it.effect(
+  "delivers meeting clips to a non-audio model as words, whatever their file names",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-meeting-" });
+      const threadId = ThreadId.make("thread-voice-meeting");
+      const projectId = ProjectId.make("project-voice-meeting");
+      const unsentClip = makeVoiceAttachment("thread-voice-meeting-clip-1", "u-1-1.wav");
+      const ownClip = makeVoiceAttachment("thread-voice-meeting-clip-2", "u-2-1.wav");
+      const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      let transcribeCalls = 0;
+
+      const layer = makeEndToEndVoiceLayer({
+        name: "voice-meeting",
+        baseDir,
+        audioTurns,
+        nonAudioTurns,
+        transcribeVoice: () =>
+          Effect.sync(() => {
+            transcribeCalls += 1;
+            return `Spoken part ${transcribeCalls}`;
+          }),
+        onAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, {
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "429 Too Many Requests",
+              retryable: true,
+            },
+          }),
+        onNonAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        yield* writeVoiceAttachmentFile(unsentClip);
+        yield* writeVoiceAttachmentFile(ownClip);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sendClip = Effect.fnUntraced(function* (
+          clip: ChatFileAttachment,
+          selection: typeof modelSelection,
+        ) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`cmd:${clip.id}`),
+            threadId,
+            messageId: MessageId.make(`msg-${clip.id}`),
+            text: "",
+            attachments: [clip],
+            context: {
+              version: 1,
+              records: [
+                {
+                  ...createLiveVoiceContextRecord(),
+                  payload: { replyMode: "spoken", surface: "meeting" },
+                },
+              ],
+            },
+            dispatchMode: { type: "start_immediately" },
+            modelSelection: selection,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+          yield* waitForRunStatus(
+            threadId,
+            runs.at(-1)!.id,
+            (run) => run.status === "failed" || run.status === "completed",
+          );
+        });
+
+        yield* sendClip(unsentClip, audioModelSelection);
+        const heard = yield* Queue.take(audioTurns);
+        assert.deepStrictEqual(heard.message.attachments, [unsentClip]);
+
+        yield* sendClip(ownClip, modelSelection);
+        const delivered = yield* Queue.take(nonAudioTurns);
+        assert.include(delivered.message.text, "Spoken part 1");
+        assert.include(delivered.message.text, "Spoken part 2");
+        assert.deepStrictEqual(delivered.message.attachments, []);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
   "fails loudly when an earlier unanswered voice transcript failed on provider switch and delivers it after retry",
   () =>
     Effect.gen(function* () {

@@ -122,6 +122,42 @@ describe("voiceTranscription shared helpers", () => {
     );
   });
 
+  it("transcribes the audio files of a spoken message under any name, and others by recorder name", () => {
+    const wav = voiceAttachment("att-wav", "u-1-1.wav");
+    const m4a: ChatFileAttachment = {
+      ...voiceAttachment("att-m4a", "u-1-2.m4a"),
+      mimeType: "audio/mp4",
+    };
+    const recorded: ChatFileAttachment = {
+      ...voiceAttachment("att-recorded", "recording-1734300000000-51408ms.m4a"),
+      mimeType: "audio/mp4",
+    };
+    const notes: ChatFileAttachment = {
+      ...voiceAttachment("att-notes", "notes.txt"),
+      mimeType: "text/plain",
+    };
+    const transcribed = (surface?: "meeting" | "typed") =>
+      Object.keys(
+        buildInitialVoiceTranscripts({
+          attachments: [wav, m4a, recorded, notes],
+          context: {
+            version: 1,
+            records: [
+              {
+                ...createLiveVoiceContextRecord(),
+                payload: surface === undefined ? {} : { surface },
+              },
+            ],
+          },
+          nowIso: "2026-12-20T01:00:00.000Z",
+        }) ?? {},
+      );
+
+    expect(transcribed("meeting")).toEqual(["att-wav", "att-m4a", "att-recorded"]);
+    expect(transcribed()).toEqual(["att-wav", "att-m4a", "att-recorded"]);
+    expect(transcribed("typed")).toEqual(["att-recorded"]);
+  });
+
   it("renders attachment-only bootstrap prompts as voice markers or transcripts", () => {
     const clip = voiceAttachment("att-1");
     const pending = buildInitialVoiceTranscripts({
