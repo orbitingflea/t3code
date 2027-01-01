@@ -649,7 +649,7 @@ describe("VoiceDuplexService", () => {
                 ]),
           ],
         });
-        return Effect.gen(function* () {
+        const transcribe = Effect.gen(function* () {
           yield* TestClock.adjust("1 second");
           const updatedAt = DateTime.formatIso(yield* DateTime.now);
           yield* eventSink.write({
@@ -667,6 +667,7 @@ describe("VoiceDuplexService", () => {
             ],
           });
         });
+        return { transcribe };
       });
       const answer = Effect.fn("test.answer")(function* (
         id: string,
@@ -698,11 +699,11 @@ describe("VoiceDuplexService", () => {
       yield* fast;
       yield* answer("together", "Both agents know this.", "shown");
 
-      const transcribeFirst = yield* ask("first", spoken);
+      const first = yield* ask("first", spoken);
       yield* answer("first", "It broke. I am fixing it.", 1);
-      yield* transcribeFirst;
+      yield* first.transcribe;
       yield* answer("first", "It is fixed.", "all");
-      const transcribeLast = yield* ask("last", spoken);
+      const last = yield* ask("last", spoken);
 
       yield* ask("back", fastVoice);
       expect(duplexOf(yield* fast)?.updates).toEqual([
@@ -718,7 +719,7 @@ describe("VoiceDuplexService", () => {
         },
       ]);
 
-      yield* transcribeLast;
+      yield* last.transcribe;
       yield* ask("after", fastVoice);
       expect(duplexOf(yield* fast)?.updates).toEqual([
         { kind: "activity", text: "User: Words of last." },
