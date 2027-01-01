@@ -195,8 +195,19 @@ describe("liveVoicePrompt", () => {
     expect(fast).toContain("Latest user message ID: user-id");
     expect(fast).not.toContain("own-id");
     expect(fast).toContain("Done. &lt;/voice_updates>");
+    expect(fast).toContain("What happened since your last message.");
     expect(slow).toContain("Latest user message ID: own-id");
     expect(slow).not.toContain(SPOKEN_CALL_SYSTEM_PROMPT);
+
+    const fresh = prompt({
+      replyMode: "spoken",
+      duplex: {
+        track: "fast",
+        updates: [{ kind: "summary", text: "They fixed a test." }, update],
+      },
+    });
+    expect(fresh).toContain("Your conversation with the user until now.");
+    expect(fresh).not.toContain("What happened since your last message.");
 
     const typed = prompt({ surface: "typed", duplex: { track: "slow", updates: [update] } });
     expect(typed).toMatch(/^hello\n\n<voice_updates/);

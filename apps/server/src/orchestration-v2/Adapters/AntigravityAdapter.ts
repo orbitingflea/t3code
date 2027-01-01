@@ -29,6 +29,7 @@ import {
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import { antigravityToolKeepsSessionAlive } from "../../fork/acpIdlePinning/antigravityDaemonPin.ts";
 import { makeAntigravityForegroundIdleEarlyRelease } from "../../fork/antigravityForegroundIdle/antigravityForegroundIdle.ts";
+import { readAntigravityCompactionSummary } from "../../fork/antigravityForegroundIdle/diskProbe.ts";
 import {
   antigravityAwaitedToolOutlivesPrompt,
   antigravityToolDaemonOutlivesPrompt,
@@ -602,6 +603,10 @@ export function makeAntigravityAcpAdapterFlavor(
               readAntigravityPromptHistoryEpoch(state, sessionId, mode),
             ),
           readTurnUsage: readAntigravityTurnUsage,
+          readCompactionSummary: (sessionId, runtime) =>
+            Effect.flatMap(resolveLiveState(runtime), (state) =>
+              readAntigravityCompactionSummary(state, sessionId),
+            ),
           steerWasRead: antigravitySteerWasRead,
           subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
             function* ({

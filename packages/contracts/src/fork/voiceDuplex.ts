@@ -31,10 +31,19 @@ export const voiceParentMessageIdOf = (messageId: MessageId): MessageId | undefi
 export const VoiceDuplexTrack = Schema.Literals(["fast", "slow"]);
 export type VoiceDuplexTrack = typeof VoiceDuplexTrack.Type;
 
-export const VoiceDuplexUpdateKind = Schema.Literals(["speech", "draft", "notes", "activity"]);
+export const VoiceDuplexUpdateKind = Schema.Literals([
+  "speech",
+  "draft",
+  "notes",
+  "activity",
+  /** The conversation that a fresh session replaces. */
+  "summary",
+  /** What the user said between that summary and now. */
+  "user",
+]);
 export type VoiceDuplexUpdateKind = typeof VoiceDuplexUpdateKind.Type;
 
-/** Something one voice agent did that the other has not been told yet. */
+/** Something a voice agent's session has not been told yet. */
 export const VoiceDuplexUpdate = Schema.Struct({
   kind: VoiceDuplexUpdateKind,
   text: Schema.String,

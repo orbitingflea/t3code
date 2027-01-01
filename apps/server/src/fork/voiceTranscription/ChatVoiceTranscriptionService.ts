@@ -188,6 +188,10 @@ const make = Effect.gen(function* () {
 
       const outcome: VoiceMessageTranscriptApplyOutcome =
         sharedOutcome(parentEntry) ??
+        // A recording sent again, as to a fast voice agent's new session, is not heard again.
+        ordered
+          .map((earlier) => sharedOutcome(earlier.voiceTranscripts?.[attachmentId]))
+          .find((settled) => settled?.status === "completed") ??
         (yield* transcriber.transcribeAttachment({
           attachment,
           prompt: buildVoiceTranscriptionPrompt(context),

@@ -8,6 +8,7 @@ import {
   type SpokenCallInterruptReason,
   type SpokenCallMessageResult,
 } from "@t3tools/contracts/fork/spokenCall";
+import { VOICE_RELEASE_DRAFT_TOOL_NAME } from "@t3tools/contracts/fork/voiceDuplex";
 import * as Predicate from "effect/Predicate";
 
 import { splitSpokenCallSentences } from "./fork/spokenCallSentences.ts";
@@ -383,21 +384,23 @@ export function sentMessageFromToolItem(item: {
   return output?.isError ? undefined : output?.sentMessage;
 }
 
-/** Spoken text and heard progress from a `voice_speak` tool call (running or completed). */
+/** Spoken text and heard progress from a `voice_speak` call (running or completed) or a released draft. */
 export function spokenMessageFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly status?: string | undefined;
   readonly input?: unknown;
   readonly output?: unknown;
 }): SpokenCallMessageResult | undefined {
+  const toolId = resolveT3McpToolId(item.toolName);
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== VOICE_SPEAK_TOOL_NAME
+    toolId !== VOICE_SPEAK_TOOL_NAME &&
+    toolId !== VOICE_RELEASE_DRAFT_TOOL_NAME
   ) {
     return undefined;
   }
   if (item.status === "running") {
-    if (resolveT3McpToolId(item.toolName) !== VOICE_SPEAK_TOOL_NAME) return undefined;
+    if (toolId !== VOICE_SPEAK_TOOL_NAME) return undefined;
     const rawText = Predicate.isObject(item.input) ? item.input.text : undefined;
     if (
       typeof rawText !== "string" ||

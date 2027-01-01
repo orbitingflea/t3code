@@ -76,6 +76,10 @@ const updateHeading = (update: VoiceDuplexUpdate): string => {
       return "Notes, not shown to the user";
     case "activity":
       return "Meanwhile in the chat";
+    case "summary":
+      return "Summary of the conversation so far";
+    case "user":
+      return "The user said";
   }
 };
 
@@ -84,7 +88,11 @@ const formatVoiceDuplexUpdate = (update: VoiceDuplexUpdate): string =>
 
 export function formatVoiceDuplexUpdates(updates: ReadonlyArray<VoiceDuplexUpdate>): string | null {
   if (updates.length === 0) return null;
-  return `<voice_updates note="What happened since your last message.">\n${updates.map(formatVoiceDuplexUpdate).join("\n\n")}\n</voice_updates>`;
+  const note =
+    updates[0]?.kind === "summary"
+      ? "Your conversation with the user until now. The files it names are attached first, then those of the new message."
+      : "What happened since your last message.";
+  return `<voice_updates note="${note}">\n${updates.map(formatVoiceDuplexUpdate).join("\n\n")}\n</voice_updates>`;
 }
 
 export const formatVoiceDuplexPrompt = (

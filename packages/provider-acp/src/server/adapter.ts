@@ -583,6 +583,11 @@ export interface AcpAdapterFlavor {
    * `start` is a `watchPromptOutcome` check or an earlier read's `end`.
    */
   readonly readTurnUsage?: (start: object) => Effect.Effect<AcpNativeTurnUsage | undefined>;
+  /** The summary the session's latest compaction wrote, for an agent that does not report it. */
+  readonly readCompactionSummary?: (
+    sessionId: string,
+    runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  ) => Effect.Effect<string | undefined>;
   /**
    * Whether the model answered with this steer in its context, by the agent's own record since
    * `check` was made. ACP output cannot tell: a reply after a steer can predate reading it.
@@ -11692,6 +11697,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               updated.delete(context.nativeThreadId);
               return updated;
             });
+            const summary =
+              flavor.readCompactionSummary === undefined
+                ? undefined
+                : yield* flavor.readCompactionSummary(context.nativeThreadId, context.runtime);
             const nativeItemId = `${context.nativeTurnId}:compaction`;
             yield* emitProviderEvent({
               type: "turn_item.updated",
@@ -11710,6 +11719,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 driver,
                 status: "completed",
                 title: "Context compacted",
+                ...(summary ? { summary } : {}),
                 startedAt: context.startedAt,
                 completedAt: now,
                 updatedAt: now,

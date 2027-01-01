@@ -9,6 +9,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
   SpokenCallClientId,
@@ -20,8 +21,10 @@ import type { LiveVoiceContextPayload } from "@t3tools/contracts/fork/voiceTurnE
 import type {
   OrchestrationV2Command,
   OrchestrationV2Run,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
   createLiveVoiceContextRecord,
   extractLiveVoiceContext,
@@ -88,6 +91,7 @@ const conversation = Effect.gen(function* () {
   const send = Effect.fn("test.send")(function* (
     messageId: MessageId,
     context: OrchestrationMessageContext | undefined,
+    attachments: ReadonlyArray<ChatAttachment> = [],
   ) {
     const prepared = yield* service.prepare({
       threadId: THREAD,
@@ -95,7 +99,7 @@ const conversation = Effect.gen(function* () {
       commandId: CommandId.make(`command:${messageId}`),
       text: messageId,
       context,
-      attachments: [],
+      attachments,
       createdBy: "user",
       creationSource: "web",
     });
@@ -154,6 +158,12 @@ class World extends Context.Service<
     refusals: number;
     readonly refused: Set<CommandId>;
     fastRun: OrchestrationV2Run["status"];
+    /** What the fast agent's thread holds, for a compaction to read. */
+    runs: ReadonlyArray<OrchestrationV2Run>;
+    turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+    backgroundTasks: ReadonlyArray<{ readonly id: string }>;
+    /** Commands to the copies that are compacted. */
+    readonly toCopy: Queue.Queue<OrchestrationV2Command>;
   }
 >()("t3/fork/voiceDuplex/VoiceDuplexService.test/World") {}
 
@@ -168,6 +178,10 @@ const layerWorld = Layer.effect(
       refusals: 0,
       refused: new Set(),
       fastRun: "completed",
+      runs: [],
+      turnItems: [],
+      backgroundTasks: [],
+      toCopy: yield* Queue.unbounded<OrchestrationV2Command>(),
     };
   }),
 );
@@ -201,11 +215,35 @@ const layerThreads = Layer.effect(
                   .map((id) => [id, { id, context: world.messages.get(id) }]),
               ),
           ),
-        waitForThread: () => Effect.sync(() => ({ run: { status: world.fastRun } })),
+        waitForThread: () =>
+          Effect.sync(() => ({ run: { ...world.runs.at(-1), status: world.fastRun } })),
+        getProjectThreadRecords: ({ threadId }: { readonly threadId: ThreadId }) =>
+          Effect.sync(() =>
+            threadId === FAST
+              ? {
+                  providerThreads: [
+                    {
+                      id: "fast-session",
+                      driver: "antigravity",
+                      pendingBackgroundTasks: world.backgroundTasks,
+                    },
+                  ],
+                  runs: world.runs,
+                  turnItems: world.turnItems,
+                }
+              : {
+                  providerThreads: [{ forkedFrom: { providerThreadId: "fast-session" } }],
+                  turnItems: [{ type: "compaction", status: "completed", summary: "They met." }],
+                },
+          ),
         dispatch: (command: OrchestrationV2Command) =>
           Effect.suspend((): Effect.Effect<unknown, string> => {
+            if (command.type === "thread.fork" || command.type === "thread.delete") {
+              return Queue.offer(world.toCopy, command);
+            }
             if (command.type !== "message.dispatch") return Effect.die(command.type);
             if (command.threadId === THREAD) return Queue.offer(world.toSlow, command);
+            if (command.threadId !== FAST) return Queue.offer(world.toCopy, command);
             if (world.refusals === 0 && !world.refused.has(command.commandId)) {
               return Queue.offer(world.toFast, command);
             }
@@ -707,4 +745,185 @@ describe("VoiceDuplexService", () => {
       expect(yield* Queue.size(toFast)).toBe(0);
     }).pipe(Effect.scoped, Effect.provide(layer())),
   );
+
+  describe("when the fast agent's session holds minutes of recordings", () => {
+    const recording = (seconds: number, at: number): ChatAttachment => ({
+      type: "file",
+      id: `clip-${at}`,
+      name: `recording-${1_700_000_000_000 + at}-${seconds * 1_000}ms.m4a`,
+      mimeType: "audio/mp4",
+      sizeBytes: 1_000,
+    });
+    const run = (ordinal: number, status: OrchestrationV2Run["status"] = "completed") =>
+      ({
+        id: `run-${ordinal}`,
+        ordinal,
+        status,
+        providerThreadId: "fast-session",
+        modelSelection: { instanceId: "antigravity", model: "fast" },
+      }) as unknown as OrchestrationV2Run;
+    const heard = (ordinal: number, text: string, clip: ChatAttachment) =>
+      ({
+        type: "user_message",
+        runId: `run-${ordinal}`,
+        createdBy: "user",
+        text,
+        attachments: [clip],
+      }) as unknown as OrchestrationV2TurnItem;
+    const said = (ordinal: number, text: string) =>
+      ({
+        type: "dynamic_tool",
+        runId: `run-${ordinal}`,
+        toolName: "mcp__t3-code__voice_speak",
+        status: "completed",
+        output: {
+          spokenMessage: {
+            status: "completed",
+            text,
+            heardCount: 1,
+            totalSentences: 1,
+            cutoffCharIndex: text.length,
+          },
+        },
+      }) as unknown as OrchestrationV2TurnItem;
+
+    /** The copy is summarized after run 1, and run 2 is over since. */
+    const compacted = Effect.gen(function* () {
+      const talk = yield* conversation;
+      const { world, send, fast } = talk;
+      const long = recording(200, 1);
+      const short = recording(5, 2);
+      world.runs = [run(1)];
+      world.turnItems = [heard(1, "", long)];
+      yield* send(QUESTION, spoken, [long]);
+      expect((yield* fast).freshContext).toBeUndefined();
+      const copy = yield* Queue.take(world.toCopy);
+      expect(copy).toMatchObject({ type: "thread.fork", sourceThreadId: FAST });
+      expect(yield* Queue.take(world.toCopy)).toMatchObject({ text: "/compact" });
+      expect(yield* Queue.take(world.toCopy)).toMatchObject({
+        type: "thread.delete",
+        threadId: copy.type === "thread.fork" ? copy.targetThreadId : undefined,
+      });
+      world.runs = [run(1), run(2)];
+      world.turnItems = [
+        heard(1, "", long),
+        heard(2, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, short),
+        said(2, "Now it works."),
+      ];
+      return { ...talk, short };
+    });
+
+    it.effect("starts a new session from the summary and what was said since", () =>
+      Effect.gen(function* () {
+        const { world, send, fast, short } = yield* compacted;
+        const next = recording(3, 3);
+        yield* send(MessageId.make("next"), spoken, [next]);
+        const message = yield* fast;
+        expect(message.freshContext).toBe(true);
+        expect(message.deliveryIntent).toBe("restart");
+        expect(message.attachments).toEqual([short, next]);
+        expect(duplexOf(message)?.updates).toEqual([
+          { kind: "summary", text: "They met." },
+          { kind: "user", text: `Attached: ${short.name}` },
+          { kind: "speech", text: "Now it works." },
+        ]);
+        expect(yield* Queue.size(world.toCopy)).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect("keeps the old session while its turn runs", () =>
+      Effect.gen(function* () {
+        const { world, send, fast } = yield* compacted;
+        world.runs = [run(1), run(2, "running")];
+        yield* send(MessageId.make("cuts in"), spoken);
+        expect((yield* fast).freshContext).toBeUndefined();
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect("keeps the old session while it has background work", () =>
+      Effect.gen(function* () {
+        const { world, send, fast } = yield* compacted;
+        world.backgroundTasks = [{ id: "task-1" }];
+        yield* send(MessageId.make("working"), spoken);
+        expect((yield* fast).freshContext).toBeUndefined();
+        world.backgroundTasks = [];
+        yield* send(MessageId.make("idle"), spoken);
+        expect((yield* fast).freshContext).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect("sends everything again after a new session failed, and not once one answered", () =>
+      Effect.gen(function* () {
+        const { world, send, fast, short } = yield* compacted;
+        world.fastRun = "failed";
+        yield* send(MessageId.make("fails"), spoken);
+        const failed = yield* fast;
+        const longText = "word ".repeat(5_000).trim();
+        const fresh = (ordinal: number, status: OrchestrationV2Run["status"], sent: Dispatched) => {
+          world.runs = [...world.runs, { ...run(ordinal, status), freshContext: true }];
+          world.turnItems = [
+            ...world.turnItems,
+            {
+              ...heard(ordinal, longText, short),
+              context: sent.context,
+            } as OrchestrationV2TurnItem,
+          ];
+        };
+        fresh(3, "failed", failed);
+        // A draft of the other agent, which the failed session answered without the summary.
+        world.runs = [...world.runs, run(4)];
+
+        yield* send(MessageId.make("again"), spoken);
+        const again = yield* fast;
+        expect(again.freshContext).toBe(true);
+        expect(again.attachments).toEqual([short]);
+        expect(duplexOf(again)?.updates).toEqual([
+          ...(duplexOf(failed)?.updates ?? []),
+          { kind: "user", text: `${longText}\nAttached: ${short.name}` },
+        ]);
+        fresh(5, "failed", again);
+        yield* send(MessageId.make("too much"), spoken);
+        const last = yield* fast;
+        expect(duplexOf(last)?.updates).toEqual([
+          { kind: "summary", text: "They met." },
+          { kind: "user", text: `${longText}\nAttached: ${short.name}` },
+        ]);
+        fresh(6, "interrupted", last);
+        yield* send(MessageId.make("goes on"), spoken);
+        expect((yield* fast).freshContext).toBeUndefined();
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect("waits for the end of what the user is saying", () =>
+      Effect.gen(function* () {
+        const { world, send, fast } = yield* conversation;
+        const long = recording(200, 1);
+        const early = voiceContext({ replyMode: "spoken", chunkRole: "preliminary" });
+        const beginning = {
+          ...heard(1, "", long),
+          context: early,
+        } as OrchestrationV2TurnItem;
+        world.runs = [run(1)];
+        world.turnItems = [beginning];
+        yield* send(QUESTION, early, [long]);
+        yield* fast;
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(world.toCopy)).toBe(0);
+
+        // A draft of the other agent can join the turn before the rest does.
+        const draft = { ...heard(1, "", long), createdBy: "system", attachments: [] };
+        world.turnItems = [beginning, draft as OrchestrationV2TurnItem];
+        yield* send(MessageId.make("more"), early);
+        yield* fast;
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(world.toCopy)).toBe(0);
+
+        // The rest restarts the same run.
+        world.turnItems = [beginning, heard(1, "", recording(5, 2))];
+        yield* send(MessageId.make("rest"), spoken);
+        yield* fast;
+        expect(yield* Queue.take(world.toCopy)).toMatchObject({ type: "thread.fork" });
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+  });
 });
