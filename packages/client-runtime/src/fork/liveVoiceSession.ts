@@ -189,7 +189,10 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       onCommit: (fsm, commit, gen) => {
         this.abortPause();
         this.handleActions(fsm.finishUtterance(), gen);
+        const previous = this.targets.target;
         commit();
+        if (previous?.environmentId !== this.targets.target?.environmentId)
+          this.selections.changeEnvironment(nowMs());
         if (this.capture) this.syncActiveSnapshot(gen);
       },
       onPrepareFailed: (error, gen) =>

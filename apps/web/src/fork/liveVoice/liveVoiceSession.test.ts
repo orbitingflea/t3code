@@ -655,6 +655,29 @@ describe("LiveVoiceSessionController", () => {
     await h.controller.hangUp();
   });
 
+  it("does not send a selection that was cleared before moving to another environment", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 10_000 });
+    try {
+      const source = {};
+      const h = createHarness({
+        observeSelection: (record) => {
+          record(source, "private", 7_500);
+          record(source, "", 8_000);
+          return { flush: () => {}, stop: () => {} };
+        },
+      });
+      await h.controller.start(makeTarget("a", "env-1"));
+      await h.controller.retarget(makeTarget("b", "env-2"));
+      h.emitSpeech(20, 0.9);
+      h.emitSpeech(20, 0.05);
+      await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+      expect(h.sent[0]).toMatchObject({ target: { environmentId: "env-2" }, selections: [] });
+      await h.controller.hangUp();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for queued VAD flush frames before finalizing or resetting when unmuting rapidly (#1367)", async () => {
     const vad: { emitFrames: ((frames: ReadonlyArray<SileroVadFrame>) => void) | null } = {
       emitFrames: null,

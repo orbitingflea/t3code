@@ -24,6 +24,7 @@ interface KeptSelection {
 export class LiveVoiceSelectionTracker {
   private kept: KeptSelection[] = [];
   private lastUtteranceId: string | undefined;
+  private environmentChangedAt = -Infinity;
 
   readonly record: RecordLiveVoiceSelection = (source, raw, at) => {
     const text = normalizeLiveVoiceSelectedText(raw);
@@ -46,8 +47,8 @@ export class LiveVoiceSelectionTracker {
     const continues = utteranceId !== undefined && utteranceId === this.lastUtteranceId;
     this.lastUtteranceId = utteranceId;
     const selections = this.kept.flatMap((entry): LiveVoiceSelection[] => {
-      if (entry.clearedAt !== null && entry.clearedAt < startedAt - SELECT_BEFORE_SPEAKING_MS)
-        return [];
+      const keptBefore = entry.at < this.environmentChangedAt ? 0 : SELECT_BEFORE_SPEAKING_MS;
+      if (entry.clearedAt !== null && entry.clearedAt < startedAt - keptBefore) return [];
       const { text } = entry;
       if (entry.sentTo === threadKey) {
         const heldAtStart = entry.clearedAt === null || entry.clearedAt > startedAt;
@@ -65,8 +66,14 @@ export class LiveVoiceSelectionTracker {
     for (const entry of this.kept) entry.sentTo = null;
   }
 
+  /** From here on, an earlier selection only reaches the new environment if it is still selected. */
+  changeEnvironment(at: number): void {
+    this.environmentChangedAt = at;
+  }
+
   clear(): void {
     this.kept = [];
+    this.environmentChangedAt = -Infinity;
     this.lastUtteranceId = undefined;
   }
 }
