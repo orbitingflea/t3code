@@ -2,7 +2,7 @@ import type { AppLinkContext } from "@t3tools/client-runtime/app-links";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
-import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
+import { spokenCallMessageMarkdown } from "@t3tools/shared/fork/spokenCallSentences";
 import {
   linkPastedSecretReferences,
   secretRequestPrivacyNote,
@@ -2572,22 +2572,19 @@ function renderFeedEntry(
 
   if (entry.type === "spoken-message") {
     const { spokenMessage } = entry;
-    const display = formatSpokenCallMessageDisplay(spokenMessage);
     return (
       <View className="mb-1 px-1">
-        <Text selectable className="text-[15px] leading-[22px] text-foreground">
-          {display.hasCutoff ? (
-            <>
-              {display.heardText}
-              <Text className="text-xs font-medium text-foreground-secondary">
-                {` [${display.markerLabel}] `}
-              </Text>
-              {display.unheardText}
-            </>
-          ) : (
-            spokenMessage.text
-          )}
-        </Text>
+        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+          <AssistantMarkdownContent
+            markdown={spokenCallMessageMarkdown(spokenMessage)}
+            environmentId={props.environmentId}
+            markdownStyles={markdownStyles.assistant}
+            linkHandlers={props.markdownLinkHandlers}
+            onUseArtifactTemplate={props.onUseArtifactTemplate}
+            renderImage={props.renderMarkdownImage}
+            skills={props.skills}
+          />
+        </MarkdownImageAvailableWidthContext>
         {spokenMessage.text.trim().length > 0 ? (
           <View className="mt-1 flex-row items-center gap-1">
             <CopyTextButton
