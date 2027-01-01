@@ -2606,6 +2606,289 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+<<<<<<< origin/main
+=======
+  const claudeWorkProvider: ServerProvider = {
+    instanceId: ProviderInstanceId.make("claude_work"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    displayName: "Work account",
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-09-27T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+
+  const seedPrThread = Effect.fnUntraced(function* (input: {
+    readonly threadId: ThreadId;
+    readonly worktreePath: string;
+    readonly forkedFrom?: { readonly threadId: ThreadId; readonly runId: RunId };
+    readonly runs: ReadonlyArray<{
+      readonly modelSelection: ModelSelection;
+      readonly text: string;
+      readonly status?: "rolled_back";
+    }>;
+  }) {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const { threadId } = input;
+    const createdAt = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
+    const modelSelection = input.runs[0]!.modelSelection;
+    yield* store.apply({
+      id: EventId.make(`event:${threadId}:thread`),
+      type: "thread.created",
+      threadId,
+      providerInstanceId: modelSelection.instanceId,
+      occurredAt: createdAt,
+      payload: {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId: ProjectId.make("project:pr-thread-model"),
+        title: "PR thread model",
+        providerInstanceId: modelSelection.instanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: input.worktreePath,
+        activeProviderThreadId: null,
+        lineage:
+          input.forkedFrom === undefined
+            ? { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId }
+            : {
+                parentThreadId: input.forkedFrom.threadId,
+                relationshipToParent: "fork",
+                rootThreadId: input.forkedFrom.threadId,
+              },
+        forkedFrom: input.forkedFrom === undefined ? null : { type: "run", ...input.forkedFrom },
+        createdAt,
+        updatedAt: createdAt,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+    for (const [index, spec] of input.runs.entries()) {
+      const ordinal = index + 1;
+      const runId = RunId.make(`run:${threadId}:${ordinal}`);
+      const messageId = MessageId.make(`message:${threadId}:${ordinal}`);
+      yield* store.apply({
+        id: EventId.make(`event:${threadId}:run:${ordinal}`),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: createdAt,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal,
+          providerInstanceId: spec.modelSelection.instanceId,
+          modelSelection: spec.modelSelection,
+          providerThreadId: null,
+          userMessageId: messageId,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: spec.status ?? "completed",
+          requestedAt: createdAt,
+          startedAt: createdAt,
+          completedAt: createdAt,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:${threadId}:item:${ordinal}`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: createdAt,
+        payload: {
+          id: TurnItemId.make(`item:${threadId}:${ordinal}`),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: createdAt,
+          completedAt: createdAt,
+          updatedAt: createdAt,
+          type: "user_message",
+          messageId,
+          createdBy: "user",
+          creationSource: "web",
+          inputIntent: "turn_start",
+          text: spec.text,
+          attachments: [],
+        },
+      });
+    }
+  });
+
+  const createPrPrompt = Effect.fnUntraced(function* (
+    seed: (
+      worktreePath: string,
+    ) => Effect.Effect<
+      void,
+      ProjectionStore.ProjectionStoreV2Error,
+      ProjectionStore.ProjectionStoreV2 | SqlClient.SqlClient
+    >,
+    threadId: ThreadId,
+  ) {
+    const repoDir = yield* makeTempDir("t3code-git-manager-");
+    yield* initRepo(repoDir);
+    yield* runGit(repoDir, ["checkout", "-b", "feature/thread-model"]);
+    NodeFS.writeFileSync(NodePath.join(repoDir, "thread-model.txt"), "model\n");
+    yield* runGit(repoDir, ["add", "thread-model.txt"]);
+    yield* runGit(repoDir, ["commit", "-m", "Thread model"]);
+    const remoteDir = yield* createBareRemote();
+    yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+    let generatedPrompt = "";
+    const writer = fromRunner("test", (request) => {
+      generatedPrompt = request.prompt;
+      return decodeJsonReply(request, "test", '{"title":"Thread model","body":"Body"}');
+    });
+    const { manager } = yield* makeManager({
+      serverSettings: {
+        textGenerationModelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-6.1-terra",
+        },
+      },
+      textGeneration: { generatePrContent: writer.generatePrContent },
+      providers: [claudeWorkProvider],
+      seed: seed(repoDir),
+    });
+    yield* manager.runStackedAction({
+      actionId: "test-action-id",
+      cwd: repoDir,
+      action: "create_pr",
+      threadId,
+    });
+    return generatedPrompt;
+  });
+
+  it.effect("create_pr tells the writer which model and harness made the change", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:pr-thread-model");
+      const parentId = ThreadId.make("thread:pr-thread-model-parent");
+      const instanceId = claudeWorkProvider.instanceId;
+      const prompt = yield* createPrPrompt(
+        (worktreePath) =>
+          Effect.gen(function* () {
+            const codex = ProviderInstanceId.make("codex");
+            yield* seedPrThread({
+              threadId: parentId,
+              worktreePath,
+              runs: [
+                {
+                  modelSelection: { instanceId: codex, model: "gpt-6.1-terra" },
+                  text: "Plan the thread model file",
+                },
+                {
+                  modelSelection: { instanceId: codex, model: "gpt-6.1-sol" },
+                  text: "Work continued after the fork",
+                },
+              ],
+            });
+            yield* seedPrThread({
+              threadId,
+              worktreePath,
+              forkedFrom: { threadId: parentId, runId: RunId.make(`run:${parentId}:1`) },
+              runs: [
+                {
+                  modelSelection: { instanceId, model: "claude-opus-5-5" },
+                  text: "Add the thread model file",
+                },
+                {
+                  modelSelection: { instanceId, model: "claude-haiku-5-5" },
+                  text: "Undo that",
+                  status: "rolled_back",
+                },
+                {
+                  modelSelection: {
+                    instanceId: ProviderInstanceId.make("claude_removed"),
+                    model: "claude-sonnet-5-5",
+                  },
+                  text: "Polish the file",
+                },
+              ],
+            });
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              UPDATE orchestration_v2_projection_runs SET payload_json = '{}'
+              WHERE run_id = ${RunId.make(`run:${parentId}:2`)}
+            `.pipe(Effect.orDie);
+          }),
+        threadId,
+      );
+
+      expect(prompt).toContain("Add the thread model file");
+      expect(prompt).toContain("Plan the thread model file");
+      expect(prompt).not.toContain("Work continued after the fork");
+      expect(prompt.split("\n").filter((line) => line.startsWith("- model "))).toEqual([
+        '- model "claude-opus-5-5", harness Claude',
+        '- model "claude-sonnet-5-5", harness unknown',
+        '- model "gpt-6.1-terra", harness Codex',
+      ]);
+      expect(prompt).not.toContain("Work account");
+      expect(prompt).not.toContain("claude_removed");
+      expect(prompt).not.toContain("claude-haiku-5-5");
+    }),
+  );
+
+  it.effect("creates a PR against the default branch with a legacy commit base setting", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["branch", "-m", "main", "trunk"]);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "trunk"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/legacy-base"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "feature.txt"), "feature\n");
+      yield* runGit(repoDir, ["add", "feature.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Feature commit"]);
+      const commit = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(repoDir, ["config", "branch.feature/legacy-base.gh-merge-base", commit]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/legacy-base"]);
+      let generatedBase = "";
+      let generatedSummary = "";
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: { defaultBranch: "trunk", prListSequence: [[], []] },
+        textGeneration: {
+          generatePrContent: (input) => {
+            generatedBase = input.baseBranch;
+            generatedSummary = input.commitSummary;
+            return Effect.succeed({ title: "Feature PR", body: "Feature body" });
+          },
+        },
+      });
+
+      const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+
+      expect(result.pr.status).toBe("created");
+      expect(generatedBase).toBe("trunk");
+      expect(generatedSummary).toContain("Feature commit");
+      expect(
+        created(providerCalls).some(
+          (call) => call.baseRefName === "trunk" && call.headSelector === "feature/legacy-base",
+        ),
+      ).toBe(true);
+    }),
+  );
+
+>>>>>>> upstream/main
   describe("createPullRequest and the repository's push hooks", () => {
     /** A feature branch with one unpushed commit, and hooks kept in the checkout as husky does. */
     const hookedRepo = Effect.fn(function* () {

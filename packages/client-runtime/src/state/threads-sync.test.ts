@@ -69,8 +69,12 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
+<<<<<<< origin/main
 import { THREAD_SNAPSHOT_IDLE_MAX_ENTRIES } from "./threadRetention.ts";
 import { resolveThreadSyncPhase } from "./threadState.ts";
+=======
+import { isThreadCatchingUp, resolveThreadSyncPhase } from "./threadState.ts";
+>>>>>>> upstream/main
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -146,6 +150,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly httpSnapshots?: readonly ThreadSnapshotLoadResult[];
   /** The test sends the completion marker itself instead of the fake server sending it first. */
   readonly completionMarker?: boolean;
+  readonly connected?: boolean;
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
@@ -175,7 +180,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const backgroundSaves = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
-    AVAILABLE_CONNECTION_STATE,
+    options?.connected === true
+      ? { ...AVAILABLE_CONNECTION_STATE, desired: true, phase: "connected" }
+      : AVAILABLE_CONNECTION_STATE,
   );
   const streamFrom = (queue: Queue.Queue<TestThreadInput>) =>
     Stream.fromQueue(queue).pipe(
@@ -2428,6 +2435,47 @@ describe("EnvironmentThreads", () => {
       expect(Option.getOrThrow(answer)).toEqual({ _tag: "loaded" });
       expect(requests).toEqual(["first-message"]);
     }),
+  );
+
+  it.effect.each(["with news", "without news"] as const)(
+    "a thread reopened from memory is catching up until its sync answers %s (#69562)",
+    (kind) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          completionMarker: true,
+          connected: true,
+          resumeCache: {
+            owner: undefined,
+            snapshot: {
+              state: {
+                ...EMPTY_ENVIRONMENT_THREAD_STATE,
+                data: Option.some(BASE_PROJECTION),
+                status: "live",
+              },
+              sequence: CACHED_SNAPSHOT_SEQUENCE,
+              persisted: true,
+            },
+          },
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+        const reopened = yield* SubscriptionRef.get(harness.threadState);
+        expect(reopened.status).toBe("live");
+        expect(isThreadCatchingUp(reopened)).toBe(true);
+
+        yield* Queue.offerAll(harness.inputs, [
+          ...(kind === "with news" ? [titleUpdated("News", CACHED_SNAPSHOT_SEQUENCE + 1)] : []),
+          synchronized(),
+        ]);
+        // The state that stops catching up must already hold what the sync brought.
+        const caughtUp = yield* awaitThreadState(
+          harness.observed,
+          (state) => !isThreadCatchingUp(state),
+        );
+        expect(caughtUp.status).toBe("live");
+        expect(Option.getOrThrow(caughtUp.data).thread.title).toBe(
+          kind === "with news" ? "News" : BASE_PROJECTION.thread.title,
+        );
+      }),
   );
 
   it.effect("falls back to the socket when the HTTP snapshot is only unavailable", () =>

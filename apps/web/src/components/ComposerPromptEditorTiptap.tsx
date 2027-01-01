@@ -22,7 +22,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction, redoDepth } from "@tiptap/pm/history";
 import {
   AllSelection,
   EditorState,
@@ -223,8 +223,13 @@ export interface ComposerPromptEditorHandle {
   /** Focuses where this draft's caret or selection was last, or its end. */
   focusWhereLeft: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
+<<<<<<< origin/main
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: (markdownOffset?: number) => ComposerAttachmentInsertion | undefined;
+=======
+  readSelectionRange: (purpose?: "dictation") => { start: number; end: number };
+  captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
+>>>>>>> upstream/main
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
@@ -1923,13 +1928,20 @@ function ComposerPromptEditorTiptapInner(
               }
               return true;
             }
-            if (!isRichTextFormattingShortcut(event)) return false;
+            // With Caps Lock on, Shift+Z arrives as a lowercase z. ProseMirror retries a redo with
+            // nothing left to redo without Shift, which would undo.
+            const isEmptyRedo =
+              event.shiftKey &&
+              (event.ctrlKey || event.metaKey) &&
+              (event.key === "z" || event.key === "я") &&
+              redoDepth(view.state) === 0;
+            if (!isEmptyRedo && !isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
               event.stopPropagation();
               return true;
             }
-            return hasCommandForKeyDown(event);
+            return isEmptyRedo || hasCommandForKeyDown(event);
           },
         },
         handleKeyDown: (view, event) => {
@@ -2802,8 +2814,22 @@ function ComposerPromptEditorTiptapInner(
         );
         return true;
       },
-      readSelectionRange: () => {
-        readSnapshot();
+      readSelectionRange: (purpose) => {
+        const { value } = readSnapshot();
+        if (purpose === "dictation" && richText && editor) {
+          const { doc, selection } = editor.state;
+          // Native Select All spans editable text, skipping Markdown prefixes and leading rules.
+          const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
+          const fullSelection =
+            selection instanceof AllSelection ||
+            (selection instanceof TextSelection &&
+              !selection.empty &&
+              selection.from === range.from &&
+              selection.to === range.to);
+          if (fullSelection) {
+            return { start: 0, end: value.length };
+          }
+        }
         return selectionRangeRef.current;
       },
       captureAttachmentInsertion: (markdownOffset) =>
@@ -2891,7 +2917,7 @@ function ComposerPromptEditorTiptapInner(
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
     }),
-    [editor, focusAt, literalText, props.draftKey, readSnapshot],
+    [editor, focusAt, literalText, props.draftKey, readSnapshot, richText],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {

@@ -200,6 +200,14 @@ export function resolveUsageLimitsAfterProbe(input: {
       : probed;
   }
   const previous = probes.get(published.windows);
+  // Bare unsupported means the account has no limits. With a message it asks for a sign-in or
+  // update that may since have happened, so a failed read replaces it.
+  if (
+    published.unavailable?.reason === "unsupported" &&
+    !published.unavailable.message &&
+    probed?.unavailable?.reason === "probeFailed"
+  )
+    return published;
   if (
     published.unavailable &&
     (published.unavailable.reason !== "probeFailed" || previous === undefined)

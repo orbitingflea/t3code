@@ -132,6 +132,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
@@ -1266,7 +1267,7 @@ function threadBackgroundWork(
       kind: task.kind,
       ...(task.description === undefined
         ? {}
-        : { description: backgroundTaskDescription(task.description) }),
+        : { description: backgroundTaskDescription(withVisibleDel(task.description)) }),
       ...(task.awaited === undefined ? {} : { awaited: task.awaited }),
       ...(task.needsUserAction === undefined ? {} : { needsUserAction: task.needsUserAction }),
       ...(task.kind === "subagent" && task.childThreadId !== undefined
@@ -1336,7 +1337,7 @@ function listItemFromShell(
   return {
     threadId: shell.id,
     projectId: shell.projectId,
-    title: shell.title,
+    title: withVisibleDel(shell.title),
     link: bareThreadLinkHref(
       { environmentId: scope.environmentId, threadId: shell.id },
       scope.client?.hostedAppUrl,
@@ -1526,11 +1527,12 @@ function threadDetail(
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
+  const title = withVisibleDel(projection.thread.title);
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
-    title: projection.thread.title,
-    link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
+    title,
+    link: threadLinkFor(scope, projection.thread.id, title),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
     status: threadStatus(shell),
@@ -1779,6 +1781,7 @@ function prepareTimelineItem(input: {
   >;
 }) {
   const { item } = input.row;
+<<<<<<< origin/main
   const view = input.view ?? "messages";
   const includeMetadata = input.includeMetadata ?? true;
   const voiceTranscripts = item.type === "user_message" ? item.voiceTranscripts : undefined;
@@ -1829,9 +1832,17 @@ function prepareTimelineItem(input: {
       : undefined;
   }
 
+=======
+  const itemText = turnItemText(item);
+  const text =
+    itemText === null
+      ? null
+      : withVisibleDel(withoutWebhookUrlToken(itemText + input.pastedTextSources));
+  const offset = textPageStart(text, input.textOffset ?? 0);
+>>>>>>> upstream/main
   const description =
     offset === 0 && item.type === "command_execution" && item.description !== undefined
-      ? withoutWebhookUrlToken(item.description)
+      ? withVisibleDel(withoutWebhookUrlToken(item.description))
       : undefined;
   const command =
     item.type === "command_execution"
@@ -1841,9 +1852,37 @@ function prepareTimelineItem(input: {
           hasOutput: item.output !== undefined,
         }
       : undefined;
+<<<<<<< origin/main
   const operation = item.type === "file_change" ? fileChangeOperation(item) : undefined;
   const { args, ...restMeta } = meta ?? {};
   const base = {
+=======
+  const title = item.title === null ? null : withVisibleDel(item.title);
+  return { input, title, text, offset, description, command };
+}
+
+function timelineItem(
+  source: ReturnType<typeof prepareTimelineItem>,
+  maxChars = source.input.maxChars,
+): OrchestratorMcpThreadTimelineItem {
+  const { input, text, offset, description, command } = source;
+  const end = textPageEnd(text, offset, maxChars);
+  const textTruncated = text !== null && text.length > end;
+  const operation =
+    input.row.item.type === "file_change" ? fileChangeOperation(input.row.item) : undefined;
+  const messageId =
+    input.row.item.type === "user_message" || input.row.item.type === "assistant_message"
+      ? input.row.item.messageId
+      : null;
+  const message =
+    messageId === null
+      ? undefined
+      : input.messagesByThreadId
+          .get(input.row.sourceThreadId)
+          ?.find((candidate) => candidate.id === messageId);
+  const descriptionEnd = textPageEnd(description ?? null, 0, maxChars);
+  return {
+>>>>>>> upstream/main
     position: input.row.position,
     visibility: input.row.visibility,
     sourceThreadId: input.row.sourceThreadId,
@@ -1857,6 +1896,7 @@ function prepareTimelineItem(input: {
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
     type: item.type,
     ...(operation === undefined ? {} : { fileOperation: operation }),
+<<<<<<< origin/main
     status: item.status,
     title: item.title,
     ...restMeta,
@@ -1884,6 +1924,10 @@ function timelineItem(
   const descriptionEnd = textPageEnd(description ?? null, 0, maxChars);
   return {
     ...base,
+=======
+    status: input.row.item.status,
+    title: source.title,
+>>>>>>> upstream/main
     ...(description === undefined
       ? {}
       : { commandDescription: description.slice(0, descriptionEnd) }),
@@ -1931,7 +1975,7 @@ function timelineItemWithin(
     const chars = longestFitting(2, input.maxChars - 1, (n) => itemBytes(withText(n)) <= maxBytes);
     return withText(Math.max(chars, 1));
   };
-  const item = longestText(input.row.item.title);
+  const item = longestText(source.title);
   const title = item.title;
   if (title === null || itemBytes(item) <= maxBytes) return item;
   // Half the budget for the title keeps `textOffset` pages of the text useful.
@@ -2324,7 +2368,7 @@ const make = Effect.gen(function* () {
   const scanWorkspace = (
     instanceId: ServerProvider["instanceId"],
     cwd: string,
-    options?: { readonly fresh?: boolean; readonly modelsOnly?: boolean },
+    options?: { readonly fresh?: boolean; readonly modelLookup?: "list" | "recheck" },
   ) =>
     projects
       .workspaceScanDirectory(cwd)
@@ -2372,7 +2416,7 @@ const make = Effect.gen(function* () {
         (error) =>
           cwd === undefined
             ? Effect.fail(error)
-            : scanWorkspace(instanceId, cwd, { modelsOnly: true }).pipe(
+            : scanWorkspace(instanceId, cwd, { modelLookup: "recheck" }).pipe(
                 Effect.flatMap((providers) =>
                   resolveTarget({ ...input, providers: withWorkspaceModels(providers, cwd) }),
                 ),
@@ -3107,7 +3151,7 @@ const make = Effect.gen(function* () {
 
   const resolveScheduledTaskBaseRef = Effect.fn(
     "OrchestratorMcpService.resolveScheduledTaskBaseRef",
-  )(function* (cwd: string) {
+  )(function* (cwd: string, startFromOrigin: boolean) {
     const remoteName = yield* gitDriver
       .resolvePrimaryRemoteName(cwd)
       .pipe(Effect.orElseSucceed(() => null));
@@ -3122,6 +3166,8 @@ const make = Effect.gen(function* () {
         : [remoteDefault, ...conventional]) {
         // Launch resolves a bare name through a local branch's upstream, or else assumes `origin`.
         if (yield* refExists(cwd, `refs/remotes/${remoteName}/${branch}`)) {
+          // Without a fetch, the remote-tracking branch can be older than the local one.
+          if (!startFromOrigin && (yield* refExists(cwd, `refs/heads/${branch}`))) return branch;
           return `${remoteName}/${branch}`;
         }
       }
@@ -3138,10 +3184,15 @@ const make = Effect.gen(function* () {
   )(function* (boundToThread: boolean, projectId: ProjectId) {
     if (boundToThread) return { type: "root" as const };
     const { workspaceRoot } = yield* requireProject(projectId);
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const startFromOrigin = resolveProjectSettings(settings, projectId).settings
+      .newWorktreesStartFromOrigin;
     return {
       type: "worktree" as const,
-      baseRef: yield* resolveScheduledTaskBaseRef(workspaceRoot),
-      startFromOrigin: true,
+      baseRef: yield* resolveScheduledTaskBaseRef(workspaceRoot, startFromOrigin),
+      startFromOrigin,
     };
   });
 
@@ -3722,7 +3773,7 @@ const make = Effect.gen(function* () {
         } else {
           yield* Effect.forEach(
             toScan,
-            (provider) => scanWorkspace(provider.instanceId, cwd, { modelsOnly: true }),
+            (provider) => scanWorkspace(provider.instanceId, cwd, { modelLookup: "list" }),
             {
               concurrency: "unbounded",
               discard: true,

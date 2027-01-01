@@ -27,7 +27,11 @@ import {
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+<<<<<<< origin/main
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+=======
+import { linkOnlyParameters } from "./advertisedJsonSchema.ts";
+>>>>>>> upstream/main
 import * as ToolFailures from "./ToolFailures.ts";
 import { assertMcpRemoteToolCallerNotSealed } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import {
@@ -527,6 +531,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <
       return yield* Effect.die(
         `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
       );
+    const linkOnly = linkOnlyParameters(tool);
     const here = handlers[name] as (
       params: object,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
@@ -546,11 +551,16 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <
           (message) => new OrchestratorMcpFailure({ code: "invalid_request", message }),
         );
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
+        // The peer trusts these from this link, so only this server's own services set them.
+        const sent =
+          linkOnly.length === 0
+            ? params
+            : Object.fromEntries(Object.entries(params).filter(([key]) => !linkOnly.includes(key)));
         const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
+          ...sent,
           environmentId,
         });
-        return forwarded === undefined ? result : yield* forwarded(params, target, result);
+        return forwarded === undefined ? result : yield* forwarded(sent, target, result);
       });
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.

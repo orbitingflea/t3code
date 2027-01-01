@@ -1,11 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { appendBranchPageCursor, summarizeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+<<<<<<< origin/main
 import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
+=======
+>>>>>>> upstream/main
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Atom from "effect/reactivity/Atom";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -32,7 +35,12 @@ import {
 } from "./threadGit.ts";
 
 const PAGE_SIZE = 100;
+<<<<<<< origin/main
 const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
+=======
+const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
+const NO_PAGES = Atom.make(summarizeBranchRefPages<unknown>([]));
+>>>>>>> upstream/main
 
 /** apps/mobile's GitBranchesSheet: a new branch, a new worktree, or an existing local branch. */
 export function GitBranchesScreen() {
@@ -61,6 +69,7 @@ export function GitBranchesScreen() {
     );
   }, [cwd, threadRef.environmentId]);
 
+<<<<<<< origin/main
   const [cursors, setCursors] = useState<ReadonlyArray<number | undefined>>([undefined]);
   const pageAtoms = useMemo(
     () =>
@@ -101,6 +110,46 @@ export function GitBranchesScreen() {
       if (results[index]?._tag === "Failure") appAtomRegistry.refresh(atom);
     }
   };
+=======
+  const targetKey = cwd === null ? null : JSON.stringify([threadRef.environmentId, cwd]);
+  const [pagination, setPagination] = useState<{
+    readonly targetKey: string | null;
+    readonly cursors: ReadonlyArray<number | undefined>;
+  }>({ targetKey, cursors: FIRST_PAGE });
+  const cursors = pagination.targetKey === targetKey ? pagination.cursors : FIRST_PAGE;
+  const pagesAtom = useMemo(
+    () =>
+      cwd === null
+        ? NO_PAGES
+        : Atom.make((get) =>
+            summarizeBranchRefPages(
+              cursors.map((cursor) =>
+                get(
+                  vcsEnvironment.listRefs({
+                    environmentId: threadRef.environmentId,
+                    input: {
+                      cwd,
+                      refKind: "local",
+                      limit: PAGE_SIZE,
+                      ...(cursor === undefined ? {} : { cursor }),
+                    },
+                  }),
+                ),
+              ),
+            ),
+          ),
+    [cursors, cwd, threadRef.environmentId],
+  );
+  const pages = useAtomValue(pagesAtom);
+  const error = pages.failed !== undefined ? formatQueryError(pages.failed.cause, m) : null;
+  const branches = useMemo(
+    () => (pages.data?.refs ?? []).filter((ref) => !ref.isRemote),
+    [pages.data],
+  );
+  const nextCursor = pages.data?.nextCursor ?? null;
+  const loading = pages.loadingInitial;
+  const loadingMore = pages.loadingMore;
+>>>>>>> upstream/main
 
   const currentBranch = resolveCheckoutBranch(
     git.status,
@@ -179,6 +228,7 @@ export function GitBranchesScreen() {
         <GroupedSection
           key="existing"
           title={m(msg("Existing branches"))}
+<<<<<<< origin/main
           {...(error !== null
             ? { problem: error }
             : loading
@@ -186,6 +236,13 @@ export function GitBranchesScreen() {
               : branches.length === 0
                 ? { footer: m(msg("No local branches found.")) }
                 : {})}
+=======
+          {...(loading
+            ? { footer: m(msg("Loading branches...")) }
+            : error !== null || branches.length === 0
+              ? { footer: error ?? m(msg("No local branches found.")) }
+              : {})}
+>>>>>>> upstream/main
         >
           {branches.map((branch) => {
             const elsewhere =
@@ -229,7 +286,18 @@ export function GitBranchesScreen() {
             label={m(msg("Load more"))}
             icon="arrow.down.circle"
             fullWidth
-            onPress={() => setCursors((current) => [...current, nextCursor])}
+            disabled={loadingMore}
+            onPress={() => {
+              if (targetKey === null) return;
+              setPagination((current) => {
+                const currentCursors =
+                  current.targetKey === targetKey ? current.cursors : FIRST_PAGE;
+                return {
+                  targetKey,
+                  cursors: appendBranchPageCursor(currentCursors, nextCursor),
+                };
+              });
+            }}
           />
         )}
       </ScrollPage>
