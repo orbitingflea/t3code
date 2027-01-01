@@ -149,7 +149,6 @@ let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let lastWriteFailed = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let retryNeeded = false;
 const reportDraftSave = createDraftSaveReporter(() => {
   void import("../ui/uikit.ts").then(({ showAlert }) =>
     showAlert(
@@ -289,7 +288,6 @@ function save() {
           }),
         )
         .then(() => {
-          retryNeeded = false;
           reportDraftSave(true);
           keepDraftFiles(Object.values(drafts));
         });
@@ -301,7 +299,6 @@ function save() {
       },
       () => {
         lastWriteFailed = true;
-        retryNeeded = true;
         reportDraftSave(false);
       },
     );
@@ -317,7 +314,7 @@ function scheduleSave() {
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
 export function flushComposerDrafts(): Promise<void> {
-  if (timer !== undefined || retryNeeded) {
+  if (timer !== undefined || lastWriteFailed) {
     clearTimeout(timer);
     timer = undefined;
     save();
@@ -327,7 +324,6 @@ export function flushComposerDrafts(): Promise<void> {
 
 /** {@linkcode flushComposerDrafts} that also retries a failed write, and rejects when it fails. */
 export async function saveComposerDrafts(): Promise<void> {
-  if (lastWriteFailed) scheduleSave();
   await flushComposerDrafts();
   if (lastWriteFailed) throw new Error("Could not save the composer drafts.");
 }

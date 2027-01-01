@@ -52,7 +52,6 @@ import {
 function cacheableServerConfig(config: ServerConfig): ServerConfig {
   const {
     lastEventLoopStall: _stall,
-    hostPressure: _pressure,
     serverTime: _serverTime,
     ...rest
   } = withoutEnvironmentThemes(config);

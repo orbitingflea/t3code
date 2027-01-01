@@ -1565,7 +1565,7 @@ export const layer: Layer.Layer<
         runs: projection.runs,
         attempts: projection.attempts,
         providerTurns: projection.providerTurns,
-        isSlashCommand: (messageId: MessageId) => commandMessageIds.has(messageId),
+        isSlashCommand: (messageId: MessageId) => deferringMessageIds.has(messageId),
       };
       let missedRuns: ReadonlySet<RunId> | undefined;
       const sessionMissedRunIds = () => (missedRuns ??= findMissedRuns(unsentRunsInput));
@@ -1603,7 +1603,7 @@ export const layer: Layer.Layer<
         }
         return resolution;
       });
-      const voiceResolution = yield* resolveVoice(!isSlashCommandMessage(rawProviderMessage));
+      const voiceResolution = yield* resolveVoice(!defersInlineContext(rawProviderMessage));
       if (voiceResolution._tag === "waiting") return { waitForVoice: voiceResolution.wait };
       if (voiceResolution._tag !== "ready") return;
       const providerMessage = voiceResolution.message;
@@ -2105,7 +2105,9 @@ export const layer: Layer.Layer<
       const session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const slashCommand = isSlashCommandMessage(providerMessage);
-      const deliversEarlierHistory = !slashCommand || session.injectHistory !== undefined;
+      const deferInline = defersInlineContext(providerMessage);
+      const deliversEarlierHistory =
+        !deferInline || (slashCommand && session.injectHistory !== undefined);
       if (slashCommand && deliversEarlierHistory && !targetSupportsNativeAudio) {
         const earlierVoice = yield* resolveVoice(true);
         if (earlierVoice._tag === "waiting") {
@@ -2398,7 +2400,6 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = handoffs;
       let resumeFellBack = false;
-      const deferInline = defersInlineContext(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||

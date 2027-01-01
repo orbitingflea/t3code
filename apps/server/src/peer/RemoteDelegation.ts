@@ -527,7 +527,8 @@ const make = Effect.gen(function* () {
     },
     sent: RemoteFollowUpRunResult,
   ): Effect.fn.Return<RemoteFollowUpRunResult, OrchestratorMcpFailure> {
-    if (scope.thread === undefined) return sent;
+    // A steer joins a run that is already some task's, or no one's.
+    if (scope.thread === undefined || sent.delivery === "steered") return sent;
     const parentThreadId = scope.thread.threadId;
     const { answeredRequestId } = request;
     const unrecorded = Effect.fnUntraced(function* (cause: unknown) {
@@ -662,7 +663,7 @@ const make = Effect.gen(function* () {
     sent: OrchestratorMcpThreadSendResult,
   ): Effect.fn.Return<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure> {
     // A steer, held send, or skipped send does not start or queue a run to track.
-    if (!("status" in sent)) return sent;
+    if (!("status" in sent) || sent.delivery === "steered") return sent;
     const record = trackRun(scope, environmentId, request, sent);
     // An answer cannot be sent again, so retry in case the parent's run ended just now.
     return yield* request.answeredRequestId === undefined

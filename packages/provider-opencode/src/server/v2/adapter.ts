@@ -2696,7 +2696,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     let activeShellPoll: object | undefined;
     let shellPollCancel: Deferred.Deferred<void> | undefined;
 
-    const pollRunningShells = (run: object, initialCancel: Deferred.Deferred<void>) =>
+    const pollRunningShells = (
+      run: object,
+      initialCancel: Deferred.Deferred<void>,
+    ): Effect.Effect<void> =>
       Effect.suspend(() => {
         let cancelSleep: Deferred.Deferred<void> | undefined = initialCancel;
         return Effect.gen(function* () {
@@ -2812,7 +2815,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       });
 
-    const syncShellPoller = Effect.suspend(() => {
+    const syncShellPoller: Effect.Effect<void> = Effect.suspend(() => {
       if (runningShells.size === 0) {
         const cancel = shellPollCancel;
         shellPollCancel = undefined;
@@ -2899,11 +2902,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const placeShell = Effect.fnUntraced(function* (id: string, shell: TrackedShell) {
       const { ended } = shell;
       delete shell.unplaced;
-      shell.running = ended === undefined;
+      yield* setShellRunning(id, shell, ended === undefined);
       // Its run may have been stopped meanwhile; naming the shell still gets the row stored.
       yield* emitShell(id, ended?.status ?? "running", ended?.exit, shell);
       if (ended === undefined) return yield* emitShellOutputDelta(id, shell.output, true);
-      shells.delete(id);
+      yield* deleteShell(id);
       shellInfo.delete(id);
       endedShells.delete(id);
       if (ended.provisional === true) rememberBounded(settledShells, id, shell);
@@ -5343,7 +5346,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       shell.turn = turn;
       shell.toolId = toolId;
       shell.tool = tool;
-      shells.set(id, shell);
+      yield* setShell(id, shell);
       if (tracked === undefined || report !== undefined) {
         const reported =
           report === undefined ? undefined : reportedShellEnd(report, shell.directory);
