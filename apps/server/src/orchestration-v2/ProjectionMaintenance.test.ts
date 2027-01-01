@@ -834,11 +834,19 @@ it.effect("a deleted thread keeps only its tombstone", () =>
         VALUES (${thread.id}, 1)
       `;
       yield* sql`
-        INSERT INTO fork_voice_duplex_updates (thread_id, recipient, kind, text)
-        VALUES (${thread.id}, 'fast', 'notes', ${`notes in ${thread.id}`})
+        INSERT INTO fork_logical_sessions (thread_id, generation, updated_at)
+        VALUES (${thread.id}, 1, ${DateTime.formatIso(now)})
       `;
       yield* sql`
-        INSERT INTO fork_voice_duplex_cursors (thread_id, recipient, message_id, through_seq)
+        INSERT INTO fork_logical_session_runners (thread_id, runner_id, role, physical_thread_id, updated_at)
+        VALUES (${thread.id}, 'fast', 'fast', ${`fast-${thread.id}`}, ${DateTime.formatIso(now)})
+      `;
+      yield* sql`
+        INSERT INTO fork_logical_session_updates (thread_id, author_runner_id, target_runner_id, kind, text)
+        VALUES (${thread.id}, 'primary', 'fast', 'notes', ${`notes in ${thread.id}`})
+      `;
+      yield* sql`
+        INSERT INTO fork_logical_session_cursors (thread_id, runner_id, message_id, through_seq)
         VALUES (${thread.id}, 'fast', ${`msg-${thread.id}`}, 0)
       `;
     }

@@ -54,6 +54,7 @@ export class SpokenCallError extends Schema.TaggedError<SpokenCallError>()("Spok
       "already_speaking",
       "unread_user_message",
       "unread_agent_speech",
+      "stale_generation",
       "user_speaking",
       "empty_text",
       "playback_error",

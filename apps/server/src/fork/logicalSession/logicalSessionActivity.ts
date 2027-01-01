@@ -1,11 +1,5 @@
-import type { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
-import {
-  VOICE_FAST_ID_PREFIX,
-  type VoiceDuplexTrack,
-  type VoiceDuplexUpdate,
-  type VoiceDuplexUpdateKind,
-} from "@t3tools/contracts/fork/voiceDuplex";
 import { LIVE_VOICE_CONTEXT_KIND } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { OrchestrationV2ConversationMessageJson } from "@t3tools/contracts/orchestrationV2";
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -15,39 +9,20 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { spokenMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as Struct from "effect/Struct";
-import * as SqlClient from "effect/sql/SqlClient";
 
-import { heardOf } from "./voiceDuplexContext.ts";
+import { heardOf } from "../voiceDuplex/voiceDuplexContext.ts";
 
 const MAX_ACTIVITY_MESSAGE_CHARS = 2_000;
 const MAX_ACTIVITY_CHARS = 8_000;
 const MAX_ACTIVITY_MESSAGES = 20;
 const MAX_ACTIVITY_FILES = 20;
 
-interface StoredUpdate {
-  readonly seq: number;
-  readonly update: VoiceDuplexUpdate;
+interface ActivityRow {
+  readonly at: string;
+  readonly payload_json: string;
 }
-
-interface UpdateRow {
-  readonly seq: number;
-  readonly kind: VoiceDuplexUpdateKind;
-  readonly text: string;
-  readonly heard: string | null;
-}
-
-const draftIdOf = (seq: number) => `draft-${seq}`;
-
-const updateFromRow = ({ seq, kind, text, heard }: UpdateRow): StoredUpdate => ({
-  seq,
-  update: {
-    kind,
-    text,
-    ...(heard === null ? {} : { heard }),
-    ...(kind === "draft" ? { draftId: draftIdOf(seq) } : {}),
-  },
-});
 
 const excerpt = (text: string) =>
   text.length <= MAX_ACTIVITY_MESSAGE_CHARS
@@ -85,168 +60,29 @@ const speechLine = (item: typeof SpeechItem.Type) => {
   return `Spoken answer${heard === undefined ? "" : ` (${heard})`}: ${excerpt(spoken.text)}`;
 };
 
-interface ActivityRow {
-  readonly at: string;
-  readonly payload_json: string;
-}
-
-export const ensureVoiceDuplexSchema = Effect.fn("VoiceDuplexStore.ensureSchema")(function* (
-  sql: SqlClient.SqlClient,
-) {
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS fork_voice_duplex_updates (
-      seq INTEGER PRIMARY KEY AUTOINCREMENT,
-      thread_id TEXT NOT NULL,
-      recipient TEXT NOT NULL,
-      kind TEXT NOT NULL,
-      text TEXT NOT NULL,
-      heard TEXT,
-      delivered INTEGER NOT NULL DEFAULT 0
-    )
-  `;
-  yield* sql`
-    CREATE INDEX IF NOT EXISTS fork_voice_duplex_updates_recipient_idx
-      ON fork_voice_duplex_updates (thread_id, recipient, delivered, seq)
-  `;
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS fork_voice_duplex_cursors (
-      thread_id TEXT NOT NULL,
-      recipient TEXT NOT NULL,
-      message_id TEXT NOT NULL,
-      through_seq INTEGER NOT NULL,
-      PRIMARY KEY (thread_id, recipient, message_id)
-    )
-  `;
-});
-
-/** What each of the two voice agents still has to be told about the other, kept across restarts. */
-export const makeVoiceDuplexStore = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-
-  const add = Effect.fn("VoiceDuplexStore.add")(function* (input: {
+/**
+ * Summarizes main-thread conversation activity after a physical runner's last user message:
+ * messages it did not hear, written and non-duplex spoken answers, and edited files.
+ */
+export const makeLogicalSessionActivity = (sql: SqlClient.SqlClient) =>
+  Effect.fn("LogicalSessionActivity.since")(function* (input: {
     readonly threadId: ThreadId;
-    readonly recipient: VoiceDuplexTrack;
-    readonly kind: VoiceDuplexUpdateKind;
-    readonly text: string;
-    readonly heard?: string | undefined;
-  }) {
-    const rows = yield* sql<UpdateRow>`
-      INSERT INTO fork_voice_duplex_updates (thread_id, recipient, kind, text, heard)
-      VALUES (${input.threadId}, ${input.recipient}, ${input.kind}, ${input.text}, ${input.heard ?? null})
-      RETURNING seq, kind, text, heard
-    `;
-    return updateFromRow(rows[0]!);
-  });
-
-  const undelivered = (threadId: ThreadId, recipient: VoiceDuplexTrack) =>
-    sql<UpdateRow>`
-      SELECT seq, kind, text, heard FROM fork_voice_duplex_updates
-      WHERE thread_id = ${threadId} AND recipient = ${recipient} AND delivered = 0
-      ORDER BY seq
-    `.pipe(Effect.map((rows) => rows.map(updateFromRow)));
-
-  const markDelivered = (updates: ReadonlyArray<StoredUpdate>) =>
-    updates.length === 0
-      ? Effect.void
-      : sql`
-          UPDATE fork_voice_duplex_updates SET delivered = 1
-          WHERE seq IN ${sql.in(updates.map(({ seq }) => seq))}
-        `.pipe(Effect.asVoid);
-
-  const recordMessageDelivery = Effect.fn("VoiceDuplexStore.recordMessageDelivery")(function* (
-    threadId: ThreadId,
-    recipient: VoiceDuplexTrack,
-    messageId: MessageId,
-    updates: ReadonlyArray<StoredUpdate>,
-  ) {
-    yield* markDelivered(updates);
-    yield* sql`
-      INSERT INTO fork_voice_duplex_cursors (thread_id, recipient, message_id, through_seq)
-      VALUES (
-        ${threadId},
-        ${recipient},
-        ${messageId},
-        COALESCE(
-          (
-            SELECT MAX(seq) FROM fork_voice_duplex_updates
-            WHERE thread_id = ${threadId}
-              AND recipient = ${recipient}
-              AND delivered > 0
-          ),
-          0
-        )
-      )
-      ON CONFLICT (thread_id, recipient, message_id) DO NOTHING
-    `.pipe(Effect.asVoid);
-  });
-
-  const unreadSpeech = Effect.fn("VoiceDuplexStore.unreadSpeech")(function* (
-    threadId: ThreadId,
-    recipient: VoiceDuplexTrack,
-    afterMessageId: MessageId,
-  ) {
-    const cursorRows = yield* sql<{ readonly through_seq: number }>`
-      SELECT through_seq FROM fork_voice_duplex_cursors
-      WHERE thread_id = ${threadId}
-        AND recipient = ${recipient}
-        AND message_id = ${afterMessageId}
-    `;
-    const throughSeq = cursorRows[0]?.through_seq;
-    const rows =
-      throughSeq === undefined
-        ? yield* sql<UpdateRow>`
-            SELECT seq, kind, text, heard FROM fork_voice_duplex_updates
-            WHERE thread_id = ${threadId}
-              AND recipient = ${recipient}
-              AND kind = 'speech'
-              AND delivered = 0
-            ORDER BY seq
-          `
-        : yield* sql<UpdateRow>`
-            SELECT seq, kind, text, heard FROM fork_voice_duplex_updates
-            WHERE thread_id = ${threadId}
-              AND recipient = ${recipient}
-              AND kind = 'speech'
-              AND (delivered = 0 OR (delivered = 1 AND seq > ${throughSeq}))
-            ORDER BY seq
-          `;
-    return rows.map(updateFromRow);
-  });
-
-  const markAcknowledged = (updates: ReadonlyArray<StoredUpdate>) =>
-    updates.length === 0
-      ? Effect.void
-      : sql`
-          UPDATE fork_voice_duplex_updates SET delivered = 2
-          WHERE seq IN ${sql.in(updates.map(({ seq }) => seq))}
-        `.pipe(Effect.asVoid);
-
-  const draftText = (threadId: ThreadId, draftId: string) =>
-    sql<{ readonly text: string }>`
-      SELECT text FROM fork_voice_duplex_updates
-      WHERE thread_id = ${threadId} AND recipient = 'fast' AND kind = 'draft'
-        AND ('draft-' || seq) = ${draftId}
-    `.pipe(Effect.map((rows) => rows[0]?.text));
-
-  const messageRun = (messageId: MessageId) =>
-    sql<{ readonly run_id: RunId | null }>`
-      SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ${messageId}
-    `.pipe(Effect.map((rows) => rows[0]?.run_id ?? undefined));
-
-  /**
-   * What happened in the chat after the fast agent's last message: what it did not hear itself,
-   * written and spoken answers, edited files.
-   */
-  const activitySince = Effect.fn("VoiceDuplexStore.activitySince")(function* (input: {
-    readonly threadId: ThreadId;
-    readonly fastThreadId: ThreadId;
+    readonly physicalThreadId: ThreadId;
     readonly messageId: MessageId;
+    readonly heardMessageIdPrefix?: string | undefined;
   }) {
     const since = (yield* sql<{ readonly created_at: string | null }>`
       SELECT MAX(created_at) AS created_at FROM orchestration_v2_projection_messages
-      WHERE thread_id = ${input.fastThreadId} AND role = 'user'
+      WHERE thread_id = ${input.physicalThreadId} AND role = 'user'
     `.pipe(NodeSqliteClient.readOnly))[0]?.created_at;
     if (since == null) return undefined;
+    const heardClause =
+      input.heardMessageIdPrefix === undefined
+        ? sql`1 = 1`
+        : sql`NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages AS heard
+            WHERE heard.message_id = ${input.heardMessageIdPrefix} || message.message_id
+          )`;
     // A transcript comes seconds after its message and leaves the message's updated_at alone.
     const messages = yield* sql<ActivityRow>`
       SELECT
@@ -282,10 +118,7 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
           OR (message.role = 'user' AND json_extract(message.payload_json, '$.createdBy') = 'user')
         )
         AND trim(replace(json_extract(message.payload_json, '$.text'), ${SPOKEN_CALL_SILENT_REPLY}, '')) <> ''
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_messages AS heard
-          WHERE heard.message_id = ${VOICE_FAST_ID_PREFIX} || message.message_id
-        )
+        AND ${heardClause}
         AND (
           run.run_id IS NULL
           OR (
@@ -300,7 +133,7 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
       ORDER BY at DESC, message.created_at DESC, message.message_id DESC
       LIMIT ${MAX_ACTIVITY_MESSAGES}
     `.pipe(NodeSqliteClient.readOnly);
-    // Speech that answers a message both agents got is among the stored updates instead.
+    // Speech that answers a message both runners got is among the stored updates instead.
     const speeches = yield* sql<ActivityRow>`
       SELECT item.updated_at AS at, item.payload_json
       FROM orchestration_v2_projection_turn_items AS item
@@ -356,18 +189,3 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
     }
     return lines.length === 0 ? undefined : lines.join("\n");
   });
-
-  return {
-    add,
-    undelivered,
-    markDelivered,
-    recordMessageDelivery,
-    unreadSpeech,
-    markAcknowledged,
-    draftText,
-    messageRun,
-    activitySince,
-  };
-});
-
-export type VoiceDuplexStore = Effect.Success<typeof makeVoiceDuplexStore>;

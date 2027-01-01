@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { LogicalRunnerId } from "@t3tools/contracts/fork/logicalSession";
 import {
   SpokenCallClientId,
   type SpokenCallInterruptReason,
@@ -56,6 +57,10 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import {
+  ensureLogicalSessionSchema,
+  makeLogicalSessionStore,
+} from "../logicalSession/LogicalSessionStore.ts";
 import * as SpokenCallService from "../spokenCall/SpokenCallService.ts";
 import { voiceProvidersLayer } from "../voiceTranscription/testFixture.ts";
 import * as VoiceDuplexService from "./VoiceDuplexService.ts";
@@ -1224,6 +1229,177 @@ describe("VoiceDuplexService", () => {
         yield* fast;
         expect(yield* Queue.take(world.toCopy)).toMatchObject({ type: "thread.fork" });
       }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+  });
+
+  describe("logical session coordination", () => {
+    const textVoice = voiceContext({ replyMode: "text", fastAgent: true });
+
+    it.effect("coordinates speech across N attached runners via shared broadcast offsets", () =>
+      Effect.gen(function* () {
+        const duplex = yield* VoiceDuplexService.VoiceDuplexService;
+        const store = yield* makeLogicalSessionStore;
+        const { send, fast } = yield* conversation;
+        const workerRunnerId = LogicalRunnerId.make("worker-1");
+        const workerThreadId = ThreadId.make("thread:worker-1");
+
+        yield* send(QUESTION, textVoice);
+        yield* fast;
+        yield* store.activateRunner({
+          threadId: THREAD,
+          runnerId: workerRunnerId,
+          role: "worker",
+          physicalThreadId: workerThreadId,
+        });
+
+        yield* duplex.speak({
+          callerThreadId: FAST,
+          text: "Looking into that now.",
+          afterMessageId: QUESTION,
+        });
+
+        const blocked = yield* duplex
+          .speak({
+            callerThreadId: workerThreadId,
+            text: "Worker reply.",
+            afterMessageId: QUESTION,
+          })
+          .pipe(Effect.flip);
+        expect(blocked.code).toBe("unread_agent_speech");
+        expect(blocked.message).toContain("Looking into that now.");
+
+        const workerSaid = yield* duplex.speak({
+          callerThreadId: workerThreadId,
+          text: "Worker reply.",
+          afterMessageId: QUESTION,
+        });
+        expect(workerSaid.spokenMessage.text).toBe("Worker reply.");
+
+        const nextVoice = yield* send(MessageId.make("question-2"), textVoice);
+        expect(nextVoice?.duplex?.updates).toEqual(
+          expect.arrayContaining([expect.objectContaining({ text: "Worker reply." })]),
+        );
+        const fastNext = yield* fast;
+        expect(extractLiveVoiceContext(fastNext.context)?.duplex?.updates).toEqual(
+          expect.arrayContaining([expect.objectContaining({ text: "Worker reply." })]),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect("fences stale runners with stale_generation after a generation bump", () =>
+      Effect.gen(function* () {
+        const duplex = yield* VoiceDuplexService.VoiceDuplexService;
+        const store = yield* makeLogicalSessionStore;
+        const { send, fast } = yield* conversation;
+
+        yield* send(QUESTION, textVoice);
+        yield* fast;
+        expect((yield* store.getState(THREAD)).generation).toBe(1);
+
+        yield* store.bumpGeneration(THREAD, "stopped");
+        const state = yield* store.getState(THREAD);
+        expect(state.generation).toBe(2);
+        expect(state.runners.every((runner) => runner.status === "stopped")).toBe(true);
+
+        const blocked = yield* duplex
+          .speak({
+            callerThreadId: FAST,
+            text: "Late ghost reply.",
+            afterMessageId: QUESTION,
+          })
+          .pipe(Effect.flip);
+        expect(blocked.code).toBe("stale_generation");
+
+        yield* store.activateRunner({
+          threadId: THREAD,
+          runnerId: LogicalRunnerId.make("fast"),
+          role: "fast",
+          physicalThreadId: FAST,
+        });
+        const allowed = yield* duplex.speak({
+          callerThreadId: FAST,
+          text: "Fresh generation reply.",
+          afterMessageId: QUESTION,
+        });
+        expect(allowed.spokenMessage.text).toBe("Fresh generation reply.");
+      }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect(
+      "migrates legacy voice duplex tables and preserves broadcasts arriving during message delivery",
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const store = yield* makeLogicalSessionStore;
+          const legacyThread = ThreadId.make("thread-legacy");
+
+          yield* sql`
+            CREATE TABLE fork_voice_duplex_updates (
+              seq INTEGER PRIMARY KEY AUTOINCREMENT,
+              thread_id TEXT NOT NULL,
+              recipient TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              text TEXT NOT NULL,
+              heard TEXT,
+              delivered INTEGER NOT NULL DEFAULT 0
+            )
+          `;
+          yield* sql`
+            CREATE TABLE fork_voice_duplex_cursors (
+              thread_id TEXT NOT NULL,
+              recipient TEXT NOT NULL,
+              message_id TEXT NOT NULL,
+              through_seq INTEGER NOT NULL,
+              PRIMARY KEY (thread_id, recipient, message_id)
+            )
+          `;
+          yield* sql`
+            INSERT INTO fork_voice_duplex_updates (seq, thread_id, recipient, kind, text, delivered)
+            VALUES
+              (1, ${legacyThread}, 'slow', 'speech', 'Fast spoke before restart.', 0),
+              (2, ${legacyThread}, 'fast', 'draft', 'Draft before restart.', 0)
+          `;
+          yield* sql`
+            INSERT INTO fork_voice_duplex_cursors (thread_id, recipient, message_id, through_seq)
+            VALUES (${legacyThread}, 'slow', 'old-msg', 0)
+          `;
+
+          yield* ensureLogicalSessionSchema(sql);
+
+          const slowPending = yield* store.undelivered(
+            legacyThread,
+            LogicalRunnerId.make("primary"),
+          );
+          expect(slowPending.updates.map(({ update }) => update)).toEqual([
+            { kind: "speech", text: "Fast spoke before restart." },
+          ]);
+          expect(
+            yield* store.draftText(legacyThread, LogicalRunnerId.make("fast"), "draft-2"),
+          ).toBe("Draft before restart.");
+
+          // A broadcast arriving after reading undelivered must stay unread for the message.
+          const primaryId = LogicalRunnerId.make("primary");
+          const fastId = LogicalRunnerId.make("fast");
+          const snap = yield* store.undelivered(legacyThread, primaryId);
+          yield* store.recordSpeech({
+            threadId: legacyThread,
+            authorRunnerId: fastId,
+            text: "Arrived mid-delivery.",
+          });
+          yield* store.recordMessageDelivery({
+            threadId: legacyThread,
+            runnerId: primaryId,
+            messageId: MessageId.make("mid-msg"),
+            updates: snap.updates,
+            snapshotSeq: snap.throughSeq,
+          });
+          const unread = yield* store.unreadSpeech(
+            legacyThread,
+            primaryId,
+            MessageId.make("mid-msg"),
+          );
+          expect(unread.map(({ update }) => update.text)).toEqual(["Arrived mid-delivery."]);
+        }).pipe(Effect.scoped, Effect.provide(layer())),
     );
   });
 });
