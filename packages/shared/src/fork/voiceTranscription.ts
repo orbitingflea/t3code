@@ -593,6 +593,19 @@ export function splitVoiceMessageSegments(input: {
   return segments;
 }
 
+/** Whether nothing was sent with the recordings. The composer's chips for them count as nothing. */
+export function isVoiceOnlyMessage(
+  input: Parameters<typeof splitVoiceMessageSegments>[0],
+): boolean {
+  return (
+    input.attachments.length > 0 &&
+    input.attachments.every(({ id }) => input.voiceTranscripts?.[id] !== undefined) &&
+    splitVoiceMessageSegments(input).every(
+      (segment) => segment.type === "voice" || segment.text.trim().length === 0,
+    )
+  );
+}
+
 function voiceEntryText(
   entry: Pick<VoiceMessageTranscriptEntry, "status" | "transcript">,
   mode: "display" | "completed-only",
