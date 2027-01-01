@@ -35,7 +35,8 @@ export function spokenCallMessageMarkdown(spokenMessage: {
   const heard = text.slice(0, cutoffCharIndex);
   const unheard = text.slice(cutoffCharIndex);
   const before = /\s$/.test(heard) ? "" : " ";
-  const after = unheard.length === 0 || /^\s/.test(unheard) ? "" : " ";
+  // A space before closing emphasis, as in `**完成。**`, would leave the asterisks as text.
+  const after = unheard.length === 0 || /^[\s*_~]/.test(unheard) ? "" : " ";
   return `${heard}${before}${CUTOFF_MARKER}${after}${unheard}`;
 }
 

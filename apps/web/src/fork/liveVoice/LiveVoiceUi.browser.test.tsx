@@ -1188,10 +1188,10 @@ describe("Live voice UI", () => {
             createdAt: "2026-12-24T00:00:01.000Z",
             spokenMessage: {
               status: "interrupted",
-              text: "- **First sentence. Second sentence.**\n- Third [title](t3-thread://v2/env-spoken/thread-other)",
+              text: "- **第一句。**\n- Third [title](t3-thread://v2/env-spoken/thread-other)",
               heardCount: 1,
               totalSentences: 3,
-              cutoffCharIndex: 19,
+              cutoffCharIndex: 8,
               interruptReason: "barge_in",
             },
           }}
@@ -1221,9 +1221,7 @@ describe("Live voice UI", () => {
     expect(completed?.querySelector("strong")?.textContent).toBe("All done.");
     expect(completed?.textContent).not.toContain("[Stopped here]");
     expect(interrupted?.querySelectorAll("li")).toHaveLength(2);
-    expect(interrupted?.querySelector("strong")?.textContent).toBe(
-      "First sentence. [Stopped here] Second sentence.",
-    );
+    expect(interrupted?.querySelector("strong")?.textContent).toBe("第一句。 [Stopped here]");
     expect(interrupted?.querySelectorAll("li")[1]?.textContent).toBe("Third title");
     expect(unheard?.querySelector("p")?.textContent).toBe("[Stopped here]");
     expect(unheard?.querySelector("ol > li")?.textContent).toBe("Never heard");

@@ -38,7 +38,6 @@ export function SpokenMessageTimelineRow({
         skills={ctx.skills}
         headingLevelOffset={MESSAGE_HEADING_LEVEL}
         onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-        onRunShellCommand={ctx.onRunShellCommand}
         onImageExpand={ctx.onImageExpand}
       />
     </div>
