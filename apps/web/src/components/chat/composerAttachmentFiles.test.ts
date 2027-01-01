@@ -1,4 +1,9 @@
 import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
@@ -142,30 +147,42 @@ describe("composer attachment files", () => {
   });
 
   it("raises the upload limit on public hosts when the server advertises directUpload", () => {
-    const config = (directUpload?: true) =>
-      ({
-        environment: {
-          capabilities: {
-            fileAttachments: {
-              maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-              ...(directUpload ? { directUpload } : {}),
-            },
+    const environmentId = EnvironmentId.make("env-1");
+    const config = (directUpload?: true) => ({
+      environment: {
+        capabilities: {
+          fileAttachments: {
+            maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+            ...(directUpload ? { directUpload } : {}),
           },
         },
-      }) as never;
+      },
+    });
 
     const primary = {
-      target: { _tag: "PrimaryConnectionTarget" },
+      target: new PrimaryConnectionTarget({
+        environmentId,
+        label: "Primary",
+        httpBaseUrl: "https://t3.example.com/",
+        wsBaseUrl: "wss://t3.example.com/ws",
+      }),
       httpBaseUrl: "https://t3.example.com/",
-    } as never;
+    };
     const bearer = {
-      target: { _tag: "BearerConnectionTarget" },
+      target: new BearerConnectionTarget({
+        environmentId,
+        label: "Remote",
+        connectionId: "conn-1",
+      }),
       httpBaseUrl: "https://dev.example.com/",
-    } as never;
+    };
     const relay = {
-      target: { _tag: "RelayConnectionTarget" },
+      target: new RelayConnectionTarget({
+        environmentId,
+        label: "Relay",
+      }),
       httpBaseUrl: "https://relay.example.com/",
-    } as never;
+    };
 
     expect(environmentFileUploadLimit(config(), primary)).toEqual({
       maxFileAttachmentBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,

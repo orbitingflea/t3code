@@ -28,18 +28,14 @@ export const resolveDirectFileAttachmentCapabilities = Effect.fn(
 )(function* (
   request: HttpServerRequest.HttpServerRequest,
 ): Effect.fn.Return<ExecutionEnvironmentCapabilities["fileAttachments"]> {
-  if (isDirectRouteRequest(request)) {
-    return {
-      maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-      ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
-    };
-  }
   const env = yield* HostProcess.Environment;
-  if (!isOptedInPublicDirectUpload(request, env)) {
+  const allowPublicDirect = isOptedInPublicDirectUpload(request, env);
+  if (!isDirectRouteRequest(request) && !allowPublicDirect) {
     return undefined;
   }
   return {
     maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-    directUpload: true as const,
+    ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
+    ...(allowPublicDirect ? { directUpload: true as const } : {}),
   };
 });
