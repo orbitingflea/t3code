@@ -46,7 +46,7 @@ function sanitizeForkServerSettings(settings: ServerSettingsValue): ServerSettin
   };
 }
 
-export function wrapForkDisabledUpstreamSettings(
+function wrapForkDisabledUpstreamSettings(
   service: ServerSettings.ServerSettingsService["Service"],
 ): ServerSettings.ServerSettingsService["Service"] {
   return {

@@ -127,10 +127,15 @@
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
       ],
+      "ignore": ["src/components/settings/MobileAppSettingsRow.tsx"],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
-      "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      "ignoreIssues": {
+        "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"],
+        "src/components/settings/TelemetrySettings.tsx": ["exports"],
+        "src/state/wrappedNotice.ts": ["exports"],
+      },
     },
     "apps/docs": {
       // The blume CLI loads its config and component overrides by file name.
@@ -163,6 +168,7 @@
         "@expo-google-fonts/dm-sans",
         "@t3tools/mobile-review-diff-native",
         "@t3tools/mobile-terminal-native",
+        "expo-store-review",
       ],
     },
     "apps/mobile/modules/t3-highlights": {
@@ -201,6 +207,10 @@
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
+    },
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      "ignoreIssues": { "src/appStore.ts": ["exports"] },
     },
     "packages/shared": {
       "includeEntryExports": true,
