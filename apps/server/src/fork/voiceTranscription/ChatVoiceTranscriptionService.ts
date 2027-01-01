@@ -19,6 +19,7 @@ import type {
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
+import { liveVoiceSelectionsOf } from "@t3tools/shared/fork/liveVoiceSelections";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   hasPendingVoiceTranscripts,
@@ -79,7 +80,12 @@ const sharedOutcome = (
   entry: VoiceMessageTranscriptEntry | undefined,
 ): VoiceMessageTranscriptApplyOutcome | undefined => {
   if (entry?.status === "completed" && entry.transcript !== undefined) {
-    return { status: "completed", transcript: entry.transcript };
+    const { transcript, selectionOffsets } = entry;
+    return {
+      status: "completed",
+      transcript,
+      ...(selectionOffsets === undefined ? {} : { selectionOffsets }),
+    };
   }
   return entry?.status === "failed" ? { status: "failed", error: entry.error ?? "" } : undefined;
 };
@@ -186,6 +192,7 @@ const make = Effect.gen(function* () {
               edge: "before",
             }).pipe(Effect.catch(withoutContext));
 
+      const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(message.context));
       const outcome: VoiceMessageTranscriptApplyOutcome =
         sharedOutcome(parentEntry) ??
         // A recording sent again, as to a fast voice agent's new session, is not heard again.
@@ -195,6 +202,13 @@ const make = Effect.gen(function* () {
         (yield* transcriber.transcribeAttachment({
           attachment,
           prompt: buildVoiceTranscriptionPrompt(context),
+          selections:
+            selections.length === 0
+              ? undefined
+              : {
+                  timesMs: selections.map(({ atMs }) => atMs),
+                  timedPrompt: buildVoiceTranscriptionPrompt(context, { timed: true }),
+                },
           logContext: { threadId, messageId: message.id, attachmentId },
           projectId: projection.value.thread.projectId,
           isWanted: isWanted(threadId, message),

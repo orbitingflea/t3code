@@ -6,6 +6,7 @@ import {
   CommandId,
   IsoDateTime,
   MessageId,
+  NonNegativeInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -19,9 +20,13 @@ export const VOICE_TRANSCRIPTION_FAILED_ERROR_CODE = "t3_voice_transcription_fai
 export const VoiceMessageTranscriptStatus = Schema.Literals(["pending", "completed", "failed"]);
 export type VoiceMessageTranscriptStatus = typeof VoiceMessageTranscriptStatus.Type;
 
+/** For each on-screen selection of a live voice message, its position in the transcript. */
+const selectionOffsets = Schema.optionalKey(Schema.Array(NonNegativeInt));
+
 export const VoiceMessageTranscriptEntry = Schema.Struct({
   status: VoiceMessageTranscriptStatus,
   transcript: Schema.optional(TrimmedNonEmptyString),
+  selectionOffsets,
   error: Schema.optional(Schema.String),
   updatedAt: IsoDateTime,
 });
@@ -37,6 +42,7 @@ export const VoiceMessageTranscriptApplyOutcome = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("completed"),
     transcript: TrimmedNonEmptyString,
+    selectionOffsets,
   }),
   Schema.Struct({
     status: Schema.Literal("failed"),

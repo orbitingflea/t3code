@@ -44,6 +44,7 @@ import {
   type SpeechUpload,
 } from "../speech.ts";
 import { extractLiveVoiceContext } from "./liveVoicePrompt.ts";
+import { insertSelectionMarks, liveVoiceSelectionsOf } from "./liveVoiceSelections.ts";
 
 export interface ChatVoiceMessage {
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -691,6 +692,8 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
   readonly voiceTranscripts: VoiceMessageTranscripts;
+  /** "numbered" only for a message whose prompt also lists its selections. */
+  readonly selectionMarks?: "numbered" | "excerpt";
 }): {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -715,13 +718,18 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
       ? undefined
       : { ...input.context, records: remainingRecords };
 
+  const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(input.context));
   const voiceTranscripts: VoiceMessageTranscripts = Object.fromEntries(
-    Object.entries(input.voiceTranscripts).map(([id, entry]) => [
-      id,
-      entry.transcript === undefined
-        ? entry
-        : { ...entry, transcript: disarmSlashCommands(entry.transcript) },
-    ]),
+    Object.entries(input.voiceTranscripts).map(([id, entry]) => {
+      if (entry.transcript === undefined) return [id, entry];
+      const marked = insertSelectionMarks({
+        transcript: entry.transcript,
+        offsets: entry.selectionOffsets,
+        selections,
+        style: input.selectionMarks ?? "excerpt",
+      });
+      return [id, { ...entry, transcript: disarmSlashCommands(marked) }];
+    }),
   );
 
   if (parseTreeChatVoiceNodeId(input.messageId) !== null) {

@@ -359,3 +359,47 @@ it.effect("skips silent M4A recordings and sends audible or undecodable ones", (
     ),
   );
 });
+
+it.effect("places selections by phrase times, and asks plainly when the reply has none", () => {
+  const prompts: Array<string> = [];
+  const replies = [
+    '```json\n[[0, "把这个函数"], [1.0, "改成那个 name"], [1.5, "please"]]\n```',
+    "No times here",
+    "one two three four",
+    "one two three four",
+  ];
+  const account = {
+    instanceId: antigravityInstanceId,
+    transcribeVoice: ({ prompt }: VoiceTranscriptionInput) => {
+      prompts.push(prompt);
+      return Effect.succeed(replies[prompts.length - 1]!);
+    },
+  };
+  const selected = {
+    ...recording,
+    audioBytes: encodeSpeechWav(new Float32Array(32_000).fill(0.1)),
+    selections: { timesMs: [-500, 1_000, 1_999], timedPrompt: "With times." },
+  };
+  return Effect.gen(function* () {
+    const { transcribeAudio } = yield* makeVoiceTranscriber;
+    assert.deepStrictEqual(yield* transcribeAudio(selected), {
+      status: "completed",
+      transcript: "把这个函数改成那个 name please",
+      selectionOffsets: [0, 5, 21],
+    });
+    assert.deepStrictEqual(yield* transcribeAudio(selected), {
+      status: "completed",
+      transcript: "one two three four",
+      selectionOffsets: [0, 9, 18],
+    });
+    // Nothing falls inside the recording, so the model is not asked for times.
+    assert.deepStrictEqual(
+      yield* transcribeAudio({
+        ...selected,
+        selections: { ...selected.selections, timesMs: [-500, 2_000] },
+      }),
+      { status: "completed", transcript: "one two three four", selectionOffsets: [0, 18] },
+    );
+    assert.deepStrictEqual(prompts, ["With times.", "With times.", "Transcribe.", "Transcribe."]);
+  }).pipe(Effect.provide(Layer.mergeAll(layerConfig, voiceProvidersLayer([account]))));
+});

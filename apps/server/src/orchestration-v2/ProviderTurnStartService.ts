@@ -71,6 +71,7 @@ import {
   prepareVoiceMessageForStart,
   withoutChatVoiceAttachments,
 } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
+import * as VoiceSelectionCutter from "../fork/voiceTranscription/VoiceSelectionCutter.ts";
 import { findHandedOverRuns, findMissedRuns } from "../fork/voiceTranscription/unsentRuns.ts";
 import * as ServerConfig from "../config.ts";
 import {
@@ -603,6 +604,7 @@ export const layer: Layer.Layer<
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const selectionCutter = yield* Effect.serviceOption(VoiceSelectionCutter.VoiceSelectionCutter);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1591,6 +1593,7 @@ export const layer: Layer.Layer<
           projectionStore,
           isActive: isStartingAttemptActive,
           expired: expiredVoice,
+          selectionCutter,
         });
         if (resolution._tag === "failed") {
           yield* settleStartFailure({
@@ -2435,7 +2438,12 @@ export const layer: Layer.Layer<
           (promptMessage.attachments.length === 0 &&
             isSlashCommandMessage({ role: "user", text: promptMessage.text }))
           ? projectedText
-          : appendLiveVoicePromptContext(projectedText, promptMessage.context, promptMessage.id),
+          : appendLiveVoicePromptContext(
+              projectedText,
+              promptMessage.context,
+              promptMessage.id,
+              voiceResolution.audioPieces,
+            ),
       );
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const request =
@@ -4220,7 +4228,10 @@ export const layer: Layer.Layer<
               ? []
               : pendingAttachments(retryHandoff).filter(
                   (missed) =>
-                    !turnInput.message.attachments.some((current) => current.id === missed.id),
+                    // The recording itself, when its pieces are sent in its place.
+                    ![...rawProviderMessage.attachments, ...turnInput.message.attachments].some(
+                      (current) => current.id === missed.id,
+                    ),
                 );
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;

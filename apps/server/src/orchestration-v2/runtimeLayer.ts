@@ -74,6 +74,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as AntigravityAccountSwitchRecoveryWorker from "../fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecoveryWorker.ts";
 import * as VoiceFastRuntimePolicy from "../fork/voiceDuplex/voiceFastRuntimePolicy.ts";
+import * as VoiceSelectionCutter from "../fork/voiceTranscription/VoiceSelectionCutter.ts";
 import * as TransientFailureRecoveryWorker from "../fork/transientFailureRecovery/TransientFailureRecoveryWorker.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -201,6 +202,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       ProjectStore.layer,
       layerProviderSessionManagerProvided,
       layerProviderAuthServiceProvided,
+      VoiceSelectionCutter.layer,
       layerRunExecutionServiceProvided,
       TurnItemPositionStore.layer,
     ),
@@ -209,7 +211,12 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
 
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerEventSink, McpAppModelContext.layer, layerProviderSessionManagerProvided),
+    Layer.mergeAll(
+      layerEventSink,
+      McpAppModelContext.layer,
+      layerProviderSessionManagerProvided,
+      VoiceSelectionCutter.layer,
+    ),
   ),
 );
 const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(

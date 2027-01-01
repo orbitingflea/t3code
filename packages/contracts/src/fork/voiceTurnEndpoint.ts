@@ -10,6 +10,7 @@ export const VOICE_VAD_MODEL_HTTP_PATH = "/api/fork/voice/vad-model" as const;
 
 export const LIVE_VOICE_CONTEXT_KIND = "fork-live-voice" as const;
 export const LIVE_VOICE_MAX_SELECTED_TEXT_CHARS = 2_000 as const;
+export const LIVE_VOICE_MAX_SELECTIONS = 20 as const;
 
 export const LiveVoiceChunkRole = Schema.Literals(["preliminary", "final"]);
 export type LiveVoiceChunkRole = typeof LiveVoiceChunkRole.Type;
@@ -18,14 +19,31 @@ export type LiveVoiceChunkRole = typeof LiveVoiceChunkRole.Type;
 export const LiveVoiceReplyMode = Schema.Literals(["text", "spoken"]);
 export type LiveVoiceReplyMode = typeof LiveVoiceReplyMode.Type;
 
+const LiveVoiceSelectedText = Schema.String.check(
+  Schema.isMaxLength(LIVE_VOICE_MAX_SELECTED_TEXT_CHARS),
+);
+
+/** Something the user selected on screen around or while speaking. */
+export const LiveVoiceSelection = Schema.Struct({
+  /** From the start of this message's recording; zero or less is before it. */
+  atMs: Schema.Int,
+  text: LiveVoiceSelectedText,
+  /** An earlier message already carried it in full and it is still selected; `text` is an excerpt. */
+  held: Schema.optionalKey(Schema.Literal(true)),
+});
+export type LiveVoiceSelection = typeof LiveVoiceSelection.Type;
+
 export const LiveVoiceContextPayload = Schema.Struct({
   /** Absent means "text". */
   replyMode: Schema.optionalKey(LiveVoiceReplyMode),
   /** Whether the user chose the fast voice agent for this live-voice message. */
   fastAgent: Schema.optionalKey(Schema.Boolean),
-  selectedText: Schema.optionalKey(
-    Schema.String.check(Schema.isMaxLength(LIVE_VOICE_MAX_SELECTED_TEXT_CHARS)),
+  /** In the order they were made. */
+  selections: Schema.optionalKey(
+    Schema.Array(LiveVoiceSelection).check(Schema.isMaxLength(LIVE_VOICE_MAX_SELECTIONS)),
   ),
+  /** What older clients send instead: the one text selected when the recording ended. */
+  selectedText: Schema.optionalKey(LiveVoiceSelectedText),
   chunkRole: Schema.optionalKey(LiveVoiceChunkRole),
   utteranceId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/))),
   /** Messages carrying the earlier parts of the same utterance, in spoken order. */

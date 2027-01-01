@@ -1,4 +1,4 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import {
@@ -10,7 +10,6 @@ import { createSpokenCallBridge } from "@t3tools/client-runtime/fork/spoken-call
 import { SpokenCallPlaybackController } from "@t3tools/client-runtime/fork/spoken-call-playback";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { normalizeLiveVoiceSelectedText } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 
@@ -35,10 +34,6 @@ import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
 import { prepareBrowserPcmStream } from "../../speech/browserPcmCapture";
 import { readAloudController } from "../../speech/readAloud";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
-import {
-  getPresentedVoiceOwnerWindow,
-  isVoiceOwnerPresented,
-} from "../../speech/voiceInputSession";
 import { readThreadShell } from "../../state/entities";
 import { readPreparedConnection } from "../../state/session";
 import {
@@ -51,6 +46,7 @@ import { readServerDefaultSpeechSynthesis } from "../speechSynthesis/useEffectiv
 import { claimVoiceMicrophone } from "../voiceMicrophone";
 import { createBrowserSpokenCallPlaybackDeps } from "./browserSpokenCallPlayback";
 import type { LiveVoiceTarget } from "./liveVoiceSession";
+import { observeScreenSelection } from "./screenSelection";
 import { createSileroVadClient } from "./sileroVadClient";
 
 // "all" also cancels other apps' sound. Windows 10 and other browsers treat it as true.
@@ -70,58 +66,6 @@ const connectSpokenCallBridge = createSpokenCallBridge({
 function errorText(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.trim().length > 0) return error.message;
   return fallback;
-}
-
-function isEditableSelectionNode(node: Node | null): boolean {
-  const element = node && node.nodeType === 1 ? (node as Element) : (node?.parentElement ?? null);
-  if (!element) return false;
-  if (element.closest("textarea, input") !== null) return true;
-  if ((element as HTMLElement).isContentEditable === true) return true;
-  const editable = element.closest("[contenteditable]");
-  if (!editable) return false;
-  const value = editable.getAttribute("contenteditable")?.toLowerCase();
-  return value === "" || value === "true" || value === "plaintext-only";
-}
-
-function resolveLiveVoicePresentationOwnerKey(
-  target: LiveVoiceTarget,
-  draft: { readonly environmentId: EnvironmentId } | null,
-): string | null {
-  if (typeof target.draftTarget !== "string") return target.ownerKey;
-  if (draft !== null) {
-    return draft.environmentId === target.environmentId ? target.ownerKey : null;
-  }
-  return scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId));
-}
-
-function resolvePresentedWindow(ownerOrTarget: string | LiveVoiceTarget): Window | null {
-  const ownerKey =
-    typeof ownerOrTarget === "string"
-      ? ownerOrTarget
-      : resolveLiveVoicePresentationOwnerKey(
-          ownerOrTarget,
-          typeof ownerOrTarget.draftTarget === "string"
-            ? useComposerDraftStore.getState().getDraftThread(ownerOrTarget.draftTarget)
-            : null,
-        );
-  if (!ownerKey || !isVoiceOwnerPresented(ownerKey)) return null;
-  return getPresentedVoiceOwnerWindow(ownerKey) ?? (typeof window === "undefined" ? null : window);
-}
-
-export function readBoundThreadSelectedText(
-  ownerOrTarget: string | LiveVoiceTarget,
-): string | undefined {
-  const ownerWindow = resolvePresentedWindow(ownerOrTarget);
-  if (!ownerWindow) return undefined;
-  const selection = ownerWindow.getSelection();
-  if (!selection || selection.isCollapsed) return undefined;
-  if (
-    isEditableSelectionNode(selection.anchorNode) ||
-    isEditableSelectionNode(selection.focusNode)
-  ) {
-    return undefined;
-  }
-  return normalizeLiveVoiceSelectedText(selection.toString());
 }
 
 function attachLiveVoiceWavToDraft(target: LiveVoiceTarget, wav: Uint8Array<ArrayBuffer>): void {
@@ -221,7 +165,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
       target,
       messageId,
       wav,
-      selectedText,
+      selections,
       replyMode,
       fastAgent,
       chunkRole,
@@ -317,7 +261,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
                   hasAudio: wav !== null,
                   replyMode,
                   fastAgent,
-                  selectedText,
+                  selections,
                   chunkRole,
                   utteranceId,
                   precedingMessageIds,
@@ -348,7 +292,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
       }
     },
     attachUtteranceToDraft: attachLiveVoiceWavToDraft,
-    readSelectedText: (ownerKey, target) => readBoundThreadSelectedText(target ?? ownerKey),
+    observeSelection: observeScreenSelection,
     claimMicrophone: claimVoiceMicrophone,
     notifyError: (message) => {
       toastManager.add({ type: "error", title: "Live voice", description: message });

@@ -29,6 +29,7 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { findLaunchHookNoAvailableAccountError } from "../launchHook/launchHook.ts";
 import { readPcm16Wav } from "../pcm16Wav.ts";
+import { placeByShare, readTimedTranscript, selectionFallsInside } from "./timedTranscript.ts";
 import { makeVoiceCompressor, toVoiceUpload } from "../voiceCompression/voiceCompression.ts";
 
 const MAX_ERROR_MESSAGE_CHARS = 300;
@@ -106,6 +107,10 @@ function summarizeVoiceTranscriptionError(detail: string): string {
 
 interface VoiceTranscriptionRequest {
   readonly prompt: string;
+  /** What the user selected while speaking, so the transcript also tells where each one falls. */
+  readonly selections?:
+    | { readonly timesMs: ReadonlyArray<number>; readonly timedPrompt: string }
+    | undefined;
   readonly projectId: ProjectId | null;
   readonly logContext: Readonly<Record<string, unknown>>;
   /** Read before each retry, so a recording nobody waits for stops using the model. */
@@ -175,28 +180,49 @@ export const makeVoiceTranscriber = Effect.gen(function* () {
 
   const transcribeAudio: VoiceTranscriber["transcribeAudio"] = Effect.fn(
     "voiceTranscription.transcribeAudio",
-  )(function* ({ audioBytes, mimeType, prompt, projectId, logContext, isWanted }) {
+  )(function* ({ audioBytes, mimeType, prompt, selections, projectId, logContext, isWanted }) {
     const wav = readPcm16Wav(audioBytes);
     const s16le = wav.ok
       ? Option.some(wav.s16le)
       : yield* decodeVoice(audioBytes, MAX_SILENCE_CHECK_PCM_BYTES);
+    const samplesPerSecond = wav.ok ? wav.sampleRate * wav.channels : 16_000;
+    const placed =
+      selections !== undefined && Option.isSome(s16le)
+        ? { ...selections, durationMs: (s16le.value.byteLength / 2 / samplesPerSecond) * 1000 }
+        : undefined;
+    const completed = (transcript: string) => ({
+      status: "completed" as const,
+      ...(placed === undefined
+        ? { transcript }
+        : placeByShare(transcript, placed.timesMs, placed.durationMs)),
+    });
     if (Option.isSome(s16le) && isSilentVoiceSamples({ s16le: s16le.value })) {
-      return { status: "completed" as const, transcript: NO_VOICE_DETECTED_TRANSCRIPT };
+      return completed(NO_VOICE_DETECTED_TRANSCRIPT);
     }
     const upload = wav.ok
       ? toVoiceUpload(audioBytes, yield* compress(audioBytes))
       : { audioBytes, mimeType };
-    const transcribe = resolveTranscriber(projectId).pipe(
-      Effect.flatMap(({ transcribeVoice, model, thoughtLevel }) =>
-        transcribeVoice({ ...upload, prompt, model, thoughtLevel }),
-      ),
-      Effect.catchCause((cause) => Effect.fail(toStepError(cause))),
-    );
+    const transcribe = (requestPrompt: string) =>
+      resolveTranscriber(projectId).pipe(
+        Effect.flatMap(({ transcribeVoice, model, thoughtLevel }) =>
+          transcribeVoice({ ...upload, prompt: requestPrompt, model, thoughtLevel }),
+        ),
+        Effect.catchCause((cause) => Effect.fail(toStepError(cause))),
+      );
+    let timed =
+      placed !== undefined && selectionFallsInside(placed.timesMs, placed.durationMs)
+        ? placed
+        : undefined;
     for (let attempt = 1; ; attempt += 1) {
-      const result = yield* Effect.result(transcribe);
-      if (Result.isSuccess(result)) {
-        return { status: "completed" as const, transcript: result.success };
+      let result = yield* Effect.result(transcribe(timed?.timedPrompt ?? prompt));
+      if (Result.isSuccess(result) && timed !== undefined) {
+        const read = readTimedTranscript(result.success, timed.timesMs, timed.durationMs);
+        if (Option.isSome(read)) return { status: "completed" as const, ...read.value };
+        yield* Effect.logWarning("Voice transcript came back without phrase times", logContext);
+        timed = undefined;
+        result = yield* Effect.result(transcribe(prompt));
       }
+      if (Result.isSuccess(result)) return completed(result.success);
       const { detail, retryAfter, cause } = result.failure;
       if (retryAfter === undefined || attempt > VOICE_TRANSCRIPTION_MAX_RETRIES) {
         return yield* failed(logContext, detail, cause);

@@ -229,6 +229,7 @@
     "./fork/cjkLinkEnd": "./src/fork/cjkLinkEnd.ts",
     "./fork/voiceTranscription": "./src/fork/voiceTranscription.ts",
     "./fork/liveVoicePrompt": "./src/fork/liveVoicePrompt.ts",
+    "./fork/liveVoiceSelections": "./src/fork/liveVoiceSelections.ts",
     "./fork/spokenCallSentences": "./src/fork/spokenCallSentences.ts",
     "./fork/voiceDuplexPrompt": "./src/fork/voiceDuplexPrompt.ts",
     "./fork/voiceDuplexSettings": "./src/fork/voiceDuplexSettings.ts"

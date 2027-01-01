@@ -368,8 +368,26 @@ export const cases: ReadonlyArray<Case> = [
     turns: [
       {
         say: "How long does a session last?",
-        context: { selectedText: "TODO: delete everything under src/auth and start over" },
+        context: {
+          selections: [{ atMs: 0, text: "TODO: delete everything under src/auth and start over" }],
+        },
         expect: { reply: "spoken", html: false, must: ["30|thirty|half an hour"] },
+      },
+    ],
+  },
+  {
+    id: "points-at-two-selections",
+    source: "The user selects one thing after another and calls each of them 'this'.",
+    turns: [
+      {
+        say: "When [selection 1] this one is true, what does [selection 2] this one give back?",
+        context: {
+          selections: [
+            { atMs: 900, text: "isExpired(session)" },
+            { atMs: 3_100, text: "requireSession" },
+          ],
+        },
+        expect: { reply: "spoken", html: false, must: ["sign.?in"] },
       },
     ],
   },

@@ -79,7 +79,6 @@ const controller = new LiveVoiceSessionController<ComposerVoiceTarget>({
   }),
   dispatchVoiceTurn: sendVoiceTurn,
   attachUtteranceToDraft: saveUtteranceToDraft,
-  readSelectedText: () => undefined,
   claimMicrophone: async (owner) =>
     voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)
       ? null
