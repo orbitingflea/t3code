@@ -728,7 +728,7 @@ describe("VoiceDuplexService", () => {
   );
 
   it.effect(
-    "skips queued, cancelled, and rolled-back typed messages while keeping started ones",
+    "skips queued, cancelled, and rolled-back messages and speech while keeping started ones",
     () =>
       Effect.gen(function* () {
         const { send, fast } = yield* conversation;
@@ -768,6 +768,32 @@ describe("VoiceDuplexService", () => {
             })})
           `;
 
+        const storeSpeech = (id: string, at: string, runId: string) =>
+          sql`
+            INSERT INTO orchestration_v2_projection_turn_items (
+              turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json,
+              inline_work_output
+            )
+            VALUES (
+              ${id}, ${THREAD}, ${runId}, 1, 'dynamic_tool', 'completed', ${at},
+              ${JSON.stringify({
+                id,
+                toolName: "mcp__t3-code__voice_speak",
+                input: { text: `Speech of ${id}`, afterMessageId: "steered" },
+                output: {
+                  spokenMessage: {
+                    status: "completed",
+                    text: `Speech of ${id}`,
+                    heardCount: 1,
+                    totalSentences: 1,
+                    cutoffCharIndex: `Speech of ${id}`.length,
+                  },
+                },
+              })},
+              1
+            )
+          `;
+
         yield* storeMessage(
           voiceFastMessageIdOf(MessageId.make("heard")),
           FAST,
@@ -791,6 +817,8 @@ describe("VoiceDuplexService", () => {
         yield* storeMessage("starting", THREAD, "2026-01-01T00:00:03.500Z", "run-starting");
         yield* storeMessage("cancelled", THREAD, "2026-01-01T00:00:04.000Z", "run-cancelled");
         yield* storeMessage("rolled-back", THREAD, "2026-01-01T00:00:05.000Z", "run-rolled-back");
+        yield* storeSpeech("steered", "2026-01-01T00:00:02.500Z", "run-running");
+        yield* storeSpeech("rolled-back", "2026-01-01T00:00:05.500Z", "run-rolled-back");
         yield* storeMessage(
           "started-cancelled",
           THREAD,
@@ -810,6 +838,7 @@ describe("VoiceDuplexService", () => {
             kind: "activity",
             text: [
               "User: Text of steered",
+              "Spoken answer: Speech of steered",
               "User: Text of started-cancelled",
               "User: Text of continuation-cancelled",
             ].join("\n"),

@@ -304,10 +304,13 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
     const speeches = yield* sql<ActivityRow>`
       SELECT item.updated_at AS at, item.payload_json
       FROM orchestration_v2_projection_turn_items AS item
+      LEFT JOIN orchestration_v2_projection_runs AS run
+        ON run.run_id = item.run_id
       WHERE item.thread_id = ${input.threadId}
         AND item.type = 'dynamic_tool'
         AND item.inline_work_output = 1
         AND item.status NOT IN ('running', 'failed')
+        AND run.status IS NOT 'rolled_back'
         AND item.updated_at > ${since}
         AND json_extract(item.payload_json, '$.toolName') LIKE ${`%${VOICE_SPEAK_TOOL_NAME}`}
         AND NOT EXISTS (
@@ -318,7 +321,7 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
             AND json_extract(record.value, '$.kind') = ${LIVE_VOICE_CONTEXT_KIND}
             AND json_extract(record.value, '$.payload.duplex') IS NOT NULL
         )
-      ORDER BY item.updated_at DESC
+      ORDER BY item.updated_at DESC, item.ordinal DESC
       LIMIT ${MAX_ACTIVITY_MESSAGES}
     `.pipe(NodeSqliteClient.readOnly);
     const files = yield* sql<{ readonly file_name: string }>`
