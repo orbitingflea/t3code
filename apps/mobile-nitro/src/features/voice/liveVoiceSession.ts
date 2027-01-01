@@ -35,6 +35,7 @@ import {
   saveUtteranceToDraft,
   sendVoiceTurn,
 } from "./liveVoiceDelivery.ts";
+import { readChatScreen } from "./chatScreen.ts";
 import { claimLiveMicrophone } from "./microphone.ts";
 import { globalVoiceSession } from "./voiceSession.ts";
 
@@ -79,6 +80,7 @@ const controller = new LiveVoiceSessionController<ComposerVoiceTarget>({
   }),
   dispatchVoiceTurn: sendVoiceTurn,
   attachUtteranceToDraft: saveUtteranceToDraft,
+  readScreen: readChatScreen,
   claimMicrophone: async (owner) =>
     voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)
       ? null

@@ -13,9 +13,10 @@ const OMISSION_NOTE_CHARS = 40;
 const EXCERPT_SIDE_CHARS = 50;
 const MARK_EXCERPT_SIDE_CHARS = 25;
 
-const headOf = (text: string, chars: number) =>
+export const headOf = (text: string, chars: number) =>
   text.slice(0, chars).replace(/[\uD800-\uDBFF]$/u, "");
-const tailOf = (text: string, chars: number) => text.slice(-chars).replace(/^[\uDC00-\uDFFF]/u, "");
+export const tailOf = (text: string, chars: number) =>
+  text.slice(-chars).replace(/^[\uDC00-\uDFFF]/u, "");
 
 export function normalizeLiveVoiceSelectedText(raw: string | null | undefined): string | undefined {
   const text = raw?.replace(/\r\n?/g, "\n").trim();
@@ -57,10 +58,10 @@ export const liveVoiceSelectionsOf = (
   payload?.selections ??
   (payload?.selectedText === undefined ? [] : [{ atMs: 0, text: payload.selectedText }]);
 
-function escapeSelectedTextForPrompt(text: string): string {
+export function escapeScreenTextForPrompt(text: string): string {
   return disarmSlashCommands(text)
     .replace(
-      /<(?=\/?(?:live_voice_discussion_mode|spoken_voice_call|screen_selections|voice_updates)\b)/gi,
+      /<(?=\/?(?:live_voice_discussion_mode|spoken_voice_call|screen_selections|screen_views|voice_updates)\b)/gi,
       "&lt;",
     )
     .replace(/\p{Sc}(?=[\w:-]*[A-Za-z])/gu, "$&\u200b");
@@ -86,7 +87,7 @@ export function formatLiveVoiceSelections(
 ): string | null {
   if (selections.length === 0) return null;
   const entry = ({ text, held }: LiveVoiceSelection, index: number, when: string) =>
-    `[selection ${index + 1}]${held === true ? " still selected from an earlier message" : when}:\n${escapeSelectedTextForPrompt(text)}`;
+    `[selection ${index + 1}]${held === true ? " still selected from an earlier message" : when}:\n${escapeScreenTextForPrompt(text)}`;
   const lines =
     pieces === undefined
       ? selections.map((selection, index) =>
@@ -140,7 +141,7 @@ export function insertSelectionMarks(input: {
     const mark =
       style === "numbered"
         ? `[selection ${index + 1}]`
-        : `[selected: "${escapeSelectedTextForPrompt(excerptOf(selection.text, MARK_EXCERPT_SIDE_CHARS))}"]`;
+        : `[selected: "${escapeScreenTextForPrompt(excerptOf(selection.text, MARK_EXCERPT_SIDE_CHARS))}"]`;
     output += transcript.slice(cursor, offset);
     output += `${output === "" || /\s$/u.test(output) ? "" : " "}${mark}${/^\s/u.test(transcript.slice(offset)) ? "" : " "}`;
     cursor = offset;

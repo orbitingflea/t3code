@@ -166,6 +166,7 @@ import { ThreadFilesInspectorPane } from "../files/FilesScreen.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
+import { useChatOnScreen } from "../voice/chatScreen.ts";
 import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
 import { ThreadReviewScreen } from "../review/ThreadReviewScreen.tsx";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
@@ -284,6 +285,13 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
       return "entry";
   }
 }
+
+const MESSAGE_CELL_TYPES: ReadonlySet<string> = new Set([
+  "assistant-message",
+  "user-message",
+  "automation-message",
+  "sent-message",
+] satisfies ReadonlyArray<EntryCellType>);
 
 type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
@@ -1680,6 +1688,15 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         },
       }),
   );
+
+  const readLastMessageKey = useCallback(() => {
+    for (let index = rows.itemCount - 1; index >= 0; index -= 1) {
+      const row = rows.getItem(index);
+      if (MESSAGE_CELL_TYPES.has(row.type)) return row.key;
+    }
+    return undefined;
+  }, [rows]);
+  useChatOnScreen(threadRef, readLastMessageKey);
 
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(threadRef));

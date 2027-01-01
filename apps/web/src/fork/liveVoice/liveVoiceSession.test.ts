@@ -655,6 +655,37 @@ describe("LiveVoiceSessionController", () => {
     await h.controller.hangUp();
   });
 
+  it("tells what the chat showed while the user spoke, and never another machine's view", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 10_000 });
+    try {
+      let visibleText = "first";
+      const h = createHarness({ readScreen: () => ({ shows: "earlier", visibleText }) });
+      await h.controller.start(makeTarget("a", "env-1"));
+      const hear = (seconds: number, probability: number) => {
+        for (let frame = 0; frame < seconds * 31.25; frame += 1) {
+          vi.setSystemTime(Date.now() + 32);
+          h.emitSpeech(1, probability);
+        }
+      };
+      hear(1.5, 0.9);
+      visibleText = "second";
+      hear(2, 0.9);
+      hear(0.7, 0.05);
+      await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+      expect(h.sent[0]!.screen.map(({ from }) => from)).toEqual(["first", "second"]);
+
+      await h.controller.retarget(makeTarget("b", "env-2"));
+      visibleText = "on the other machine";
+      hear(1, 0.9);
+      hear(0.7, 0.05);
+      await vi.waitFor(() => expect(h.sent).toHaveLength(2));
+      expect(h.sent[1]!.screen.map(({ from }) => from)).toEqual(["on the other machine"]);
+      await h.controller.hangUp();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not send a selection that was cleared before moving to another environment", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: 10_000 });
     try {
@@ -1092,6 +1123,7 @@ describe("LiveVoiceSessionController", () => {
       messageId: MessageId.make("msg-creating-draft"),
       wav: null,
       selections: [],
+      screen: [],
       signal: new AbortController().signal,
     });
     expect(createsThread).toEqual([]);
@@ -1321,6 +1353,7 @@ describe("LiveVoiceSessionController", () => {
         messageId: MessageId.make("msg-runtime-sync"),
         wav: null,
         selections: [],
+        screen: [],
         signal: new AbortController().signal,
       });
 

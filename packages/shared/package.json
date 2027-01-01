@@ -230,6 +230,8 @@
     "./fork/voiceTranscription": "./src/fork/voiceTranscription.ts",
     "./fork/liveVoicePrompt": "./src/fork/liveVoicePrompt.ts",
     "./fork/liveVoiceSelections": "./src/fork/liveVoiceSelections.ts",
+    "./fork/liveVoiceScreen": "./src/fork/liveVoiceScreen.ts",
+    "./fork/markdownVisibleText": "./src/fork/markdownVisibleText.ts",
     "./fork/spokenCallSentences": "./src/fork/spokenCallSentences.ts",
     "./fork/voiceDuplexPrompt": "./src/fork/voiceDuplexPrompt.ts",
     "./fork/voiceDuplexSettings": "./src/fork/voiceDuplexSettings.ts"

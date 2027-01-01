@@ -392,6 +392,66 @@ export const cases: ReadonlyArray<Case> = [
     ],
   },
   {
+    id: "asks-about-what-is-on-screen",
+    source: "The user scrolls back to one part of a reply and calls it 'this one'.",
+    turns: [
+      {
+        say: `Reply with exactly this and nothing else:
+
+\`\`\`yaml
+# Fast, but one more server to run
+store: redis
+
+# No server, but one writer at a time
+store: sqlite
+
+# Does everything, but backups take work
+store: postgres
+\`\`\``,
+        typed: true,
+        expect: { reply: "written", must: ["one writer"] },
+      },
+      {
+        say: "Remind me, what's the downside of this one?",
+        context: {
+          screen: [
+            {
+              atMs: 0,
+              shows: "earlier",
+              from: "# No server, but one writer at a time store: sqlite",
+            },
+          ],
+        },
+        expect: { reply: "spoken", html: false, must: ["writ"], never: ["backup"] },
+      },
+    ],
+  },
+  {
+    id: "screen-has-nothing-to-do-with-it",
+    source: "What the chat shows is sent along with every spoken message.",
+    turns: [
+      {
+        say: "How long does a session last?",
+        context: {
+          screen: [
+            {
+              atMs: 0,
+              shows: "earlier",
+              from: "The branch coverage is 52.7%, which is below the target.",
+            },
+            { atMs: 1_500, shows: "nothing" },
+          ],
+        },
+        expect: {
+          reply: "spoken",
+          html: false,
+          must: ["30|thirty|half an hour"],
+          never: ["coverage|screen|scroll"],
+        },
+      },
+    ],
+  },
+  {
     id: "control-typed-after-the-call",
     source: `${REQUEST}: text chat and spoken calls exist side by side.`,
     turns: [

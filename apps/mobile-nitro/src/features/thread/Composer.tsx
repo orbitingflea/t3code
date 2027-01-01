@@ -1,4 +1,5 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatComposerModelMention,
@@ -232,6 +233,7 @@ import { useComposerVoiceButton } from "../voice/composerVoiceButton.ts";
 import { LiveVoiceBar } from "../voice/LiveVoiceBar.tsx";
 import { LiveVoiceFastIcon } from "../voice/LiveVoiceFastIcon.tsx";
 import type { ComposerVoiceTarget } from "../voice/liveVoiceDelivery.ts";
+import { registerChatComposer } from "../voice/chatScreen.ts";
 import { useLiveVoiceFollow } from "../voice/liveVoiceFollow.ts";
 import { liveVoiceSession } from "../voice/liveVoiceSession.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
@@ -2213,9 +2215,11 @@ export const Composer = memo(function Composer(props: {
           editor,
         });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
+        const unregister = registerChatComposer(scopedThreadKey(props.threadRef), view);
         return () => {
           draftLoaders.delete(composerKey);
           citationInserters.delete(composerKey);
+          unregister();
         };
       }}
       layout={outerLayout}

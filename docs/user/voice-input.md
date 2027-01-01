@@ -23,6 +23,8 @@ Talk with the thread's agent without touching the composer: **Live voice** answe
 
 On web and desktop, text you select while you talk, or just before, goes along with your words, so you can select something and say "rename this". It works in the chat, files, diffs and terminals.
 
+The agent also learns which part of the chat was on your screen while you spoke, so you can scroll to something and ask about it, and it can tell which of its replies you have not seen yet.
+
 On web and desktop, both keep sound from your speakers out of the microphone. In Chrome, Edge or the desktop app on Windows 11 this covers every app; elsewhere it covers only T3 Code or its browser.
 
 ## Troubleshooting
