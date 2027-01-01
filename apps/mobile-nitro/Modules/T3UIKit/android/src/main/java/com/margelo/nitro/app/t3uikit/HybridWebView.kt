@@ -94,15 +94,11 @@ private constructor(
       hostView.setMediaPlaybackRequiresUserAction(value)
     }
 
-  private var fullscreenVideo: FullscreenVideoChromeClient? = null
-
   override var allowsFullscreenVideo: Boolean = false
     set(value) {
       if (field == value) return
       field = value
-      fullscreenVideo?.exit()
-      fullscreenVideo = if (value) FullscreenVideoChromeClient(webView) else null
-      webView.webChromeClient = fullscreenVideo
+      hostView.allowsFullscreenVideo = value
     }
 
   override fun afterUpdate() {
@@ -152,6 +148,7 @@ private constructor(
 private class WebHostView(context: Context) : FrameLayout(context) {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var webView: T3WebView? = null
+  private var fullscreenVideo: FullscreenVideoChromeClient? = null
   private var allowedKeys: Set<String> = emptySet()
   private var javaScriptEnabled: Boolean = true
   private var ephemeral: Boolean = false
@@ -176,6 +173,13 @@ private class WebHostView(context: Context) : FrameLayout(context) {
       if (field == value) return
       field = value
       applyScrollStyle()
+    }
+
+  var allowsFullscreenVideo: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      applyFullscreenVideo()
     }
 
   init {
@@ -327,7 +331,15 @@ private class WebHostView(context: Context) : FrameLayout(context) {
     )
     this.webView = wv
     applyScrollStyle()
+    applyFullscreenVideo()
     return wv
+  }
+
+  private fun applyFullscreenVideo() {
+    val wv = webView ?: return
+    fullscreenVideo?.exit()
+    fullscreenVideo = if (allowsFullscreenVideo) FullscreenVideoChromeClient(wv) else null
+    wv.webChromeClient = fullscreenVideo
   }
 
   private fun applyScrollStyle() {
