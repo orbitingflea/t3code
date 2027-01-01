@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  getClientTelemetryTier,
+  relayTracingConsent,
+  setClientTelemetryTier,
+  setServerRelayTelemetry,
+} from "../cloud/publicConfig";
 import { filterAvailableSettingsSearchItems } from "../components/settings/settingsSearch";
+import { startTelemetry } from "../lib/telemetryFleet";
 
 describe("fork hidden clutter settings", () => {
   it("hides upstream telemetry, mobile-app promo, and agent feedback from settings search", () => {
@@ -28,5 +35,18 @@ describe("fork hidden clutter settings", () => {
     expect(ids.has("telemetry")).toBe(false);
     expect(ids.has("mobile-app")).toBe(false);
     expect(ids.has("agent-feedback")).toBe(false);
+  });
+
+  it("locks web client telemetry and relay tracing off even without a primary server", () => {
+    setServerRelayTelemetry(null);
+    setClientTelemetryTier("full");
+
+    const stop = startTelemetry();
+    try {
+      expect(getClientTelemetryTier()).toBe("off");
+      expect(relayTracingConsent.current()).toBeNull();
+    } finally {
+      stop();
+    }
   });
 });

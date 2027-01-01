@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 
+import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
@@ -12,6 +13,17 @@ import {
 } from "./disabledUpstreamTelemetry.ts";
 
 describe("disabledUpstreamTelemetry", () => {
+  it("disables relay tracing even when environment variables request telemetry", () => {
+    expect(
+      RelayTracing.allowedFor(
+        { T3CODE_TELEMETRY_ENABLED: "true", T3CODE_TELEMETRY_TIER: "full" },
+        undefined,
+        "full",
+      ),
+    ).toBe(false);
+    expect(RelayTracing.allowedFor({}, undefined, "minimal")).toBe(false);
+  });
+
   it.effect("locks analytics off and drops events without network traffic", () =>
     Effect.gen(function* () {
       const analytics = yield* AnalyticsService.AnalyticsService;

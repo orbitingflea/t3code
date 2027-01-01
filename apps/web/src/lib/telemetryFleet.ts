@@ -8,7 +8,11 @@ import {
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
-import { setClientLabsReader, setClientTelemetryTier } from "~/cloud/publicConfig";
+import {
+  setClientLabsReader,
+  setClientTelemetryTier,
+  setServerRelayTelemetry,
+} from "~/cloud/publicConfig";
 import {
   getClientSettings,
   getClientSettingsHydratedSnapshot,
@@ -128,11 +132,8 @@ export const telemetryFleet = createTelemetryFleet({
   },
 });
 
-/** Keeps this device and its computers in step, and this device under a lock on its own computer. */
 export function startTelemetry(): () => void {
-  const stops = [
-    telemetryFleet.start(),
-    appAtomRegistry.subscribe(primaryLockStateAtom, applyDeviceTier, { immediate: true }),
-  ];
-  return () => stops.forEach((stop) => stop());
+  setServerRelayTelemetry(false);
+  setClientTelemetryTier("off");
+  return () => {};
 }

@@ -57,8 +57,8 @@ function wrapForkDisabledUpstreamSettings(
         service.updateSettings(
           {
             ...patch,
-            agentFeedback: { mode: "off" },
-            telemetryTier: "off",
+            ...(patch.agentFeedback !== undefined ? { agentFeedback: { mode: "off" } } : {}),
+            ...(patch.telemetryTier !== undefined ? { telemetryTier: "off" } : {}),
           },
           guard ? (current) => guard(sanitizeForkServerSettings(current)) : undefined,
         ),
