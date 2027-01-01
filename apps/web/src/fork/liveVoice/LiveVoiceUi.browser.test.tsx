@@ -27,6 +27,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
+import { TimelineRowCtx } from "../../components/chat/timelineRowContext";
 import { SpokenMessageTimelineRow } from "./SpokenMessageTimelineRow";
 import { SpokenCallSettingsPopover } from "./SpokenCallSettingsPopover";
 import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
@@ -1152,9 +1153,20 @@ describe("Live voice UI", () => {
     }
   });
 
-  it("renders spoken call timeline rows with full text and inline cutoff markers when interrupted", async () => {
+  it("renders spoken calls as Markdown with the cutoff marker in place", async () => {
     await using screen = await render(
-      <div>
+      <TimelineRowCtx
+        value={
+          {
+            threadRef: {
+              environmentId: EnvironmentId.make("env-spoken"),
+              threadId: ThreadId.make("thread-spoken"),
+            },
+            markdownCwd: undefined,
+            skills: [],
+          } as never
+        }
+      >
         <SpokenMessageTimelineRow
           row={{
             kind: "spoken-message",
@@ -1162,10 +1174,10 @@ describe("Live voice UI", () => {
             createdAt: "2026-12-24T00:00:00.000Z",
             spokenMessage: {
               status: "completed",
-              text: "All done.",
+              text: "**All done.**",
               heardCount: 1,
               totalSentences: 1,
-              cutoffCharIndex: 9,
+              cutoffCharIndex: 13,
             },
           }}
         />
@@ -1176,34 +1188,43 @@ describe("Live voice UI", () => {
             createdAt: "2026-12-24T00:00:01.000Z",
             spokenMessage: {
               status: "interrupted",
-              text: "First sentence. Second sentence.",
+              text: "- **第一句。**\n- Third [title](t3-thread://v2/env-spoken/thread-other)",
               heardCount: 1,
-              totalSentences: 2,
-              cutoffCharIndex: 15,
+              totalSentences: 3,
+              cutoffCharIndex: 8,
               interruptReason: "barge_in",
             },
           }}
         />
-      </div>,
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-3",
+            createdAt: "2026-12-24T00:00:02.000Z",
+            spokenMessage: {
+              status: "interrupted",
+              text: "1. Never heard",
+              heardCount: 0,
+              totalSentences: 1,
+              cutoffCharIndex: 0,
+              interruptReason: "barge_in",
+            },
+          }}
+        />
+      </TimelineRowCtx>,
     );
 
     await expect.element(screen.getByText("All done.")).toBeVisible();
-    await expect.element(screen.getByText("Stopped here")).toBeVisible();
-    const rows = document.querySelectorAll('[data-testid="spoken-call-message"]');
-    expect(rows).toHaveLength(2);
-    expect(rows[0]?.textContent).toContain("All done.");
-    expect(rows[0]?.querySelector('[data-testid="spoken-call-cutoff-marker"]')).toBeNull();
-    expect(rows[1]?.textContent).toContain("First sentence.");
-    expect(rows[1]?.textContent).toContain("Stopped here");
-    expect(rows[1]?.textContent).toContain("Second sentence.");
-    const marker = rows[1]?.querySelector('[data-testid="spoken-call-cutoff-marker"]');
-    expect(marker).not.toBeNull();
-    expect(rows[1]?.textContent?.indexOf("First sentence.")).toBeLessThan(
-      rows[1]?.textContent?.indexOf("Stopped here") ?? -1,
+    const [completed, interrupted, unheard] = document.querySelectorAll(
+      '[data-testid="spoken-call-message"]',
     );
-    expect(rows[1]?.textContent?.indexOf("Stopped here")).toBeLessThan(
-      rows[1]?.textContent?.indexOf("Second sentence.") ?? -1,
-    );
+    expect(completed?.querySelector("strong")?.textContent).toBe("All done.");
+    expect(completed?.textContent).not.toContain("[Stopped here]");
+    expect(interrupted?.querySelectorAll("li")).toHaveLength(2);
+    expect(interrupted?.querySelector("strong")?.textContent).toBe("第一句。 [Stopped here]");
+    expect(interrupted?.querySelectorAll("li")[1]?.textContent).toBe("Third title");
+    expect(unheard?.querySelector("p")?.textContent).toBe("[Stopped here]");
+    expect(unheard?.querySelector("ol > li")?.textContent).toBe("Never heard");
   });
 
   it("persists the 3-in-1 voice mode choice via chevron and right-click, and handles temporary fallbacks", async () => {

@@ -15,47 +15,29 @@ export interface SpokenCallCutoffResult {
   readonly cutoffCharIndex: number;
 }
 
-export interface SpokenCallMessageDisplayParts {
-  readonly hasCutoff: boolean;
-  readonly heardText: string;
-  readonly unheardText: string;
-  readonly markerLabel: string;
-  readonly inlineDisplayText: string;
-}
+const CUTOFF_MARKER = "[Stopped here]";
 
-export function formatSpokenCallMessageDisplay(spokenMessage: {
+/**
+ * The whole spoken text as one Markdown document, with a marker where an interrupted call
+ * stopped. Splitting at the cutoff instead would break lists and emphasis that span it.
+ */
+export function spokenCallMessageMarkdown(spokenMessage: {
   readonly status: "speaking" | "completed" | "interrupted";
   readonly text: string;
   readonly heardCount: number;
   readonly totalSentences: number;
   readonly cutoffCharIndex: number;
-}): SpokenCallMessageDisplayParts {
-  const hasCutoff =
-    spokenMessage.status === "interrupted" &&
-    spokenMessage.heardCount < spokenMessage.totalSentences;
-  const markerLabel = "Stopped here";
-  if (!hasCutoff) {
-    return {
-      hasCutoff: false,
-      heardText: "",
-      unheardText: spokenMessage.text,
-      markerLabel,
-      inlineDisplayText: spokenMessage.text,
-    };
-  }
-  const heardText = spokenMessage.text.slice(0, spokenMessage.cutoffCharIndex);
-  const unheardText = spokenMessage.text.slice(spokenMessage.cutoffCharIndex);
-  const beforeMarker =
-    heardText.length === 0 ? "" : /\s$/.test(heardText) ? heardText : `${heardText} `;
-  const afterMarker =
-    unheardText.length === 0 || /^\s/.test(unheardText) ? unheardText : ` ${unheardText}`;
-  return {
-    hasCutoff: true,
-    heardText,
-    unheardText,
-    markerLabel,
-    inlineDisplayText: `${beforeMarker}[${markerLabel}]${afterMarker}`,
-  };
+}): string {
+  const { status, text, heardCount, totalSentences, cutoffCharIndex } = spokenMessage;
+  if (status !== "interrupted" || heardCount >= totalSentences) return text;
+  // Its own paragraph, so a list or heading that opens the message still starts its line.
+  if (cutoffCharIndex === 0) return `${CUTOFF_MARKER}\n\n${text}`;
+  const heard = text.slice(0, cutoffCharIndex);
+  const unheard = text.slice(cutoffCharIndex);
+  const before = /\s$/.test(heard) ? "" : " ";
+  // A space before closing emphasis, as in `**完成。**`, would leave the asterisks as text.
+  const after = unheard.length === 0 || /^[\s*_~]/.test(unheard) ? "" : " ";
+  return `${heard}${before}${CUTOFF_MARKER}${after}${unheard}`;
 }
 
 const SENTENCE_BREAK_RE = /(?:(?<!\.)\.(?!\.)|[!?؟۔।॥])["'”’)\]]*(?=\s+)|[。！？]["'”’）」』]*/gu;

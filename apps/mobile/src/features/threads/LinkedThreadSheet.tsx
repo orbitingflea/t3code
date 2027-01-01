@@ -1,4 +1,4 @@
-import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
+import { spokenCallMessageMarkdown } from "@t3tools/shared/fork/spokenCallSentences";
 import {
   StackActions,
   useIsFocused,
@@ -189,7 +189,7 @@ function LinkedThreadEntry(props: {
   if (entry.type === "spoken-message") {
     return (
       <SelectableMarkdownText
-        markdown={formatSpokenCallMessageDisplay(entry.spokenMessage).inlineDisplayText}
+        markdown={spokenCallMessageMarkdown(entry.spokenMessage)}
         textStyle={styles.nativeTextStyle}
       />
     );

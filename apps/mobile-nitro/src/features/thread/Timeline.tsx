@@ -7,7 +7,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
-import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
+import { spokenCallMessageMarkdown } from "@t3tools/shared/fork/spokenCallSentences";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
@@ -2287,7 +2287,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return (
         <SentMessageEntry
           itemId={entry.itemId}
-          text={formatSpokenCallMessageDisplay(entry.spokenMessage).inlineDisplayText}
+          text={spokenCallMessageMarkdown(entry.spokenMessage)}
         />
       );
     case "viewed-images":
