@@ -108,6 +108,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       maxUploadBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
       /** The server sees this socket's peer at a Tailscale address, with no proxy between. */
       tailscalePeer: Schema.optionalKey(Schema.Literal(true)),
+      /** The server allows direct large uploads on this public route. */
+      directUpload: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
   pullRequests: Schema.optionalKey(Schema.Boolean),

@@ -1,7 +1,12 @@
+import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
   classifyComposerAttachmentFile,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
   imagesToAttachBesidePastedText,
   normalizeComposerImageFileMimeType,
@@ -134,5 +139,49 @@ describe("composer attachment files", () => {
     expect(reason({ ...stored, uploadEnvironmentId: EnvironmentId.make("env-2") })).toContain(
       "big.zip",
     );
+  });
+
+  it("raises the upload limit on public hosts when the server advertises directUpload", () => {
+    const config = (directUpload?: true) =>
+      ({
+        environment: {
+          capabilities: {
+            fileAttachments: {
+              maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+              ...(directUpload ? { directUpload } : {}),
+            },
+          },
+        },
+      }) as never;
+
+    const primary = {
+      target: { _tag: "PrimaryConnectionTarget" },
+      httpBaseUrl: "https://t3.example.com/",
+    } as never;
+    const bearer = {
+      target: { _tag: "BearerConnectionTarget" },
+      httpBaseUrl: "https://dev.example.com/",
+    } as never;
+    const relay = {
+      target: { _tag: "RelayConnectionTarget" },
+      httpBaseUrl: "https://relay.example.com/",
+    } as never;
+
+    expect(environmentFileUploadLimit(config(), primary)).toEqual({
+      maxFileAttachmentBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      indirectRoute: "other",
+    });
+    expect(environmentFileUploadLimit(config(true), primary)).toEqual({
+      maxFileAttachmentBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+      indirectRoute: null,
+    });
+    expect(environmentFileUploadLimit(config(true), bearer)).toEqual({
+      maxFileAttachmentBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+      indirectRoute: null,
+    });
+    expect(environmentFileUploadLimit(config(true), relay)).toEqual({
+      maxFileAttachmentBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      indirectRoute: "t3-connect",
+    });
   });
 });

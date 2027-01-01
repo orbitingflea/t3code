@@ -26,6 +26,7 @@ export T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD=false
 export T3CODE_UNSAFE_NO_AUTH=1
 # The board page frames /chat/ from its own origin.
 export T3CODE_ALLOW_SAME_ORIGIN_FRAME=1
+export T3CODE_ALLOW_PUBLIC_DIRECT_UPLOADS=${T3CODE_ALLOW_PUBLIC_DIRECT_UPLOADS:-1}
 # Only a machine whose config maps a hostname to "app" offers the board as a right-panel tab,
 # with the config's rightPanelMenu as the machine's menu defaults. A bad config starts without it.
 unset T3CODE_WHITEBOARD_PANEL
