@@ -69,7 +69,7 @@ import {
   type ExpiredVoiceAttempts,
   prepareEarlierVoiceItemsForDelivery,
   prepareVoiceMessageForStart,
-  stripChatVoiceAttachments,
+  withoutChatVoiceAttachments,
 } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import { findHandedOverRuns, findMissedRuns } from "../fork/voiceTranscription/unsentRuns.ts";
 import * as ServerConfig from "../config.ts";
@@ -2912,7 +2912,7 @@ export const layer: Layer.Layer<
             return ordinal === undefined ? [] : [{ ordinal, item }];
           });
           const files = missedUserItems.filter(({ item }) => item.attachments.length > 0);
-          if (files.length === 0) return { handoffs, attachments: [], userItems: [] };
+          if (files.length === 0) return { handoffs, userItems: [] };
           const firstFile = Math.min(...files.map((file) => file.ordinal));
           let prompts = promptsAfter(
             firstFile,
@@ -2956,8 +2956,7 @@ export const layer: Layer.Layer<
           const userItems = missedUserItems
             .filter((entry) => entry.ordinal > lastPromptOrdinal)
             .map((entry) => entry.item);
-          const attachments = userItems.flatMap((item) => item.attachments);
-          return { handoffs, attachments, userItems };
+          return { handoffs, userItems };
         },
       );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
@@ -3823,12 +3822,15 @@ export const layer: Layer.Layer<
         }
         effectiveHandoffs = earlierVoice.handoffs;
       }
-      const handedOffAttachments = handedOffUserItems.flatMap((item) => item.attachments);
       const pendingAttachments = (retry: typeof retryHandoff) =>
-        [...retry.attachments, ...handedOffAttachments].filter(
-          (attachment, index, all) =>
-            all.findIndex((other) => other.id === attachment.id) === index,
-        );
+        [...retry.userItems, ...handedOffUserItems]
+          .flatMap((item) =>
+            targetSupportsNativeAudio ? item.attachments : withoutChatVoiceAttachments(item),
+          )
+          .filter(
+            (attachment, index, all) =>
+              all.findIndex((other) => other.id === attachment.id) === index,
+          );
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
         if (run.freshContext === true) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;
@@ -4216,10 +4218,7 @@ export const layer: Layer.Layer<
           const missedAttachments =
             compact || deferInline
               ? []
-              : (targetSupportsNativeAudio
-                  ? pendingAttachments(retryHandoff)
-                  : stripChatVoiceAttachments(pendingAttachments(retryHandoff))
-                ).filter(
+              : pendingAttachments(retryHandoff).filter(
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );

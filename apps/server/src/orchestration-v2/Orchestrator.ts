@@ -10912,6 +10912,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )?.voiceTranscripts;
     const dispatchVoiceTranscripts = buildInitialVoiceTranscripts({
       attachments: command.attachments,
+      context: command.context,
       nowIso: DateTime.formatIso(yield* DateTime.now),
       existing: existingVoiceTranscripts,
     });
@@ -16847,6 +16848,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedVoiceTranscripts = buildInitialVoiceTranscripts({
       attachments: command.attachments ?? queuedMessage.attachments,
+      context: command.context ?? queuedMessage.context,
       nowIso: DateTime.formatIso(now),
       existing: queuedMessage.voiceTranscripts,
     });

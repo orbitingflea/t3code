@@ -26,7 +26,6 @@ import {
   defaultVoiceTranscriptionModelOptions,
   encodeServerModelDictationRequest,
   filterVoiceTranscriptionProviders,
-  isChatVoiceAttachment,
   isSilentVoiceSamples,
   modelSupportsNativeAudioInput,
   renderVoiceMessageText,
@@ -94,6 +93,7 @@ describe("voiceTranscription shared helpers", () => {
 
     const transcripts = buildInitialVoiceTranscripts({
       attachments: [first, second],
+      context: ctx,
       nowIso: "2026-12-20T01:00:00.000Z",
     });
     expect(transcripts).toEqual({
@@ -122,10 +122,47 @@ describe("voiceTranscription shared helpers", () => {
     );
   });
 
+  it("transcribes the audio files of a spoken message under any name, and others by recorder name", () => {
+    const wav = voiceAttachment("att-wav", "u-1-1.wav");
+    const m4a: ChatFileAttachment = {
+      ...voiceAttachment("att-m4a", "u-1-2.m4a"),
+      mimeType: "audio/mp4",
+    };
+    const recorded: ChatFileAttachment = {
+      ...voiceAttachment("att-recorded", "recording-1734300000000-51408ms.m4a"),
+      mimeType: "audio/mp4",
+    };
+    const notes: ChatFileAttachment = {
+      ...voiceAttachment("att-notes", "notes.txt"),
+      mimeType: "text/plain",
+    };
+    const transcribed = (surface?: "meeting" | "typed") =>
+      Object.keys(
+        buildInitialVoiceTranscripts({
+          attachments: [wav, m4a, recorded, notes],
+          context: {
+            version: 1,
+            records: [
+              {
+                ...createLiveVoiceContextRecord(),
+                payload: surface === undefined ? {} : { surface },
+              },
+            ],
+          },
+          nowIso: "2026-12-20T01:00:00.000Z",
+        }) ?? {},
+      );
+
+    expect(transcribed("meeting")).toEqual(["att-wav", "att-m4a", "att-recorded"]);
+    expect(transcribed()).toEqual(["att-wav", "att-m4a", "att-recorded"]);
+    expect(transcribed("typed")).toEqual(["att-recorded"]);
+  });
+
   it("renders attachment-only bootstrap prompts as voice markers or transcripts", () => {
     const clip = voiceAttachment("att-1");
     const pending = buildInitialVoiceTranscripts({
       attachments: [clip],
+      context: undefined,
       nowIso: "2026-12-20T01:00:00.000Z",
     });
 
@@ -177,6 +214,7 @@ describe("voiceTranscription shared helpers", () => {
     const existing = { "att-1": completed, "att-2": { status: "pending", updatedAt } } as const;
     const edited = buildInitialVoiceTranscripts({
       attachments: [clip1, clip2],
+      context: undefined,
       nowIso: "2026-12-20T01:00:06.000Z",
       existing,
     });
@@ -304,15 +342,6 @@ describe("voiceTranscription shared helpers", () => {
     );
     expect(treeRewritten.attachments).toEqual([]);
 
-    expect(
-      isChatVoiceAttachment({
-        type: "file",
-        id: "att-m4a",
-        name: "recording-1734300000000-51408ms.m4a",
-        mimeType: "audio/mp4",
-        sizeBytes: 12_345,
-      }),
-    ).toBe(true);
     expect(
       canRecordRawAudioForModel(providers, { instanceId: agy, model: "gemini-3.8-flash" }),
     ).toBe(true);

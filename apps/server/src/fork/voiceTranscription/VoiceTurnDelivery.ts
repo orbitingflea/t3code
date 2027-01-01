@@ -12,8 +12,8 @@ import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTrans
 import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import {
-  hasChatVoiceAttachments,
-  isChatVoiceAttachment,
+  type ChatVoiceMessage,
+  chatVoiceAttachments,
   modelSupportsNativeAudioInput,
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
@@ -177,15 +177,12 @@ const filterActiveTranscriptTargets = Effect.fn("VoiceTurnDelivery.filterActiveT
 );
 
 const needsVoiceTranscripts = (message: Pick<VoiceMessage, "attachments" | "context">): boolean =>
-  hasChatVoiceAttachments(message.attachments) || precedingVoiceMessageIds(message).length > 0;
+  chatVoiceAttachments(message).length > 0 || precedingVoiceMessageIds(message).length > 0;
 
 const hasMissingVoiceTranscripts = (
-  message: Pick<VoiceMessage, "attachments" | "voiceTranscripts">,
+  message: Pick<VoiceMessage, "attachments" | "context" | "voiceTranscripts">,
 ): boolean =>
-  message.attachments.some(
-    (attachment) =>
-      isChatVoiceAttachment(attachment) && message.voiceTranscripts?.[attachment.id] === undefined,
-  );
+  chatVoiceAttachments(message).some(({ id }) => message.voiceTranscripts?.[id] === undefined);
 
 const voiceClips = (
   message: OrchestrationV2ConversationMessage | undefined,
@@ -193,14 +190,13 @@ const voiceClips = (
 ) =>
   message === undefined
     ? [{ clip: voiceClip(undefined), from: 0 }]
-    : message.attachments.filter(isChatVoiceAttachment).map(({ id }) => ({
+    : chatVoiceAttachments(message).map(({ id }) => ({
         clip: voiceClip(message.voiceTranscripts?.[id]),
         from: (expired?.get(recordingKey(message.id, id)) ?? -1) + 1,
       }));
 
 function voiceTranscriptError(message: OrchestrationV2ConversationMessage): string | null {
-  for (const attachment of message.attachments) {
-    if (!isChatVoiceAttachment(attachment)) continue;
+  for (const attachment of chatVoiceAttachments(message)) {
     const entry = message.voiceTranscripts?.[attachment.id];
     if (entry === undefined) return "Voice transcription is unavailable for this message.";
     if (entry.status === "failed") return entry.error?.trim() || "Voice transcription failed.";
@@ -209,10 +205,11 @@ function voiceTranscriptError(message: OrchestrationV2ConversationMessage): stri
   return null;
 }
 
-export function stripChatVoiceAttachments(
-  attachments: ReadonlyArray<ChatAttachment>,
+export function withoutChatVoiceAttachments(
+  message: ChatVoiceMessage,
 ): ReadonlyArray<ChatAttachment> {
-  return attachments.filter((attachment) => !isChatVoiceAttachment(attachment));
+  const voiceIds = new Set(chatVoiceAttachments(message).map(({ id }) => id));
+  return message.attachments.filter(({ id }) => !voiceIds.has(id));
 }
 
 /** A run that ended without an answer, so its messages may still have to be sent. */
@@ -392,7 +389,7 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
       attempts: parts.flatMap((message) =>
         message === undefined
           ? []
-          : message.attachments.filter(isChatVoiceAttachment).flatMap(({ id }): VoiceAttempt[] => {
+          : chatVoiceAttachments(message).flatMap(({ id }): VoiceAttempt[] => {
               const entry = message.voiceTranscripts?.[id];
               return entry?.status === "pending"
                 ? [{ messageId: message.id, attachmentId: id, updatedAt: entry.updatedAt }]
@@ -497,8 +494,7 @@ const updateStoredTranscripts = Effect.fn("VoiceTurnDelivery.updateStoredTranscr
 const ensureStoredVoiceTranscripts = (input: VoiceTranscriptWait, messageId: MessageId) =>
   updateStoredTranscripts(input, messageId, "init", (snapshot, now) =>
     ensureVoiceTranscripts({
-      attachments: snapshot.attachments,
-      voiceTranscripts: snapshot.voiceTranscripts,
+      message: snapshot,
       now,
     }),
   );
@@ -577,8 +573,7 @@ const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts
   const expired: ExpiredVoiceAttempts = wait.expired ?? new Map();
   const input = { ...wait, expired };
   const precedingMessageIds = precedingVoiceMessageIds(message);
-  const recordingCount =
-    message.attachments.filter(isChatVoiceAttachment).length + precedingMessageIds.length;
+  const recordingCount = chatVoiceAttachments(message).length + precedingMessageIds.length;
   const timeout = Duration.millis(
     Math.max(
       MIN_VOICE_TRANSCRIPTION_WAIT_MS,
@@ -846,8 +841,7 @@ export const prepareVoiceMessageForStart = Effect.fn(
       (target) =>
         updateStoredTranscripts(input, target.id, "resume", (snapshot, now) =>
           resumeVoiceTranscripts({
-            attachments: snapshot.attachments,
-            voiceTranscripts: snapshot.voiceTranscripts,
+            message: snapshot,
             resumedAt: DateTime.toEpochMillis(resumedAt),
             now,
           }),
