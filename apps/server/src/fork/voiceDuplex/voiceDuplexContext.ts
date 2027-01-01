@@ -2,6 +2,7 @@ import type {
   ComposerContextRecord,
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
+import type { SpokenCallMessageResult } from "@t3tools/contracts/fork/spokenCall";
 import {
   type VoiceDuplexContext,
   type VoiceDuplexUpdate,
@@ -20,16 +21,35 @@ import {
 // A context record holds 64,000 characters. The rest of what is unread goes with the next message.
 const MAX_UPDATES_ENCODED_CHARS = 40_000;
 
+export const encodedLength = (updates: ReadonlyArray<VoiceDuplexUpdate>) =>
+  updates.reduce((length, update) => length + JSON.stringify(update).length, 0);
+
 export function updatesThatFit<Update extends { readonly update: VoiceDuplexUpdate }>(
   unread: ReadonlyArray<Update>,
+  /** What the same message carries before them. */
+  before: ReadonlyArray<VoiceDuplexUpdate> = [],
 ): ReadonlyArray<Update> {
-  let length = 0;
+  let length = encodedLength(before);
   const end = unread.findIndex(({ update }) => {
-    length += JSON.stringify(update).length;
+    length += encodedLength([update]);
     return length > MAX_UPDATES_ENCODED_CHARS;
   });
   return end === -1 ? unread : unread.slice(0, Math.max(end, 1));
 }
+
+/** How much of a speech the user heard, or undefined when they heard it all. */
+export const heardOf = ({
+  status,
+  text,
+  heardCount,
+  totalSentences,
+  cutoffCharIndex,
+}: SpokenCallMessageResult): string | undefined =>
+  status === "completed" || heardCount >= totalSentences
+    ? undefined
+    : heardCount === 0
+      ? "interrupted; the user heard none of it"
+      : `interrupted; the user heard only up to: ${JSON.stringify(text.slice(0, cutoffCharIndex).trim().slice(-120))}`;
 
 const withPayload = (
   context: OrchestrationMessageContext,

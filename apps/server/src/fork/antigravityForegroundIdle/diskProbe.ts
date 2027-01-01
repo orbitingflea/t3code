@@ -16,6 +16,7 @@ import {
   antigravityProfileRoot,
 } from "../../provider/acp/AntigravityProfilePaths.ts";
 import { classifyAntigravityTurnFailure } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import { protobufFields } from "../antigravityCliRuntime/antigravityCliRuntime.ts";
 import {
   antigravityStateContainer,
   type AntigravityStateLocation,
@@ -403,6 +404,38 @@ export const readAntigravityCompactionCheckpoint = Effect.fn(
       );
     },
     { kind: "missing" },
+  );
+});
+
+/**
+ * The summary the session's latest compaction wrote. ACP reports only its token usage. The
+ * checkpoint step holds it in field 30 -> field 5, beside the media the session keeps.
+ */
+export const readAntigravityCompactionSummary = Effect.fn(
+  "ForkAntigravityForegroundIdle.readCompactionSummary",
+)(function* (state: AntigravityStateLocation, sessionId: string) {
+  if (!NATIVE_SESSION_ID.test(sessionId)) return undefined;
+  const payload = yield* boundedDiskRead(async () => {
+    const file = await resolveSessionStepsDb(state, sessionId);
+    return withReadOnlySqlite(
+      file,
+      (db) =>
+        db
+          .prepare(
+            "SELECT step_payload AS payload FROM steps WHERE step_type = ? AND status = ? ORDER BY idx DESC LIMIT 1",
+          )
+          .get(CHECKPOINT_STEP_TYPE, DONE_STEP_STATUS)?.payload,
+    );
+  }, undefined);
+  if (!(payload instanceof Uint8Array)) return undefined;
+  const checkpoint = protobufFields(payload).find(({ number }) => number === 30);
+  const summary = checkpoint && protobufFields(checkpoint.bytes).find(({ number }) => number === 5);
+  return (
+    summary &&
+    Buffer.from(summary.bytes)
+      .toString("utf8")
+      .replace(/^\s*<summary>|<\/summary>\s*$/g, "")
+      .trim()
   );
 });
 

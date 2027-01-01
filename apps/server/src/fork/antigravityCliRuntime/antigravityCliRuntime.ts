@@ -316,7 +316,7 @@ export const makeAntigravityAccountChangedProbe = Effect.fn("makeAntigravityAcco
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 
 /** The length-delimited fields of one protobuf message, or none when the bytes are not one. */
-function protobufFields(message: Uint8Array) {
+export function protobufFields(message: Uint8Array) {
   const fields: Array<{ readonly number: number; readonly bytes: Uint8Array }> = [];
   let offset = 0;
   const varint = () => {

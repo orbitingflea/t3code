@@ -12328,9 +12328,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: command.threadId,
               providerInstanceId: modelSelection.instanceId,
               capabilities: forkCapabilities,
-              // The fast voice agent runs in another folder, which a native fork cannot move to.
+              // Fast voice agents share a folder of their own, and a native fork cannot leave its folder.
               sameProvider:
-                !isVoiceFastThreadId(command.threadId) &&
+                isVoiceFastThreadId(command.threadId) ===
+                  isVoiceFastThreadId(pendingForkTransfer.sourceThreadId) &&
                 pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
               hasStrongNativeSource:
                 sourceProviderThread?.nativeThreadRef?.strength === "strong" &&

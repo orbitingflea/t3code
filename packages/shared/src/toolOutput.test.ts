@@ -92,6 +92,13 @@ describe("compactDynamicToolOutput", () => {
     ).toEqual(spokenMessage);
     expect(
       spokenMessageFromToolItem({
+        toolName: "t3-code.voice_release_draft",
+        status: "completed",
+        output: { spokenMessage },
+      }),
+    ).toEqual(spokenMessage);
+    expect(
+      spokenMessageFromToolItem({
         toolName: "t3-code.voice_speak",
         status: "completed",
         output: { isError: true, spokenMessage },

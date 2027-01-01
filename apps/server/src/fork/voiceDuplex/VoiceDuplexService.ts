@@ -48,12 +48,14 @@ import * as SpokenCallService from "../spokenCall/SpokenCallService.ts";
 import {
   draftVoiceContext,
   fastVoiceContext,
+  heardOf,
   slowVoiceContext,
   typedContextWithUpdates,
   updatesThatFit,
   withoutVoiceDuplex,
 } from "./voiceDuplexContext.ts";
 import { makeVoiceDuplexStore } from "./VoiceDuplexStore.ts";
+import { makeVoiceFastCompaction } from "./voiceFastCompaction.ts";
 import { makeVoiceSpeechItems } from "./voiceSpeechItem.ts";
 
 /** A thread cannot be forked until its worktree is ready, nor a turn cut off until it has started. */
@@ -124,15 +126,6 @@ const shownInFull = (text: string): SpokenCallService.SpokenCallSpeakResult => {
   };
 };
 
-const heardOf = ({
-  spokenMessage: { status, text, heardCount, totalSentences, cutoffCharIndex },
-}: SpokenCallService.SpokenCallSpeakResult): string | undefined =>
-  status === "completed" || heardCount >= totalSentences
-    ? undefined
-    : heardCount === 0
-      ? "interrupted; the user heard none of it"
-      : `interrupted; the user heard only up to: ${JSON.stringify(text.slice(0, cutoffCharIndex).trim().slice(-120))}`;
-
 const logFailure = <E>(threadId: ThreadId, effect: Effect.Effect<void, E>) =>
   effect.pipe(
     Effect.catchCause((cause) =>
@@ -148,6 +141,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const store = yield* makeVoiceDuplexStore;
   const speechItem = yield* makeVoiceSpeechItems;
+  const compaction = yield* makeVoiceFastCompaction;
   const scope = yield* Effect.scope;
   /** Everything said to the user in one thread passes here one at a time. */
   const gate = yield* KeyedLock.make<ThreadId>();
@@ -205,26 +199,33 @@ const make = Effect.gen(function* () {
     message: VoiceDuplexMessage,
     projectId: ProjectId,
   ) {
+    const threadId = voiceFastThreadIdOf(message.threadId);
     const runId = yield* store.messageRun(voiceFastMessageIdOf(message.messageId));
     const { run } = yield* threads.waitForThread({
       projectId,
-      threadId: voiceFastThreadIdOf(message.threadId),
+      threadId,
       ...(runId === undefined ? {} : { runId }),
       timeoutMs: FAST_REPLY_TIMEOUT_MS,
     });
     if (run?.status === "failed") yield* tellSlow(message);
+    if (run?.status === "completed") yield* compaction.afterRun({ projectId, threadId, run });
   });
 
   const relayToFast = Effect.fn("VoiceDuplexService.relayToFast")(function* (input: {
     readonly message: VoiceDuplexMessage;
+    readonly projectId: ProjectId;
     readonly context: OrchestrationMessageContext;
     readonly voice: LiveVoiceContextPayload;
     readonly modelSelection: ModelSelection;
   }) {
-    const { message, context, voice, modelSelection } = input;
+    const { message, projectId, context, voice, modelSelection } = input;
     const threadId = voiceFastThreadIdOf(message.threadId);
     yield* ensureFastThread(message.threadId);
-    const unread = updatesThatFit(yield* store.undelivered(message.threadId, "fast"));
+    const replaced = yield* compaction.replacedSession({ projectId, threadId });
+    const unread = updatesThatFit(
+      yield* store.undelivered(message.threadId, "fast"),
+      replaced?.updates,
+    );
     const activity = yield* store.activitySince({
       threadId: message.threadId,
       fastThreadId: threadId,
@@ -236,10 +237,12 @@ const make = Effect.gen(function* () {
       threadId,
       messageId: voiceFastMessageIdOf(message.messageId),
       text: message.text,
-      attachments: message.attachments,
+      attachments: [...(replaced?.attachments ?? []), ...message.attachments],
+      ...(replaced === undefined ? {} : { freshContext: true }),
       context: fastVoiceContext(context, voice, {
         latestUserMessageId: message.messageId,
         updates: [
+          ...(replaced?.updates ?? []),
           ...unread.map(({ update }) => update),
           ...(activity === undefined ? [] : [{ kind: "activity" as const, text: activity }]),
         ],
@@ -292,7 +295,7 @@ const make = Effect.gen(function* () {
         markRead,
         inOrder(
           threadId,
-          relayToFast({ message, context, voice, modelSelection }).pipe(
+          relayToFast({ message, projectId, context, voice, modelSelection }).pipe(
             Effect.retry(FAST_RETRY),
             Effect.tapCause(() => tellSlow(message)),
             Effect.andThen(
@@ -429,7 +432,7 @@ const make = Effect.gen(function* () {
         : shownInFull(text);
     yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
 
-    const said = { threadId, kind: "speech" as const, text, heard: heardOf(result) };
+    const said = { threadId, kind: "speech" as const, text, heard: heardOf(result.spokenMessage) };
     if (result.spokenMessage.heardCount > 0) {
       yield* store.add({ ...said, recipient: track === "fast" ? "slow" : "fast" });
     } else if (track === "slow" && result.spokenMessage.interruptReason === "barge_in") {

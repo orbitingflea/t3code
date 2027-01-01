@@ -19,6 +19,7 @@ import {
   VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
   VOICE_TRANSCRIPTION_PENDING_MARKER,
 } from "@t3tools/contracts/fork/voiceTranscription";
+import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ComposerContextId,
@@ -352,6 +353,26 @@ it.effect(
           threadId,
           msg2Id,
           (message) => message.voiceTranscripts?.[att2.id]?.status === "completed",
+        );
+
+        // A fast voice agent's new session is sent its earlier recordings again.
+        const againId = MessageId.make("msg-voice-again");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:voice-again"),
+          threadId,
+          messageId: againId,
+          text: "",
+          attachments: [att1],
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* waitForVoiceMessage(
+          threadId,
+          againId,
+          (message) => message.voiceTranscripts?.[att1.id]?.transcript === "First voice message",
         );
 
         assert.lengthOf(prompts, 2);
@@ -1841,7 +1862,14 @@ function makeRecordingAdapter(input: {
         respondToRuntimeRequest: () => Effect.void,
         readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
         rollbackThread: () => Effect.die("unused rollbackThread"),
-        forkThread: () => Effect.die("unused forkThread"),
+        forkThread: ({ sourceProviderThread, targetThreadId }) => {
+          const copy = makeThread(targetThreadId);
+          const nativeId = `copy of ${sourceProviderThread.nativeThreadRef?.nativeId}`;
+          return Effect.succeed({
+            ...copy,
+            nativeThreadRef: { driver, nativeId, strength: "strong" as const },
+          });
+        },
       };
       return runtime;
     }),
@@ -3469,6 +3497,55 @@ it.effect("releases the workspace for each recording retried while its turn wait
       yield* waitForRunStatus(threadId, waiting.id, (run) => run.status === "completed");
       const delivered = yield* Queue.take(nonAudioTurns);
       for (const text of words) assert.include(delivered.message.text, text);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("copies a fast voice agent's session with the recordings in it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-copy-" });
+    const threadId = voiceFastThreadIdOf(ThreadId.make("thread-voice-copy"));
+    const copyId = voiceFastThreadIdOf(ThreadId.make("thread-voice-copy-2"));
+    const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+    const layer = makeEndToEndVoiceLayer({
+      name: "voice-copy",
+      baseDir,
+      audioTurns,
+      nonAudioTurns: yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>(),
+      transcribeVoice: () => Effect.succeed("Words"),
+      onAudioStartTurn: (turn, driver, events) =>
+        emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+      onNonAudioStartTurn: () => Effect.void,
+    });
+
+    yield* Effect.gen(function* () {
+      yield* seedProjectAndThread(ProjectId.make("project-voice-copy"), threadId, baseDir);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const options = { modelSelection: audioModelSelection };
+      const talk = yield* dispatchPrompt(threadId, "copy-talk", "Hello", options);
+      yield* worker.drain();
+      yield* waitForRunStatus(threadId, talk.id, (run) => run.status === "completed");
+      const { providerThread: source } = yield* Queue.take(audioTurns);
+
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("cmd:copy"),
+        sourceThreadId: threadId,
+        targetThreadId: copyId,
+        sourcePoint: { type: "run", runId: talk.id },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      yield* dispatchPrompt(copyId, "copy-prompt", "Hi", options);
+      yield* worker.drain();
+      const { providerThread: copy } = yield* Queue.take(audioTurns);
+      assert.strictEqual(
+        copy.nativeThreadRef?.nativeId,
+        `copy of ${source.nativeThreadRef?.nativeId}`,
+      );
+      assert.isNotNull(copy.forkedFrom);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

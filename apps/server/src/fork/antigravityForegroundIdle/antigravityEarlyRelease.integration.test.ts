@@ -289,6 +289,18 @@ it.layer(layerSession)("AntigravityAdapter foreground-idle early release integra
       }
     });
 
+  /** A checkpoint step as agy stores one: field 1, then field 30 with the summary in field 5. */
+  const compactionCheckpoint = (summary: string) => {
+    const field = (number: number, bytes: Uint8Array) =>
+      Buffer.concat([Buffer.from([...varint((number << 3) | 2), ...varint(bytes.length)]), bytes]);
+    const varint = (value: number): ReadonlyArray<number> =>
+      value < 128 ? [value] : [(value & 127) | 128, ...varint(value >>> 7)];
+    return Buffer.concat([
+      Buffer.from([8, 23]),
+      field(30, Buffer.concat([field(1, Buffer.from("media")), field(5, Buffer.from(summary))])),
+    ]);
+  };
+
   it.effect(
     "early-releases P1 via real Antigravity disk sandwich (SQLite + transcript + inbox) so queued P2 runs while bg work is active",
     () =>
@@ -411,7 +423,12 @@ it.layer(layerSession)("AntigravityAdapter foreground-idle early release integra
               { idx: 2, stepType: 100, status: 2 },
               { idx: 3, stepType: 15, status: 3 },
               { idx: 4, stepType: 14, status: 3 },
-              { idx: 5, stepType: 23, status: 3 },
+              {
+                idx: 5,
+                stepType: 23,
+                status: 3,
+                payload: compactionCheckpoint("<summary>\nThe user set a timer.\n</summary>"),
+              },
             ],
           );
           yield* fx.emitUpdate({
@@ -423,6 +440,10 @@ it.layer(layerSession)("AntigravityAdapter foreground-idle early release integra
           yield* TestClock.adjust("300 millis");
           const term2 = yield* fx.takeTerminal;
           assert.strictEqual(term2.status, "completed");
+          const compaction = fx.eventsLog.flatMap((e) =>
+            e.type === "turn_item.updated" && e.turnItem.type === "compaction" ? [e.turnItem] : [],
+          );
+          assert.strictEqual(compaction.at(-1)?.summary, "The user set a timer.");
 
           // Settle the held /compact wire prompt cleanly after timer completes.
           yield* fx.emitUpdate({
