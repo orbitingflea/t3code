@@ -576,6 +576,9 @@ describe("VoiceDuplexService", () => {
             message_id, thread_id, role, streaming, created_at, updated_at, payload_json
           )
           VALUES (${id}, ${threadId}, ${role}, 0, ${at}, ${at}, ${JSON.stringify({
+            id,
+            role,
+            attachments: [],
             text: `Text of ${id}`,
             createdBy: role === "user" ? "user" : "agent",
             context: spoken,
@@ -597,8 +600,135 @@ describe("VoiceDuplexService", () => {
     }).pipe(Effect.scoped, Effect.provide(layer())),
   );
 
+  it.effect("tells the fast agent what was said aloud while only the slow one answered", () =>
+    Effect.gen(function* () {
+      const { service, send, play, fast } = yield* conversation;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const fastVoice = voiceContext({ replyMode: "text", fastAgent: true });
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent("thread", makeThread(THREAD, now)),
+          threadCreatedEvent("fast-thread", makeThread(FAST, now)),
+        ],
+      });
+      const recording = (id: string) => ({
+        type: "file" as const,
+        id: `clip-${id}`,
+        name: "Voice.wav",
+        mimeType: "audio/wav",
+        sizeBytes: 1,
+      });
+      const ask = Effect.fn("test.ask")(function* (
+        id: string,
+        context: OrchestrationMessageContext,
+      ) {
+        const messageId = MessageId.make(id);
+        const voice = yield* send(messageId, context);
+        yield* TestClock.adjust("1 second");
+        const at = yield* DateTime.now;
+        const message = makeMessage(THREAD, messageId, at, {
+          role: "user",
+          text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+          context: voice === null ? context : voiceContext(voice),
+          attachments: [recording(id)],
+          voiceTranscripts: {
+            [`clip-${id}`]: { status: "pending", updatedAt: DateTime.formatIso(at) },
+          },
+        });
+        yield* eventSink.write({
+          events: [
+            messageUpdatedEvent(`ask-${id}`, message),
+            ...(voice?.duplex === undefined
+              ? []
+              : [
+                  messageUpdatedEvent(
+                    `ask-fast-${id}`,
+                    makeMessage(FAST, voiceFastMessageIdOf(messageId), at, { role: "user" }),
+                  ),
+                ]),
+          ],
+        });
+        const transcribe = Effect.gen(function* () {
+          yield* TestClock.adjust("1 second");
+          const updatedAt = DateTime.formatIso(yield* DateTime.now);
+          yield* eventSink.write({
+            events: [
+              messageUpdatedEvent(`transcribe-${id}`, {
+                ...message,
+                voiceTranscripts: {
+                  [`clip-${id}`]: {
+                    status: "completed",
+                    transcript: `Words of ${id}.`,
+                    updatedAt,
+                  },
+                },
+              }),
+            ],
+          });
+        });
+        return { transcribe };
+      });
+      const answer = Effect.fn("test.answer")(function* (
+        id: string,
+        text: string,
+        heard: "all" | number | "shown",
+      ) {
+        const afterMessageId = MessageId.make(id);
+        const speech = yield* service
+          .speak({ callerThreadId: THREAD, text, afterMessageId })
+          .pipe(Effect.forkChild);
+        if (heard !== "shown") yield* play(heard);
+        const output = yield* Fiber.join(speech);
+        yield* TestClock.adjust("1 second");
+        yield* eventSink.write({
+          events: [
+            turnItemUpdatedEvent(
+              `answer-${text}`,
+              makeDynamicToolItem(THREAD, TurnItemId.make(text), yield* DateTime.now, {
+                toolName: "mcp__t3-code__voice_speak",
+                input: { text, afterMessageId },
+                output,
+              }),
+            ),
+          ],
+        });
+      });
+
+      yield* ask("together", fastVoice);
+      yield* fast;
+      yield* answer("together", "Both agents know this.", "shown");
+
+      const first = yield* ask("first", spoken);
+      yield* answer("first", "It broke. I am fixing it.", 1);
+      yield* first.transcribe;
+      yield* answer("first", "It is fixed.", "all");
+      const last = yield* ask("last", spoken);
+
+      yield* ask("back", fastVoice);
+      expect(duplexOf(yield* fast)?.updates).toEqual([
+        { kind: "speech", text: "Both agents know this." },
+        {
+          kind: "activity",
+          text: [
+            "User: Words of first.",
+            'Spoken answer (interrupted; the user heard only up to: "It broke."): It broke. I am fixing it.',
+            "Spoken answer: It is fixed.",
+            "User: [Voice message: transcription pending]",
+          ].join("\n"),
+        },
+      ]);
+
+      yield* last.transcribe;
+      yield* ask("after", fastVoice);
+      expect(duplexOf(yield* fast)?.updates).toEqual([
+        { kind: "activity", text: "User: Words of last." },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layer({ voiceDuplexCalls: false }))),
+  );
+
   it.effect(
-    "skips queued, cancelled, and rolled-back typed messages while keeping started ones",
+    "skips queued, cancelled, and rolled-back messages and speech while keeping started ones",
     () =>
       Effect.gen(function* () {
         const { send, fast } = yield* conversation;
@@ -630,9 +760,38 @@ describe("VoiceDuplexService", () => {
               message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json
             )
             VALUES (${id}, ${threadId}, ${runId}, 'user', 0, ${at}, ${at}, ${JSON.stringify({
+              id,
+              role: "user",
+              attachments: [],
               text: `Text of ${id}`,
               createdBy: "user",
             })})
+          `;
+
+        const storeSpeech = (id: string, at: string, runId: string) =>
+          sql`
+            INSERT INTO orchestration_v2_projection_turn_items (
+              turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json,
+              inline_work_output
+            )
+            VALUES (
+              ${id}, ${THREAD}, ${runId}, 1, 'dynamic_tool', 'completed', ${at},
+              ${JSON.stringify({
+                id,
+                toolName: "mcp__t3-code__voice_speak",
+                input: { text: `Speech of ${id}`, afterMessageId: "steered" },
+                output: {
+                  spokenMessage: {
+                    status: "completed",
+                    text: `Speech of ${id}`,
+                    heardCount: 1,
+                    totalSentences: 1,
+                    cutoffCharIndex: `Speech of ${id}`.length,
+                  },
+                },
+              })},
+              1
+            )
           `;
 
         yield* storeMessage(
@@ -658,6 +817,8 @@ describe("VoiceDuplexService", () => {
         yield* storeMessage("starting", THREAD, "2026-01-01T00:00:03.500Z", "run-starting");
         yield* storeMessage("cancelled", THREAD, "2026-01-01T00:00:04.000Z", "run-cancelled");
         yield* storeMessage("rolled-back", THREAD, "2026-01-01T00:00:05.000Z", "run-rolled-back");
+        yield* storeSpeech("steered", "2026-01-01T00:00:02.500Z", "run-running");
+        yield* storeSpeech("rolled-back", "2026-01-01T00:00:05.500Z", "run-rolled-back");
         yield* storeMessage(
           "started-cancelled",
           THREAD,
@@ -677,6 +838,7 @@ describe("VoiceDuplexService", () => {
             kind: "activity",
             text: [
               "User: Text of steered",
+              "Spoken answer: Speech of steered",
               "User: Text of started-cancelled",
               "User: Text of continuation-cancelled",
             ].join("\n"),
