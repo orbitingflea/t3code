@@ -91,7 +91,7 @@ import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
-import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import * as ForkDisabledUpstreamTelemetry from "./fork/disabledUpstreamTelemetry.ts";
 import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -339,7 +339,9 @@ const layerProviderEventLoggers = Layer.effect(
 
 const layerPtyAdapter = NodePtyAdapter.layer;
 
-const layerServerSettings = ServerSettings.layer.pipe(
+const layerServerSettings = ForkDisabledUpstreamTelemetry.withForkDisabledUpstreamSettings(
+  ServerSettings.layer,
+).pipe(
   Layer.provide(ServerSecretStore.layer),
   Layer.provideMerge(ManagedPolicy.layer),
   Layer.provideMerge(SqlitePersistence.layerConfig),
@@ -1018,16 +1020,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
       EventLoopMonitor.layer,
       // The receiver is the one the other layers share: a layer is built once per reference.
       HealthTelemetry.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
-    ).pipe(
-      Layer.provideMerge(
-        // The secret store lets analytics read the linked account again after an opt-in.
-        AnalyticsService.layer.pipe(
-          Layer.provide(ManagedPolicy.layer),
-          Layer.provide(layerServerSettings),
-          Layer.provide(ServerSecretStore.layer),
-        ),
-      ),
-    ),
+    ).pipe(Layer.provideMerge(ForkDisabledUpstreamTelemetry.disabledAnalyticsLayer)),
   ),
   Layer.provideMerge(layerExternalLauncher),
   Layer.provideMerge(RemoteOpenTargets.layer.pipe(Layer.provide(ProcessRunner.layer))),

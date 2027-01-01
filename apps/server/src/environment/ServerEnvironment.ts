@@ -346,7 +346,7 @@ export const make = Effect.gen(function* () {
       shellOlderSettled: true,
       wrappedHistory: true,
       htmlPreviewTheme: true,
-      agentFeedback: true,
+      agentFeedback: false,
       cloudMintKeyManifests: true,
       telemetryTiers: true,
       ...(yield* whiteboardPanelCapabilities()),
