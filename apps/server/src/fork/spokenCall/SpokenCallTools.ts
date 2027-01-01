@@ -20,15 +20,13 @@ import { mapSpokenCallError } from "./spokenCallFailure.ts";
 
 const VoiceSpeakTool = Tool.make(VOICE_SPEAK_TOOL_NAME, {
   description:
-    "Deliver a reply during a live voice call (<spoken_voice_call>) or two-agent voice/meeting session (<live_voice_discussion_mode>). Pass the latest user message ID as afterMessageId. On spoken calls, rejects without playing if a newer user message arrived or the user is speaking and returns heard sentence progress on interruption; in two-agent text voice and meetings, newer user speech does not block delivery, only unread speech from the other agent does.",
+    "Deliver a reply during a voice call (<spoken_voice_call>) or two-agent voice session (<live_voice_discussion_mode>). Pass the latest user message ID as afterMessageId. Spoken calls gate on user speech and return heard progress on interruption.",
   parameters: Schema.Struct({
     text: TrimmedNonEmptyString.check(Schema.isMaxLength(VOICE_SPEAK_MAX_TEXT_LENGTH)).annotate({
-      description:
-        "Reply text to deliver (plain spoken text with no Markdown, paths, or lists on spoken calls).",
+      description: "Reply text (plain spoken text without Markdown, paths, or lists on calls).",
     }),
     afterMessageId: MessageId.annotate({
-      description:
-        "Latest user message ID from <spoken_voice_call> or <live_voice_discussion_mode>.",
+      description: "Latest user message ID from the voice prompt block.",
     }),
   }),
   success: Schema.Struct({
