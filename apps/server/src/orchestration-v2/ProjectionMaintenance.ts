@@ -102,6 +102,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "fork_tree_chat_nodes",
   "fork_tree_chat_sequences",
   "fork_voice_duplex_updates",
+  "fork_voice_duplex_cursors",
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
 ] as const;

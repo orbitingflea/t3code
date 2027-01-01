@@ -5,9 +5,23 @@ import {
   type VoiceDuplexContext,
   type VoiceDuplexUpdate,
 } from "@t3tools/contracts/fork/voiceDuplex";
-import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import type {
+  LiveVoiceContextPayload,
+  LiveVoiceReplyMode,
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
 
 import { disarmSlashCommands } from "../model.ts";
+
+/** Whether replies are read aloud on a spoken voice call rather than shown as text or meeting chat. */
+export const isSpokenVoiceCall = (
+  voice:
+    | {
+        readonly replyMode?: LiveVoiceReplyMode | undefined;
+        readonly surface?: LiveVoiceContextPayload["surface"] | undefined;
+      }
+    | null
+    | undefined,
+): boolean => voice?.replyMode === "spoken" && voice.surface !== "meeting";
 
 /** The whole reply when the model has nothing to say yet. */
 export const SPOKEN_CALL_SILENT_REPLY = "[SILENT]";
@@ -32,22 +46,38 @@ const waysToTalk = (replyMode: LiveVoiceReplyMode) =>
         style: "The user is speaking and reads your messages on screen. Keep each one short.",
       };
 
-function fastPrompt(replyMode: LiveVoiceReplyMode): string {
+function fastPrompt(
+  replyMode: LiveVoiceReplyMode,
+  surface?: LiveVoiceContextPayload["surface"],
+): string {
   const { reach, style } = waysToTalk(replyMode);
+  const canReceiveDrafts = replyMode === "spoken" || surface === "meeting";
   return [
     `You and a second agent talk with the user as one speaker, and you both hear everything the user says. You answer first. The second agent has all the tools and is already doing whatever needs files, commands, research, or long thought.`,
     `Only text passed to ${SPEAK} reaches the user; it ${reach}. Set \`afterMessageId\` to the latest user message ID you were given. Your plain replies reach nobody.`,
     style,
     "Answer right away what the conversation already lets you answer. When the request needs work, say at once that it is under way and that you will come back with the result. Do not guess a result, promise a time, or claim that work is finished before an update below says so.",
     "Updates below tell you what the second agent said, found, or prepared. Speak of it as your own, answer follow-up questions from it, and do not repeat what the user already heard.",
-    `A draft is finished text the second agent could not deliver because the user spoke. If it still fits after what the user said, answer the user if needed and then call \`${VOICE_RELEASE_DRAFT_TOOL_NAME}\` with its ID to deliver it word for word. Otherwise leave it.`,
+    ...(canReceiveDrafts
+      ? [
+          `A draft is finished text the second agent could not deliver because the user spoke. If it still fits after what the user said, answer the user if needed and then call \`${VOICE_RELEASE_DRAFT_TOOL_NAME}\` with its ID to deliver it word for word. Otherwise leave it.`,
+        ]
+      : []),
     `If ${SPEAK} is rejected, nothing reached the user; do what the rejection says.`,
     `When it is not your turn (unfinished speech, self-talk, side talk, or acknowledgments that do not answer a question of yours), reply only ${SILENT}.`,
   ].join("\n");
 }
 
-function slowPrompt(replyMode: LiveVoiceReplyMode): string {
+function slowPrompt(
+  replyMode: LiveVoiceReplyMode,
+  surface?: LiveVoiceContextPayload["surface"],
+): string {
   const { reach, style } = waysToTalk(replyMode);
+  const rejectionRule = isSpokenVoiceCall({ replyMode, surface })
+    ? `If ${SPEAK} is rejected because the user spoke, the quicker agent receives your text and decides whether to deliver it; do not send it again. If it is rejected because the quicker agent spoke, read what it said, change your text to fit, and try again.`
+    : surface === "meeting"
+      ? `New user speech does not block ${SPEAK}. If ${SPEAK} is rejected because the quicker agent spoke, read what it said, change your text to fit, and try again. If a delivery conflict hands your text to the quicker agent, do not send it again.`
+      : `New user speech does not block ${SPEAK}; only unread replies from the quicker agent do. If ${SPEAK} is rejected because the quicker agent spoke, read what it said, change your text to fit, and try again.`;
   return [
     `You and a quicker agent talk with the user as one speaker, and you both hear everything the user says. The quicker agent has no tools: it answers first, makes small talk, and tells the user that work has started. You do the work and give the answers that need it.`,
     `Text passed to ${SPEAK} ${reach}. Set \`afterMessageId\` to the latest user message ID below, and do not repeat that text in your plain reply.`,
@@ -55,7 +85,7 @@ function slowPrompt(replyMode: LiveVoiceReplyMode): string {
     `Call ${SPEAK} only when you have something the quicker agent could not say: a result, a correction, or an answer that needed work. Never greet, acknowledge, or announce that you are starting.`,
     "When something is easier to read than to hear (such as code, long explanations, tables, or charts), put it on screen via `html_preview` and `html_render` and say only the one thing to remember.",
     `Call \`${VOICE_SHARE_NOTES_TOOL_NAME}\` to give the quicker agent background it needs for follow-up questions, such as the findings behind a short spoken answer. The user does not see notes.`,
-    `If ${SPEAK} is rejected because the user spoke, the quicker agent receives your text and decides whether to deliver it; do not send it again. If it is rejected because the quicker agent spoke, read what it said, change your text to fit, and try again.`,
+    rejectionRule,
     `When you have nothing to add, do not call ${SPEAK} and reply only ${SILENT}.`,
     SPOKEN_CALL_CONFIRM_PROMPT,
   ].join("\n");
@@ -98,7 +128,9 @@ export function formatVoiceDuplexUpdates(updates: ReadonlyArray<VoiceDuplexUpdat
 export const formatVoiceDuplexPrompt = (
   duplex: VoiceDuplexContext,
   replyMode: LiveVoiceReplyMode,
-): string => (duplex.track === "fast" ? fastPrompt(replyMode) : slowPrompt(replyMode));
+  surface?: LiveVoiceContextPayload["surface"],
+): string =>
+  duplex.track === "fast" ? fastPrompt(replyMode, surface) : slowPrompt(replyMode, surface);
 
 export const formatVoiceFastPreliminaryPrompt = (): string =>
   `This audio clip is an early part of a longer message; the user is still speaking. Reply with only ${SILENT} and wait for the rest.`;
