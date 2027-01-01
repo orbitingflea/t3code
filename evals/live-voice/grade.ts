@@ -21,7 +21,7 @@ export interface Turn {
   readonly say: string;
   readonly context?: Pick<
     LiveVoiceContextPayload,
-    "chunkRole" | "utteranceId" | "selections" | "duplex"
+    "chunkRole" | "utteranceId" | "selections" | "screen" | "duplex"
   >;
   /** Typed in the chat box, so sent without the call's instructions. */
   readonly typed?: true;

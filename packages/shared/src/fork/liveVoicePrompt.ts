@@ -9,11 +9,13 @@ import {
   type LiveVoiceChunkRole,
   LiveVoiceContextPayload,
   type LiveVoiceReplyMode,
+  type LiveVoiceScreenView,
   type LiveVoiceSelection,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
+import { formatLiveVoiceScreen } from "./liveVoiceScreen.ts";
 import {
   formatLiveVoiceSelections,
   limitLiveVoiceSelections,
@@ -88,6 +90,7 @@ export function createLiveVoiceContextRecord(input?: {
   readonly replyMode?: LiveVoiceReplyMode | undefined;
   readonly fastAgent?: boolean | undefined;
   readonly selections?: ReadonlyArray<LiveVoiceSelection> | undefined;
+  readonly screen?: ReadonlyArray<LiveVoiceScreenView> | undefined;
   readonly chunkRole?: LiveVoiceChunkRole | undefined;
   readonly utteranceId?: string | undefined;
   readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
@@ -97,6 +100,7 @@ export function createLiveVoiceContextRecord(input?: {
     ...(input?.replyMode === undefined ? {} : { replyMode: input.replyMode }),
     ...(input?.fastAgent === true ? { fastAgent: true } : {}),
     ...(selections.length === 0 ? {} : { selections }),
+    ...(input?.screen === undefined || input.screen.length === 0 ? {} : { screen: input.screen }),
     ...(input?.chunkRole === undefined ? {} : { chunkRole: input.chunkRole }),
     ...(input?.utteranceId === undefined ? {} : { utteranceId: input.utteranceId }),
     ...(input?.precedingMessageIds === undefined
@@ -197,6 +201,8 @@ export function appendLiveVoicePromptContext(
   if (updates !== null) blocks.push(updates);
   const selections = formatLiveVoiceSelections(liveVoiceSelectionsOf(liveVoice), audioPieces);
   if (selections !== null) blocks.push(selections);
+  const screen = formatLiveVoiceScreen(liveVoice.screen ?? []);
+  if (screen !== null) blocks.push(screen);
   const suffix = blocks.join("\n\n");
   return text.length === 0 ? suffix : `${text}\n\n${suffix}`;
 }

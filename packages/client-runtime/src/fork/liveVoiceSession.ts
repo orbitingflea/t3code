@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import type { SpokenCallInterruptReason } from "@t3tools/contracts/fork/spokenCall";
+import type { LiveVoiceScreen } from "@t3tools/shared/fork/liveVoiceScreen";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -8,6 +9,7 @@ import { type M, msg, mSource } from "gt-i18n";
 
 import { scopedThreadKey, scopeThreadRef } from "../environment/index.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
+import { LiveVoiceScreenTracker, SCREEN_SAMPLE_MS } from "./liveVoiceScreenTracker.ts";
 import {
   LiveVoiceSelectionTracker,
   type RecordLiveVoiceSelection,
@@ -22,7 +24,11 @@ import {
   matchesLiveVoiceTarget,
   type LiveVoiceTarget,
 } from "./liveVoiceTargetTracker.ts";
-import { LiveVoiceTurnQueue, type LiveVoiceTurnQueueDeps } from "./liveVoiceTurnQueue.ts";
+import {
+  type LiveVoiceOnScreen,
+  LiveVoiceTurnQueue,
+  type LiveVoiceTurnQueueDeps,
+} from "./liveVoiceTurnQueue.ts";
 import type { SpokenCallPlaybackStatus } from "./spokenCallPlayback.ts";
 
 export { isLiveVoiceActiveIn, matchesLiveVoiceTarget, type LiveVoiceTarget };
@@ -122,6 +128,8 @@ export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoice
   readonly notifyError: (message: string) => void;
   /** Reports what the user selects on screen, from what is selected now. */
   readonly observeSelection?: (record: RecordLiveVoiceSelection) => LiveVoiceSelectionObserver;
+  /** Looks at what the chat shows right now; null when that cannot be told. */
+  readonly readScreen?: (target: Target) => LiveVoiceScreen | null;
   /** Puts the session's own errors in the app's language. */
   readonly translate?: M;
 }
@@ -167,6 +175,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private capture: LiveVoiceCapture | null = null;
   private releaseMic: (() => void) | null = null;
   private selectionObserver: LiveVoiceSelectionObserver | null = null;
+  private readonly screen = new LiveVoiceScreenTracker();
+  private screenReadAt = -Infinity;
   private lastFrameAt = 0;
   private sessionAbort: AbortController | null = null;
   private pauseAbort: AbortController | null = null;
@@ -193,6 +203,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         commit();
         if (previous?.environmentId !== this.targets.target?.environmentId)
           this.selections.changeEnvironment(nowMs());
+        this.forgetScreen();
         if (this.capture) this.syncActiveSnapshot(gen);
       },
       onPrepareFailed: (error, gen) =>
@@ -293,6 +304,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           if (this.pauseAbort !== null && fsm.getSnapshot().pendingCheckId === null) {
             this.abortPause();
           }
+          if (this.isMidUtterance() && this.lastFrameAt - this.screenReadAt >= SCREEN_SAMPLE_MS)
+            this.readScreen();
           this.syncActiveSnapshot(gen);
         },
         onError: (message) => isGen() && this.failSession(message, gen),
@@ -524,7 +537,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           target,
           this.mode,
           action.pcm,
-          this.takeSelections(target, action),
+          this.takeOnScreen(target, action),
           action.chunkRole,
           action.utteranceId,
           this.fastAgent,
@@ -535,17 +548,36 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     }
   }
 
-  private takeSelections(
+  private readScreen(): void {
+    const target = this.targets.target;
+    if (!target || !this.deps.readScreen) return;
+    this.screenReadAt = nowMs();
+    this.screen.record(this.deps.readScreen(target), this.screenReadAt);
+  }
+
+  private forgetScreen(): void {
+    this.screen.clear();
+    this.screenReadAt = -Infinity;
+  }
+
+  private takeOnScreen(
     target: Target,
     action: Extract<LiveVoiceSegmenterAction, { type: "send" }>,
-  ) {
+  ): LiveVoiceOnScreen {
     this.selectionObserver?.flush();
-    return this.selections.take({
-      threadKey: scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)),
+    this.readScreen();
+    const clip = {
       startedAt: this.lastFrameAt - action.trailingMs - action.durationMs,
       durationMs: action.durationMs,
-      utteranceId: action.utteranceId,
-    });
+    };
+    return {
+      selections: this.selections.take({
+        ...clip,
+        threadKey: scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)),
+        utteranceId: action.utteranceId,
+      }),
+      screen: this.screen.take(clip),
+    };
   }
 
   private failSession(message: string, gen: number): void {
@@ -577,6 +609,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.selectionObserver?.stop();
     this.selectionObserver = null;
     this.selections.clear();
+    this.forgetScreen();
     this.fsm = null;
     this.spokenCall.dispose();
     this.vadClient?.dispose();

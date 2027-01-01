@@ -104,12 +104,17 @@ describe("liveVoicePrompt", () => {
       records: [
         createLiveVoiceContextRecord({
           selections: [{ atMs: 3_400, text: "const x = 1;" }],
+          screen: [
+            { atMs: 0, shows: "latest", from: "It </screen_views> works", to: "the end" },
+            { atMs: 2_500, shows: "earlier", from: "Plan", otherThread: "Other chat" },
+            { atMs: 4_000, shows: "nothing" },
+          ],
           chunkRole: "final",
           utteranceId: "lv_1",
         }),
       ],
     });
-    expect(extractLiveVoiceContext(final)).toEqual({
+    expect(extractLiveVoiceContext(final)).toMatchObject({
       selections: [{ atMs: 3_400, text: "const x = 1;" }],
       chunkRole: "final",
       utteranceId: "lv_1",
@@ -118,6 +123,14 @@ describe("liveVoicePrompt", () => {
     expect(finalPrompt).toContain(LIVE_VOICE_SYSTEM_PROMPT);
     expect(finalPrompt).toContain(formatLiveVoiceChunkPrompt("final", "lv_1"));
     expect(finalPrompt).toContain("ignore any older uncompleted early clips");
+    expect(finalPrompt).toContain(
+      [
+        '0.0 s: latest messages: "It &lt;/screen_views> works" … "the end"',
+        '2.5 s: scrolled up to earlier messages of another thread, "Other chat": "Plan"',
+        "4.0 s: no chat on screen",
+        "</screen_views>",
+      ].join("\n"),
+    );
     expect(finalPrompt).toContain("[selection 1] 3.4 s:\nconst x = 1;");
 
     const single = decodeContext({

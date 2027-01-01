@@ -1,0 +1,50 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { expect, it } from "vite-plus/test";
+
+import { readChatScreen, registerChatTimeline } from "./chatScreen";
+
+const target = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+
+it("reads only the text that the chat displays, and nothing once it is covered", () => {
+  const page = document.createElement("div");
+  const line = (text: string) => `<div style="height:20px">${text}</div>`;
+  page.innerHTML = `<div data-chat-column style="position:fixed;inset:0 auto auto 0;width:400px;height:300px;font:16px/20px monospace">
+    <div id="scroll" style="height:300px;overflow:auto">
+      <div data-timeline-row-id="1" data-timeline-row-kind="message">${line("zero")}<p style="margin:0;width:10ch">one two   three four five six</p></div>
+      <div data-timeline-row-id="2" data-timeline-row-kind="work">${line("tool call")}</div>
+      <div data-timeline-row-id="3" data-timeline-row-kind="message"><span style="position:absolute;width:1px;height:1px;overflow:hidden">label</span><button style="opacity:0">Copy</button><b>bo</b>ld <i>end</i>${line("")}${line("behind composer")}<div style="height:600px"></div>${line("last")}</div>
+    </div>
+    <div data-chat-composer-stack="true" style="position:absolute;top:130px;height:170px;width:100%">draft</div>
+  </div>`;
+  document.body.append(page);
+  const scroll = page.querySelector<HTMLElement>("#scroll")!;
+  const unregister = registerChatTimeline(scroll, () => scopedThreadKey(target));
+  const read = () => {
+    const screen = readChatScreen(target);
+    return { ...screen, visibleText: screen?.visibleText?.replace(/\s+/gu, " ") };
+  };
+  try {
+    expect(read()).toEqual({
+      shows: "earlier",
+      visibleText: "zero one two three four five six bold end",
+    });
+    // Two lines of the first message are above the top edge now.
+    scroll.scrollTop = 40;
+    expect(read().visibleText).toMatch(/^three four five six bold end/);
+    scroll.scrollTop = scroll.scrollHeight;
+    expect(read().shows).toBe("latest");
+
+    const panel = document.createElement("div");
+    panel.style.cssText = "position:fixed;inset:0;background:white";
+    page.append(panel);
+    expect(readChatScreen(target)).toEqual({ shows: "nothing" });
+    panel.remove();
+    expect(
+      readChatScreen({ ...target, environmentId: EnvironmentId.make("another machine") }),
+    ).toEqual({ shows: "nothing" });
+  } finally {
+    unregister();
+    page.remove();
+  }
+});

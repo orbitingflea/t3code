@@ -2,6 +2,7 @@ import { MessageId } from "@t3tools/contracts/baseSchemas";
 import type {
   LiveVoiceChunkRole,
   LiveVoiceReplyMode,
+  LiveVoiceScreenView,
   LiveVoiceSelection,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
@@ -26,6 +27,8 @@ export interface LiveVoiceTurnQueueDeps<Target> {
     readonly wav: Uint8Array<ArrayBuffer> | null;
     /** What the user selected on screen around this speech, in order. */
     readonly selections: ReadonlyArray<LiveVoiceSelection>;
+    /** What the chat showed on screen during this speech, in order. */
+    readonly screen: ReadonlyArray<LiveVoiceScreenView>;
     readonly replyMode?: LiveVoiceReplyMode | undefined;
     readonly fastAgent?: boolean | undefined;
     readonly chunkRole?: LiveVoiceChunkRole | undefined;
@@ -38,6 +41,12 @@ export interface LiveVoiceTurnQueueDeps<Target> {
     target: Target,
     wav: Uint8Array<ArrayBuffer>,
   ) => Promise<void> | void;
+}
+
+/** What the user had on screen around one recording. */
+export interface LiveVoiceOnScreen {
+  readonly selections: ReadonlyArray<LiveVoiceSelection>;
+  readonly screen: ReadonlyArray<LiveVoiceScreenView>;
 }
 
 interface TurnQueueHost<Target> {
@@ -73,7 +82,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
     target: Target,
     replyMode: LiveVoiceReplyMode,
     pcm: Float32Array | null,
-    selections: ReadonlyArray<LiveVoiceSelection>,
+    { selections, screen }: LiveVoiceOnScreen,
     chunkRole?: LiveVoiceChunkRole,
     utteranceId?: string,
     fastAgent?: boolean,
@@ -106,6 +115,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
                 messageId,
                 wav,
                 selections,
+                screen,
                 replyMode,
                 ...(fastAgent === true ? { fastAgent: true } : {}),
                 ...(chunkRole === undefined ? {} : { chunkRole }),

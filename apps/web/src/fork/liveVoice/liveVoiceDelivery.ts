@@ -46,6 +46,7 @@ import { readServerDefaultSpeechSynthesis } from "../speechSynthesis/useEffectiv
 import { claimVoiceMicrophone } from "../voiceMicrophone";
 import { createBrowserSpokenCallPlaybackDeps } from "./browserSpokenCallPlayback";
 import type { LiveVoiceTarget } from "./liveVoiceSession";
+import { readChatScreen } from "./chatScreen";
 import { observeScreenSelection } from "./screenSelection";
 import { createSileroVadClient } from "./sileroVadClient";
 
@@ -166,6 +167,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
       messageId,
       wav,
       selections,
+      screen,
       replyMode,
       fastAgent,
       chunkRole,
@@ -262,6 +264,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
                   replyMode,
                   fastAgent,
                   selections,
+                  screen,
                   chunkRole,
                   utteranceId,
                   precedingMessageIds,
@@ -293,6 +296,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
     },
     attachUtteranceToDraft: attachLiveVoiceWavToDraft,
     observeSelection: observeScreenSelection,
+    readScreen: readChatScreen,
     claimMicrophone: claimVoiceMicrophone,
     notifyError: (message) => {
       toastManager.add({ type: "error", title: "Live voice", description: message });

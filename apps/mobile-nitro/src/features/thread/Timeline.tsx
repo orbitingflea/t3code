@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -112,6 +113,7 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
+import { registerShownMessage } from "../voice/chatScreen.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
@@ -845,6 +847,32 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   );
 });
 
+/** A user message as its bubble shows it, and the parts that the bubble draws apart. */
+function resolveUserMessageText(
+  message: Extract<TimelineRow["entry"], { type: "message" }>["message"],
+) {
+  const presentation = resolveUserMessagePresentation(message);
+  const body = splitUserMessageFileQuotes(
+    withSecretNames(
+      voiceMessageDisplayText({
+        text: presentation.text,
+        context: message.context,
+        attachments: message.attachments ?? [],
+        voiceTranscripts: message.voiceTranscripts,
+      }),
+    ),
+    message.context?.records,
+  );
+  const citations = collectAssistantCitations(body.text);
+  // Context chips, such as review comments, read as their labels.
+  const withoutRefs = replaceComposerContextReferences(
+    body.text,
+    (reference) => reference.label || reference.kind,
+  );
+  const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
+  return { presentation, body, citations, withoutRefs, shown };
+}
+
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
@@ -880,28 +908,10 @@ const UserMessage = memo(function UserMessage(props: {
       </View>
     );
   }
-  const presentation = resolveUserMessagePresentation(message);
+  const { presentation, body, citations, withoutRefs, shown } = resolveUserMessageText(message);
   const { voiceTranscripts } = message;
-  const body = splitUserMessageFileQuotes(
-    withSecretNames(
-      voiceMessageDisplayText({
-        text: presentation.text,
-        context: message.context,
-        attachments: message.attachments ?? [],
-        voiceTranscripts,
-      }),
-    ),
-    message.context?.records,
-  );
-  const citations = collectAssistantCitations(body.text);
-  // Context chips, such as review comments, read as their labels.
-  const withoutRefs = replaceComposerContextReferences(
-    body.text,
-    (reference) => reference.label || reference.kind,
-  );
   // Copy takes the quoted text along; the bubble shows it as a chip instead.
   const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
-  const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
   const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
@@ -2240,11 +2250,51 @@ const ActivityGroup = memo(function ActivityGroup(props: {
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 const UNDIMMED_STYLE = { opacity: 1 } as const;
 
+type MessageEntry = Extract<
+  ThreadFeedEntry,
+  { type: "message" | "sent-message" | "spoken-message" }
+>;
+
+function isMessageEntry(entry: ThreadFeedEntry): entry is MessageEntry {
+  return (
+    entry.type === "message" || entry.type === "sent-message" || entry.type === "spoken-message"
+  );
+}
+
+/** The text that the user can read in a message's cell. */
+function readMessageEntryText(threadRef: ScopedThreadRef, entry: MessageEntry): string {
+  if (entry.type === "sent-message") return entry.text;
+  if (entry.type === "spoken-message") return spokenCallMessageMarkdown(entry.spokenMessage);
+  const { message } = entry;
+  if (message.role === "user") {
+    // An automation's prompt is folded behind its title.
+    return isAutomationMessage(message) ? "" : resolveUserMessageText(message).shown;
+  }
+  const itemId = message.projectedItem?.item.id;
+  const liveText =
+    message.streaming && itemId !== undefined
+      ? appAtomRegistry.get(environmentThreadDetails.assistantMessageTextAtom(threadRef, itemId))
+      : null;
+  return liveText ?? message.text;
+}
+
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  const { threadRef } = useActions();
+  const { entry } = props.row;
   // Always wrapped, so a sync that starts or ends does not rebuild the cell.
   return (
-    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+    <View
+      ref={(view) => {
+        if (view === null || !isMessageEntry(entry)) return;
+        return registerShownMessage(view, {
+          threadKey: scopedThreadKey(threadRef),
+          key: entry.id,
+          readText: () => readMessageEntryText(threadRef, entry),
+        });
+      }}
+      style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}
+    >
       <TimelineEntryContent row={props.row} />
     </View>
   );

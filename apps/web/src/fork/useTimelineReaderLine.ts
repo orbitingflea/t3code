@@ -2,6 +2,7 @@ import { useLayoutEffect, type RefObject } from "react";
 
 import type { TimelineViewport } from "../components/chat/timelineViewport";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { registerChatTimeline } from "./liveVoice/chatScreen";
 import { holdTimelineReaderLine, type TimelineReaderLine } from "./timelineReaderLine";
 
 /** Attaches the reader-line hold, with who owns the scroll read from the timeline's own state. */
@@ -42,7 +43,9 @@ export function useTimelineReaderLine(
       onHoldEnd: handleHoldEnd,
     });
     readerLineRef.current = readerLine;
+    const unregister = registerChatTimeline(viewport.scrollNode, threadKey);
     return () => {
+      unregister();
       readerLine.dispose();
       if (readerLineRef.current === readerLine) readerLineRef.current = null;
     };

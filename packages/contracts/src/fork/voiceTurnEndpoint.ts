@@ -11,6 +11,8 @@ export const VOICE_VAD_MODEL_HTTP_PATH = "/api/fork/voice/vad-model" as const;
 export const LIVE_VOICE_CONTEXT_KIND = "fork-live-voice" as const;
 export const LIVE_VOICE_MAX_SELECTED_TEXT_CHARS = 2_000 as const;
 export const LIVE_VOICE_MAX_SELECTIONS = 20 as const;
+export const LIVE_VOICE_MAX_SCREEN_VIEWS = 8 as const;
+export const LIVE_VOICE_MAX_SCREEN_EXCERPT_CHARS = 160 as const;
 
 export const LiveVoiceChunkRole = Schema.Literals(["preliminary", "final"]);
 export type LiveVoiceChunkRole = typeof LiveVoiceChunkRole.Type;
@@ -33,6 +35,25 @@ export const LiveVoiceSelection = Schema.Struct({
 });
 export type LiveVoiceSelection = typeof LiveVoiceSelection.Type;
 
+const LiveVoiceScreenExcerpt = Schema.String.check(
+  Schema.isMaxLength(LIVE_VOICE_MAX_SCREEN_EXCERPT_CHARS),
+);
+
+/** The part of the chat that was on screen from one moment of the speech on. */
+export const LiveVoiceScreenView = Schema.Struct({
+  /** From the start of this message's recording. */
+  atMs: Schema.Int,
+  /** The newest messages, older ones the user scrolled up to, or no chat at all. */
+  shows: Schema.Literals(["latest", "earlier", "nothing"]),
+  /** The first words on screen; all of them when `to` is absent. */
+  from: Schema.optionalKey(LiveVoiceScreenExcerpt),
+  /** The last words on screen. */
+  to: Schema.optionalKey(LiveVoiceScreenExcerpt),
+  /** The title of the chat on screen when it is not the one the user talks to. */
+  otherThread: Schema.optionalKey(LiveVoiceScreenExcerpt),
+});
+export type LiveVoiceScreenView = typeof LiveVoiceScreenView.Type;
+
 export const LiveVoiceContextPayload = Schema.Struct({
   /** Absent means "text". */
   replyMode: Schema.optionalKey(LiveVoiceReplyMode),
@@ -44,6 +65,10 @@ export const LiveVoiceContextPayload = Schema.Struct({
   ),
   /** What older clients send instead: the one text selected when the recording ended. */
   selectedText: Schema.optionalKey(LiveVoiceSelectedText),
+  /** What the chat showed during the speech, in order. */
+  screen: Schema.optionalKey(
+    Schema.Array(LiveVoiceScreenView).check(Schema.isMaxLength(LIVE_VOICE_MAX_SCREEN_VIEWS)),
+  ),
   chunkRole: Schema.optionalKey(LiveVoiceChunkRole),
   utteranceId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/))),
   /** Messages carrying the earlier parts of the same utterance, in spoken order. */
