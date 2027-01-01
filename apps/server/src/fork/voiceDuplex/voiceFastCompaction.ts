@@ -214,5 +214,9 @@ export const makeVoiceFastCompaction = Effect.gen(function* () {
     return { updates: [summary, ...told.slice(tooOld + 1)], attachments: attachmentsOf(since) };
   });
 
-  return { afterRun, replacedSession };
+  const clear = (threadId: ThreadId) => {
+    compactions.delete(threadId);
+  };
+
+  return { afterRun, replacedSession, clear };
 });

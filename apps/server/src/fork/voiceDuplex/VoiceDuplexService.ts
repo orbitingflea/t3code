@@ -51,6 +51,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { makeLogicalSessionStore } from "../logicalSession/LogicalSessionStore.ts";
+import { startLogicalSessionLifecycle } from "../logicalSession/logicalSessionLifecycle.ts";
 import * as SpokenCallService from "../spokenCall/SpokenCallService.ts";
 import {
   draftVoiceContext,
@@ -152,6 +153,40 @@ const make = Effect.gen(function* () {
   /** Everything said to the user in one thread passes here one at a time. */
   const gate = yield* KeyedLock.make<ThreadId>();
   const relays = yield* KeyedLock.makeRunner<ThreadId>();
+  const activeCancelsByThread = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
+
+  const registerCancel = (threadId: ThreadId, cancelled: Deferred.Deferred<void>) => {
+    const set = activeCancelsByThread.get(threadId) ?? new Set();
+    set.add(cancelled);
+    activeCancelsByThread.set(threadId, set);
+  };
+
+  const unregisterCancel = (threadId: ThreadId, cancelled: Deferred.Deferred<void>) => {
+    const set = activeCancelsByThread.get(threadId);
+    if (set === undefined) return;
+    set.delete(cancelled);
+    if (set.size === 0) activeCancelsByThread.delete(threadId);
+  };
+
+  const cancelActivePlayback = (threadId: ThreadId) => {
+    const set = activeCancelsByThread.get(threadId);
+    if (set === undefined) return Effect.void;
+    return Effect.forEach(
+      [...set],
+      (deferred) => Deferred.succeed(deferred, undefined).pipe(Effect.ignore),
+      { discard: true },
+    );
+  };
+
+  yield* startLogicalSessionLifecycle({
+    store,
+    threads,
+    random,
+    onSessionInterrupted: cancelActivePlayback,
+    onRunnerReset: (physicalThreadId) => {
+      compaction.clear(physicalThreadId);
+    },
+  });
 
   const fastModelFor = Effect.fn("VoiceDuplexService.fastModelFor")(function* (
     voice: LiveVoiceContextPayload,
@@ -230,13 +265,17 @@ const make = Effect.gen(function* () {
     const threadId = voiceFastThreadIdOf(message.threadId);
     yield* ensureFastThread(message.threadId);
     if ((yield* store.ensureGeneration(message.threadId)) !== expectedGeneration) return false;
+    const existingFast = yield* store.getRunner(message.threadId, FAST_VOICE_RUNNER_ID);
+    const resetAfterRollback = existingFast?.status === "retired";
     yield* store.activateRunner({
       threadId: message.threadId,
       runnerId: FAST_VOICE_RUNNER_ID,
       role: "fast",
       physicalThreadId: threadId,
     });
-    const replaced = yield* compaction.replacedSession({ projectId, threadId });
+    const replaced = resetAfterRollback
+      ? undefined
+      : yield* compaction.replacedSession({ projectId, threadId });
     const pending = yield* store.undelivered(message.threadId, FAST_VOICE_RUNNER_ID);
     const unread = updatesThatFit(pending.updates, replaced?.updates);
     const activity = yield* store.activitySince({
@@ -244,6 +283,7 @@ const make = Effect.gen(function* () {
       physicalThreadId: threadId,
       messageId: message.messageId,
       heardMessageIdPrefix: VOICE_FAST_ID_PREFIX,
+      fromStart: resetAfterRollback,
     });
     yield* threads.dispatch({
       type: "message.dispatch",
@@ -252,7 +292,7 @@ const make = Effect.gen(function* () {
       messageId: voiceFastMessageIdOf(message.messageId),
       text: message.text,
       attachments: [...(replaced?.attachments ?? []), ...message.attachments],
-      ...(replaced === undefined ? {} : { freshContext: true }),
+      ...(replaced === undefined && !resetAfterRollback ? {} : { freshContext: true }),
       context: fastVoiceContext(context, voice, {
         latestUserMessageId: message.messageId,
         updates: [
@@ -508,28 +548,31 @@ const make = Effect.gen(function* () {
           })
         : undefined;
     const isSpoken = voice?.replyMode === "spoken";
-    const result = isSpoken
-      ? yield* spokenCall
-          .speak({
-            threadId,
-            text,
-            afterMessageId,
-            gateOnUserSpeech,
-            started: item?.write({ status: "running" }),
-            cancelled: Deferred.await(cancelled),
-          })
-          .pipe(
-            Effect.tapError((error) =>
-              error.code === "playback_error" && item !== undefined
-                ? item.write({ status: "failed" })
-                : Effect.void,
-            ),
-            Effect.catchIf(
-              ({ code }) => code === "user_speaking" || code === "unread_user_message",
-              blockedByUser,
-            ),
-          )
-      : shownInFull(text);
+    registerCancel(threadId, cancelled);
+    const result = yield* (
+      isSpoken
+        ? spokenCall
+            .speak({
+              threadId,
+              text,
+              afterMessageId,
+              gateOnUserSpeech,
+              started: item?.write({ status: "running" }),
+              cancelled: Deferred.await(cancelled),
+            })
+            .pipe(
+              Effect.tapError((error) =>
+                error.code === "playback_error" && item !== undefined
+                  ? item.write({ status: "failed" })
+                  : Effect.void,
+              ),
+              Effect.catchIf(
+                ({ code }) => code === "user_speaking" || code === "unread_user_message",
+                blockedByUser,
+              ),
+            )
+        : Effect.succeed(shownInFull(text))
+    ).pipe(Effect.ensuring(Effect.sync(() => unregisterCancel(threadId, cancelled))));
 
     const postGeneration = yield* store
       .ensureGeneration(threadId)

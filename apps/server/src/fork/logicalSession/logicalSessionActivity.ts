@@ -70,14 +70,18 @@ export const makeLogicalSessionActivity = (sql: SqlClient.SqlClient) =>
     readonly physicalThreadId: ThreadId;
     readonly messageId: MessageId;
     readonly heardMessageIdPrefix?: string | undefined;
+    readonly fromStart?: boolean | undefined;
   }) {
-    const since = (yield* sql<{ readonly created_at: string | null }>`
-      SELECT MAX(created_at) AS created_at FROM orchestration_v2_projection_messages
-      WHERE thread_id = ${input.physicalThreadId} AND role = 'user'
-    `.pipe(NodeSqliteClient.readOnly))[0]?.created_at;
+    const since =
+      input.fromStart === true
+        ? ""
+        : (yield* sql<{ readonly created_at: string | null }>`
+            SELECT MAX(created_at) AS created_at FROM orchestration_v2_projection_messages
+            WHERE thread_id = ${input.physicalThreadId} AND role = 'user'
+          `.pipe(NodeSqliteClient.readOnly))[0]?.created_at;
     if (since == null) return undefined;
     const heardClause =
-      input.heardMessageIdPrefix === undefined
+      input.fromStart === true || input.heardMessageIdPrefix === undefined
         ? sql`1 = 1`
         : sql`NOT EXISTS (
             SELECT 1 FROM orchestration_v2_projection_messages AS heard

@@ -2,7 +2,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
+  EventId,
   MessageId,
   ProjectId,
   RunId,
@@ -21,6 +24,7 @@ import { voiceFastMessageIdOf, voiceFastThreadIdOf } from "@t3tools/contracts/fo
 import type { LiveVoiceContextPayload } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import type {
   OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -144,6 +148,7 @@ const conversation = Effect.gen(function* () {
     world,
     service,
     call,
+    playback,
     send,
     play,
     say,
@@ -169,6 +174,8 @@ class World extends Context.Service<
     backgroundTasks: ReadonlyArray<{ readonly id: string }>;
     /** Commands to the copies that are compacted. */
     readonly toCopy: Queue.Queue<OrchestrationV2Command>;
+    readonly forceStopped: Queue.Queue<ThreadId>;
+    readonly domainEvents: Queue.Queue<OrchestrationV2DomainEvent>;
   }
 >()("t3/fork/voiceDuplex/VoiceDuplexService.test/World") {}
 
@@ -187,6 +194,8 @@ const layerWorld = Layer.effect(
       turnItems: [],
       backgroundTasks: [],
       toCopy: yield* Queue.unbounded<OrchestrationV2Command>(),
+      forceStopped: yield* Queue.unbounded<ThreadId>(),
+      domainEvents: yield* Queue.unbounded<OrchestrationV2DomainEvent>(),
     };
   }),
 );
@@ -241,9 +250,18 @@ const layerThreads = Layer.effect(
                   turnItems: [{ type: "compaction", status: "completed", summary: "They met." }],
                 },
           ),
+        streamReactorEvents: () => Stream.fromQueue(world.domainEvents),
+        forceStopThread: ({ threadId }: { readonly threadId: ThreadId }) =>
+          Queue.offer(world.forceStopped, threadId).pipe(
+            Effect.as({ outcome: "released", sharedWithThreadIds: [] }),
+          ),
         dispatch: (command: OrchestrationV2Command) =>
           Effect.suspend((): Effect.Effect<unknown, string> => {
-            if (command.type === "thread.fork" || command.type === "thread.delete") {
+            if (
+              command.type === "thread.fork" ||
+              command.type === "thread.delete" ||
+              command.type === "thread.stop"
+            ) {
               return Queue.offer(world.toCopy, command);
             }
             if (command.type !== "message.dispatch") return Effect.die(command.type);
@@ -1400,6 +1418,204 @@ describe("VoiceDuplexService", () => {
           );
           expect(unread.map(({ update }) => update.text)).toEqual(["Arrived mid-delivery."]);
         }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect(
+      "stops non-primary runners, cancels active playback, and fences stale speech on committed stop",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* World;
+          const duplex = yield* VoiceDuplexService.VoiceDuplexService;
+          const store = yield* makeLogicalSessionStore;
+          const { call, send, fast, playback } = yield* conversation;
+          const workerThreadId = ThreadId.make("thread:worker-stop");
+          const now = yield* DateTime.now;
+          const runId = RunId.make("run-force-stop");
+
+          yield* send(QUESTION, spoken);
+          yield* fast;
+          yield* store.activateRunner({
+            threadId: THREAD,
+            runnerId: LogicalRunnerId.make("worker-stop"),
+            role: "worker",
+            physicalThreadId: workerThreadId,
+          });
+
+          const speaking = yield* duplex
+            .speak({
+              callerThreadId: FAST,
+              text: "Still talking when stop arrives.",
+              afterMessageId: QUESTION,
+            })
+            .pipe(Effect.flip, Effect.forkChild);
+          const played = yield* Queue.take(playback);
+          expect(played.type).toBe("play");
+          if (played.type !== "play") return;
+
+          // Cancelled interrupt items (e.g. resuming a held queue) must not stop the session.
+          yield* Queue.offer(
+            world.domainEvents,
+            turnItemUpdatedEvent(
+              EventId.make("event:interrupt-cancelled"),
+              makeTurnItem(THREAD, TurnItemId.make("item:interrupt-cancelled"), now, {
+                type: "run_interrupt_request",
+                status: "cancelled",
+                runId,
+                message: "Cancelled",
+              }),
+            ),
+          );
+          yield* Queue.offer(
+            world.domainEvents,
+            turnItemUpdatedEvent(
+              EventId.make("event:interrupt-force"),
+              makeTurnItem(THREAD, TurnItemId.make("item:interrupt-force"), now, {
+                type: "run_interrupt_request",
+                status: "completed",
+                runId,
+                message: "Force stopped by user",
+              }),
+            ),
+          );
+          // The later interrupted run update for the same run must not double-bump generation.
+          yield* Queue.offer(
+            world.domainEvents,
+            runEvent(
+              EventId.make("event:run-interrupted-dup"),
+              "run.updated",
+              makeRun(THREAD, runId, now, { status: "interrupted", completedAt: now }),
+            ),
+          );
+
+          expect((yield* Queue.take(playback)).type).toBe("cancel");
+          yield* call.reportPlayback({
+            threadId: THREAD,
+            clientId: CLIENT,
+            utteranceId: played.utteranceId,
+            outcome: "interrupted",
+            interruptReason: "manual_stop",
+            spokenSentenceCount: 0,
+          });
+          const error = yield* Fiber.join(speaking);
+          expect(error.code).toBe("stale_generation");
+
+          const forceStopped = [
+            yield* Queue.take(world.forceStopped),
+            yield* Queue.take(world.forceStopped),
+          ];
+          expect(forceStopped).toEqual([FAST, workerThreadId]);
+          const stopCommands = [yield* Queue.take(world.toCopy), yield* Queue.take(world.toCopy)];
+          expect(stopCommands).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ type: "thread.stop", threadId: FAST }),
+              expect.objectContaining({ type: "thread.stop", threadId: workerThreadId }),
+            ]),
+          );
+          expect((yield* store.getState(THREAD)).generation).toBe(2);
+        }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect(
+      "clears discarded speech only on committed rollback and restarts the fast runner with freshContext",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* World;
+          const duplex = yield* VoiceDuplexService.VoiceDuplexService;
+          const store = yield* makeLogicalSessionStore;
+          const { send, fast } = yield* conversation;
+          const now = yield* DateTime.now;
+
+          yield* send(QUESTION, textVoice);
+          yield* fast;
+          yield* duplex.speak({
+            callerThreadId: FAST,
+            text: "Discarded pre-rollback reply.",
+            afterMessageId: QUESTION,
+          });
+
+          // An uncommitted rollback request must not wipe the session.
+          yield* Queue.offer(world.domainEvents, {
+            id: EventId.make("event:rollback-requested"),
+            type: "checkpoint.rollback-requested",
+            threadId: THREAD,
+            occurredAt: now,
+            payload: {
+              scopeId: CheckpointScopeId.make("scope:1"),
+              checkpointId: CheckpointId.make("checkpoint:1"),
+              requestedAt: now,
+            },
+          });
+          // Two rolled-back runs in one commit share occurredAt and reset the session once.
+          yield* Queue.offer(
+            world.domainEvents,
+            runEvent(
+              EventId.make("event:rolled-back-1"),
+              "run.updated",
+              makeRun(THREAD, RunId.make("run-rb-1"), now, {
+                status: "rolled_back",
+                completedAt: now,
+              }),
+            ),
+          );
+          yield* Queue.offer(
+            world.domainEvents,
+            runEvent(
+              EventId.make("event:rolled-back-2"),
+              "run.updated",
+              makeRun(THREAD, RunId.make("run-rb-2"), now, {
+                status: "rolled_back",
+                completedAt: now,
+              }),
+            ),
+          );
+
+          expect(yield* Queue.take(world.toCopy)).toMatchObject({
+            type: "thread.stop",
+            threadId: FAST,
+          });
+          expect((yield* store.getState(THREAD)).generation).toBe(2);
+
+          // Next typed message must not see discarded speech from before rollback.
+          const afterTyped = yield* send(MessageId.make("typed-after-rollback"), undefined);
+          expect(afterTyped).toBeNull();
+
+          // Next voice duplex turn restarts the fast runner cleanly with freshContext.
+          yield* send(MessageId.make("voice-after-rollback"), textVoice);
+          const fastNext = yield* fast;
+          expect(fastNext.freshContext).toBe(true);
+          expect(extractLiveVoiceContext(fastNext.context)?.duplex?.updates ?? []).toEqual([]);
+        }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect("stops and deletes non-primary runners on committed thread deletion", () =>
+      Effect.gen(function* () {
+        const world = yield* World;
+        const store = yield* makeLogicalSessionStore;
+        const { send, fast } = yield* conversation;
+        const now = yield* DateTime.now;
+
+        yield* send(QUESTION, textVoice);
+        yield* fast;
+
+        yield* Queue.offer(world.domainEvents, {
+          id: EventId.make("event:thread-deleted"),
+          type: "thread.deleted",
+          threadId: THREAD,
+          occurredAt: now,
+          payload: makeThread(THREAD, now, { deletedAt: now }),
+        });
+
+        const commands = [yield* Queue.take(world.toCopy), yield* Queue.take(world.toCopy)];
+        expect(commands).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ type: "thread.stop", threadId: FAST }),
+            expect.objectContaining({ type: "thread.delete", threadId: FAST }),
+          ]),
+        );
+        expect((yield* store.getState(THREAD)).runners.map((runner) => runner.role)).toEqual([
+          "primary",
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(layer())),
     );
   });
 });

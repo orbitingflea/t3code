@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeLogicalSessionActivity } from "./logicalSessionActivity.ts";
+export { ensureLogicalSessionSchema } from "./logicalSessionSchema.ts";
 
 export interface UndeliveredBatch {
   readonly updates: ReadonlyArray<StoredLogicalUpdate>;
@@ -74,117 +75,6 @@ const runnerFromRow = (row: RunnerRow): LogicalSessionRunner => ({
   status: row.status,
 });
 
-export const ensureLogicalSessionSchema = Effect.fn("LogicalSessionStore.ensureSchema")(function* (
-  sql: SqlClient.SqlClient,
-) {
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS fork_logical_sessions (
-      thread_id TEXT PRIMARY KEY,
-      generation INTEGER NOT NULL DEFAULT 1,
-      updated_at TEXT NOT NULL
-    )
-  `;
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS fork_logical_session_runners (
-      thread_id TEXT NOT NULL,
-      runner_id TEXT NOT NULL,
-      role TEXT NOT NULL,
-      physical_thread_id TEXT NOT NULL,
-      generation INTEGER NOT NULL DEFAULT 1,
-      cursor_seq INTEGER NOT NULL DEFAULT 0,
-      acknowledged_seq INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'active',
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (thread_id, runner_id)
-    )
-  `;
-  yield* sql`
-    CREATE UNIQUE INDEX IF NOT EXISTS fork_logical_session_runners_physical_idx
-      ON fork_logical_session_runners (physical_thread_id)
-  `;
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS fork_logical_session_updates (
-      seq INTEGER PRIMARY KEY AUTOINCREMENT,
-      thread_id TEXT NOT NULL,
-      author_runner_id TEXT NOT NULL,
-      target_runner_id TEXT,
-      kind TEXT NOT NULL,
-      text TEXT NOT NULL,
-      heard TEXT,
-      self_unseen INTEGER NOT NULL DEFAULT 0,
-      delivered INTEGER NOT NULL DEFAULT 0
-    )
-  `;
-  yield* sql`
-    CREATE INDEX IF NOT EXISTS fork_logical_session_updates_thread_seq_idx
-      ON fork_logical_session_updates (thread_id, seq)
-  `;
-  yield* sql`
-    CREATE INDEX IF NOT EXISTS fork_logical_session_updates_target_idx
-      ON fork_logical_session_updates (thread_id, target_runner_id, delivered, seq)
-  `;
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS fork_logical_session_cursors (
-      thread_id TEXT NOT NULL,
-      runner_id TEXT NOT NULL,
-      message_id TEXT NOT NULL,
-      through_seq INTEGER NOT NULL,
-      PRIMARY KEY (thread_id, runner_id, message_id)
-    )
-  `;
-  const legacyTables = yield* sql<{ readonly name: string }>`
-    SELECT name FROM sqlite_master
-    WHERE type = 'table' AND name IN ('fork_voice_duplex_updates', 'fork_voice_duplex_cursors')
-  `;
-  const hasLegacyUpdates = legacyTables.some(({ name }) => name === "fork_voice_duplex_updates");
-  const hasLegacyCursors = legacyTables.some(({ name }) => name === "fork_voice_duplex_cursors");
-  if (hasLegacyUpdates) {
-    const now = DateTime.formatIso(yield* DateTime.now);
-    yield* sql`
-      INSERT OR IGNORE INTO fork_logical_sessions (thread_id, generation, updated_at)
-      SELECT DISTINCT thread_id, 1, ${now} FROM fork_voice_duplex_updates
-    `.pipe(Effect.asVoid);
-    yield* sql`
-      INSERT OR IGNORE INTO fork_logical_session_runners (
-        thread_id, runner_id, role, physical_thread_id, generation,
-        cursor_seq, acknowledged_seq, status, updated_at
-      )
-      SELECT DISTINCT thread_id, 'primary', 'primary', thread_id, 1, 0, 0, 'active', ${now}
-      FROM fork_voice_duplex_updates
-    `.pipe(Effect.asVoid);
-    yield* sql`
-      INSERT OR IGNORE INTO fork_logical_session_updates (
-        seq, thread_id, author_runner_id, target_runner_id, kind, text, heard, delivered
-      )
-      SELECT
-        seq,
-        thread_id,
-        CASE WHEN recipient = 'fast' THEN 'primary' ELSE 'fast' END,
-        CASE WHEN recipient = 'slow' THEN 'primary' ELSE recipient END,
-        kind,
-        text,
-        heard,
-        CASE WHEN delivered > 0 THEN 1 ELSE 0 END
-      FROM fork_voice_duplex_updates
-    `.pipe(Effect.asVoid);
-  }
-  if (hasLegacyCursors) {
-    yield* sql`
-      INSERT OR IGNORE INTO fork_logical_session_cursors (
-        thread_id, runner_id, message_id, through_seq
-      )
-      SELECT
-        thread_id,
-        CASE WHEN recipient = 'slow' THEN 'primary' ELSE recipient END,
-        message_id,
-        through_seq
-      FROM fork_voice_duplex_cursors
-    `.pipe(Effect.asVoid);
-  }
-  yield* sql`DROP TABLE IF EXISTS fork_voice_duplex_updates;`;
-  yield* sql`DROP TABLE IF EXISTS fork_voice_duplex_cursors;`;
-});
-
 /**
  * Durable N-runner coordination store for one logical session thread: fencing generations,
  * runner offsets, broadcast speech metadata, private handoffs, and main-thread activity catch-up.
@@ -193,6 +83,26 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   const activitySince = makeLogicalSessionActivity(sql);
+
+  const hasSession = (threadId: ThreadId) =>
+    sql<{ readonly found: number }>`
+      SELECT 1 AS found FROM fork_logical_sessions WHERE thread_id = ${threadId} LIMIT 1
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.length > 0),
+    );
+
+  const nonPrimaryPhysicalThreads = (threadId: ThreadId) =>
+    sql<{ readonly physical_thread_id: ThreadId }>`
+      SELECT physical_thread_id FROM fork_logical_session_runners
+      WHERE thread_id = ${threadId}
+        AND role <> 'primary'
+        AND physical_thread_id <> ${threadId}
+      ORDER BY runner_id
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.map(({ physical_thread_id }) => physical_thread_id)),
+    );
 
   const ensureGeneration = Effect.fn("LogicalSessionStore.ensureGeneration")(function* (
     threadId: ThreadId,
@@ -311,12 +221,42 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
         updated_at = ${now}
       RETURNING generation
     `;
+    const next = rows[0]!.generation;
     yield* sql`
       UPDATE fork_logical_session_runners
       SET status = ${nextStatus}, updated_at = ${now}
-      WHERE thread_id = ${threadId} AND status = 'active'
+      WHERE thread_id = ${threadId} AND status = 'active' AND generation < ${next}
     `.pipe(Effect.asVoid);
-    return rows[0]!.generation;
+    return next;
+  });
+
+  const resetForRollback = Effect.fn("LogicalSessionStore.resetForRollback")(function* (
+    threadId: ThreadId,
+    options?: { readonly deleteNonPrimaryRunners?: boolean | undefined },
+  ) {
+    const generation = yield* bumpGeneration(threadId, "retired");
+    const now = yield* nowIso;
+    yield* sql`DELETE FROM fork_logical_session_updates WHERE thread_id = ${threadId}`.pipe(
+      Effect.asVoid,
+    );
+    yield* sql`DELETE FROM fork_logical_session_cursors WHERE thread_id = ${threadId}`.pipe(
+      Effect.asVoid,
+    );
+    if (options?.deleteNonPrimaryRunners === true) {
+      yield* sql`
+        DELETE FROM fork_logical_session_runners
+        WHERE thread_id = ${threadId} AND role <> 'primary'
+      `.pipe(Effect.asVoid);
+    }
+    yield* sql`
+      UPDATE fork_logical_session_runners
+      SET cursor_seq = 0,
+          acknowledged_seq = 0,
+          status = 'retired',
+          updated_at = ${now}
+      WHERE thread_id = ${threadId}
+    `.pipe(Effect.asVoid);
+    return generation;
   });
 
   const recordSpeech = Effect.fn("LogicalSessionStore.recordSpeech")(function* (input: {
@@ -514,6 +454,8 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
     );
 
   return {
+    hasSession,
+    nonPrimaryPhysicalThreads,
     ensureGeneration,
     getRunner,
     listRunners,
@@ -521,6 +463,7 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
     getState,
     activateRunner,
     bumpGeneration,
+    resetForRollback,
     recordSpeech,
     addHandoff,
     undelivered,
