@@ -1477,7 +1477,19 @@ describe("VoiceDuplexService", () => {
               }),
             ),
           );
-          // The later interrupted run update for the same run must not double-bump generation.
+          // A repeated interrupt request or later interrupted update for the same run must not double-bump generation.
+          yield* Queue.offer(
+            world.domainEvents,
+            turnItemUpdatedEvent(
+              EventId.make("event:interrupt-force-dup"),
+              makeTurnItem(THREAD, TurnItemId.make("item:interrupt-force-dup"), now, {
+                type: "run_interrupt_request",
+                status: "completed",
+                runId,
+                message: "Force stopped by user",
+              }),
+            ),
+          );
           yield* Queue.offer(
             world.domainEvents,
             runEvent(
@@ -1587,9 +1599,10 @@ describe("VoiceDuplexService", () => {
         }).pipe(Effect.scoped, Effect.provide(layer())),
     );
 
-    it.effect("stops and deletes non-primary runners on committed thread deletion", () =>
+    it.effect("stops, deletes, and retires non-primary runners on committed thread deletion", () =>
       Effect.gen(function* () {
         const world = yield* World;
+        const duplex = yield* VoiceDuplexService.VoiceDuplexService;
         const store = yield* makeLogicalSessionStore;
         const { send, fast } = yield* conversation;
         const now = yield* DateTime.now;
@@ -1612,9 +1625,18 @@ describe("VoiceDuplexService", () => {
             expect.objectContaining({ type: "thread.delete", threadId: FAST }),
           ]),
         );
-        expect((yield* store.getState(THREAD)).runners.map((runner) => runner.role)).toEqual([
-          "primary",
-        ]);
+        expect((yield* store.getState(THREAD)).runners.every((r) => r.status === "retired")).toBe(
+          true,
+        );
+        // Late speech from a retired runner must be rejected rather than re-registering on the deleted session.
+        const lateError = yield* duplex
+          .speak({
+            callerThreadId: FAST,
+            text: "Late reply after deletion.",
+            afterMessageId: QUESTION,
+          })
+          .pipe(Effect.flip);
+        expect(lateError.code).toBe("stale_generation");
       }).pipe(Effect.scoped, Effect.provide(layer())),
     );
   });

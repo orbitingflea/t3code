@@ -34,18 +34,20 @@ export const startLogicalSessionLifecycle: (
   deps: LogicalSessionLifecycleDeps,
 ) => Effect.Effect<void, never, Scope.Scope> = Effect.fn("LogicalSessionLifecycle.start")(
   function* ({ store, threads, random, onSessionInterrupted, onRunnerReset }) {
-    const handledStopRuns = new Set<RunId>();
+    /** Maps each runId already handled to whether force-stop was already applied. */
+    const handledStopRuns = new Map<RunId, boolean>();
     const lastRollbackAtByThread = new Map<ThreadId, number>();
 
-    const rememberStoppedRun = (runId: RunId | null | undefined) => {
-      if (runId == null) return false;
-      if (handledStopRuns.has(runId)) return true;
+    const shouldHandleStop = (runId: RunId | null | undefined, force: boolean) => {
+      if (runId == null) return true;
+      const previousForce = handledStopRuns.get(runId);
+      if (previousForce === true || (previousForce === false && !force)) return false;
       if (handledStopRuns.size >= MAX_HANDLED_STOP_RUNS) {
-        const oldest = handledStopRuns.values().next().value;
+        const oldest = handledStopRuns.keys().next().value;
         if (oldest !== undefined) handledStopRuns.delete(oldest);
       }
-      handledStopRuns.add(runId);
-      return false;
+      handledStopRuns.set(runId, force);
+      return true;
     };
 
     const stopPhysicalRunner = Effect.fn("LogicalSessionLifecycle.stopPhysicalRunner")(function* (
@@ -91,9 +93,7 @@ export const startLogicalSessionLifecycle: (
       const physicalThreads = yield* store
         .nonPrimaryPhysicalThreads(threadId)
         .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ThreadId>));
-      yield* store
-        .resetForRollback(threadId, { deleteNonPrimaryRunners: deleting })
-        .pipe(Effect.ignore({ log: "Warn" }));
+      yield* store.resetForRollback(threadId).pipe(Effect.ignore({ log: "Warn" }));
       yield* onSessionInterrupted(threadId);
       for (const physicalThreadId of physicalThreads) {
         onRunnerReset(physicalThreadId);
@@ -125,7 +125,7 @@ export const startLogicalSessionLifecycle: (
             return yield* resetSession(event.threadId, false);
           }
           if (event.payload.status === "interrupted") {
-            if (rememberStoppedRun(event.payload.id)) return;
+            if (!shouldHandleStop(event.payload.id, false)) return;
             return yield* stopSession(event.threadId, false);
           }
           return;
@@ -134,8 +134,16 @@ export const startLogicalSessionLifecycle: (
             event.payload.type === "run_interrupt_request" &&
             event.payload.status !== "cancelled"
           ) {
-            rememberStoppedRun(event.runId);
-            return yield* stopSession(event.threadId, event.payload.message === FORCE_STOP_REASON);
+            const force = event.payload.message === FORCE_STOP_REASON;
+            if (!shouldHandleStop(event.runId, force)) return;
+            return yield* stopSession(event.threadId, force);
+          }
+          if (
+            event.payload.type === "run_interrupt_result" &&
+            event.payload.message === FORCE_STOP_REASON
+          ) {
+            if (!shouldHandleStop(event.runId, true)) return;
+            return yield* stopSession(event.threadId, true);
           }
           return;
         case "provider-session.detached":

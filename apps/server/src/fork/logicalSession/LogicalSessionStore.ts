@@ -212,51 +212,60 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
     threadId: ThreadId,
     nextStatus: Exclude<LogicalRunnerStatus, "active">,
   ) {
-    const now = yield* nowIso;
-    const rows = yield* sql<{ readonly generation: number }>`
-      INSERT INTO fork_logical_sessions (thread_id, generation, updated_at)
-      VALUES (${threadId}, 2, ${now})
-      ON CONFLICT (thread_id) DO UPDATE SET
-        generation = generation + 1,
-        updated_at = ${now}
-      RETURNING generation
-    `;
-    const next = rows[0]!.generation;
-    yield* sql`
-      UPDATE fork_logical_session_runners
-      SET status = ${nextStatus}, updated_at = ${now}
-      WHERE thread_id = ${threadId} AND status = 'active' AND generation < ${next}
-    `.pipe(Effect.asVoid);
-    return next;
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const now = yield* nowIso;
+        const rows = yield* sql<{ readonly generation: number }>`
+          INSERT INTO fork_logical_sessions (thread_id, generation, updated_at)
+          VALUES (${threadId}, 2, ${now})
+          ON CONFLICT (thread_id) DO UPDATE SET
+            generation = generation + 1,
+            updated_at = ${now}
+          RETURNING generation
+        `;
+        const next = rows[0]!.generation;
+        yield* sql`
+          UPDATE fork_logical_session_runners
+          SET status = ${nextStatus}, updated_at = ${now}
+          WHERE thread_id = ${threadId} AND status = 'active' AND generation < ${next}
+        `.pipe(Effect.asVoid);
+        return next;
+      }),
+    );
   });
 
   const resetForRollback = Effect.fn("LogicalSessionStore.resetForRollback")(function* (
     threadId: ThreadId,
-    options?: { readonly deleteNonPrimaryRunners?: boolean | undefined },
   ) {
-    const generation = yield* bumpGeneration(threadId, "retired");
-    const now = yield* nowIso;
-    yield* sql`DELETE FROM fork_logical_session_updates WHERE thread_id = ${threadId}`.pipe(
-      Effect.asVoid,
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const now = yield* nowIso;
+        const rows = yield* sql<{ readonly generation: number }>`
+          INSERT INTO fork_logical_sessions (thread_id, generation, updated_at)
+          VALUES (${threadId}, 2, ${now})
+          ON CONFLICT (thread_id) DO UPDATE SET
+            generation = generation + 1,
+            updated_at = ${now}
+          RETURNING generation
+        `;
+        const generation = rows[0]!.generation;
+        yield* sql`DELETE FROM fork_logical_session_updates WHERE thread_id = ${threadId}`.pipe(
+          Effect.asVoid,
+        );
+        yield* sql`DELETE FROM fork_logical_session_cursors WHERE thread_id = ${threadId}`.pipe(
+          Effect.asVoid,
+        );
+        yield* sql`
+          UPDATE fork_logical_session_runners
+          SET cursor_seq = 0,
+              acknowledged_seq = 0,
+              status = 'retired',
+              updated_at = ${now}
+          WHERE thread_id = ${threadId}
+        `.pipe(Effect.asVoid);
+        return generation;
+      }),
     );
-    yield* sql`DELETE FROM fork_logical_session_cursors WHERE thread_id = ${threadId}`.pipe(
-      Effect.asVoid,
-    );
-    if (options?.deleteNonPrimaryRunners === true) {
-      yield* sql`
-        DELETE FROM fork_logical_session_runners
-        WHERE thread_id = ${threadId} AND role <> 'primary'
-      `.pipe(Effect.asVoid);
-    }
-    yield* sql`
-      UPDATE fork_logical_session_runners
-      SET cursor_seq = 0,
-          acknowledged_seq = 0,
-          status = 'retired',
-          updated_at = ${now}
-      WHERE thread_id = ${threadId}
-    `.pipe(Effect.asVoid);
-    return generation;
   });
 
   const recordSpeech = Effect.fn("LogicalSessionStore.recordSpeech")(function* (input: {

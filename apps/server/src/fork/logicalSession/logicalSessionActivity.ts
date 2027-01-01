@@ -137,7 +137,19 @@ export const makeLogicalSessionActivity = (sql: SqlClient.SqlClient) =>
       ORDER BY at DESC, message.created_at DESC, message.message_id DESC
       LIMIT ${MAX_ACTIVITY_MESSAGES}
     `.pipe(NodeSqliteClient.readOnly);
-    // Speech that answers a message both runners got is among the stored updates instead.
+    // Speech that answers a message both runners got is among the stored updates instead,
+    // except when rebuilding from start after rollback cleared stored updates.
+    const duplexSpeechClause =
+      input.fromStart === true
+        ? sql`1 = 1`
+        : sql`NOT EXISTS (
+            SELECT 1
+            FROM orchestration_v2_projection_messages AS answered,
+              json_each(answered.payload_json, '$.context.records') AS record
+            WHERE answered.message_id = json_extract(item.payload_json, '$.input.afterMessageId')
+              AND json_extract(record.value, '$.kind') = ${LIVE_VOICE_CONTEXT_KIND}
+              AND json_extract(record.value, '$.payload.duplex') IS NOT NULL
+          )`;
     const speeches = yield* sql<ActivityRow>`
       SELECT item.updated_at AS at, item.payload_json
       FROM orchestration_v2_projection_turn_items AS item
@@ -150,22 +162,20 @@ export const makeLogicalSessionActivity = (sql: SqlClient.SqlClient) =>
         AND run.status IS NOT 'rolled_back'
         AND item.updated_at > ${since}
         AND json_extract(item.payload_json, '$.toolName') LIKE ${`%${VOICE_SPEAK_TOOL_NAME}`}
-        AND NOT EXISTS (
-          SELECT 1
-          FROM orchestration_v2_projection_messages AS answered,
-            json_each(answered.payload_json, '$.context.records') AS record
-          WHERE answered.message_id = json_extract(item.payload_json, '$.input.afterMessageId')
-            AND json_extract(record.value, '$.kind') = ${LIVE_VOICE_CONTEXT_KIND}
-            AND json_extract(record.value, '$.payload.duplex') IS NOT NULL
-        )
+        AND ${duplexSpeechClause}
       ORDER BY item.updated_at DESC, item.ordinal DESC
       LIMIT ${MAX_ACTIVITY_MESSAGES}
     `.pipe(NodeSqliteClient.readOnly);
     const files = yield* sql<{ readonly file_name: string }>`
-      SELECT DISTINCT json_extract(payload_json, '$.fileName') AS file_name
-      FROM orchestration_v2_projection_turn_items
-      WHERE thread_id = ${input.threadId} AND type = 'file_change' AND status = 'completed'
-        AND updated_at > ${since}
+      SELECT DISTINCT json_extract(item.payload_json, '$.fileName') AS file_name
+      FROM orchestration_v2_projection_turn_items AS item
+      LEFT JOIN orchestration_v2_projection_runs AS run
+        ON run.run_id = item.run_id
+      WHERE item.thread_id = ${input.threadId}
+        AND item.type = 'file_change'
+        AND item.status = 'completed'
+        AND run.status IS NOT 'rolled_back'
+        AND item.updated_at > ${since}
       LIMIT ${MAX_ACTIVITY_FILES}
     `.pipe(NodeSqliteClient.readOnly);
     const spoken = yield* Effect.forEach(speeches, ({ at, payload_json }) =>
