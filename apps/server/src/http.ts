@@ -77,7 +77,7 @@ import { shouldProxyOptions } from "./fork/builtinProxy/proxyPolicy.ts";
 import { spaFrameHeaders } from "./fork/sameOriginFrame.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { isDirectRouteRequest } from "./auth/utils.ts";
+import { allowsDirectLargeAttachmentUpload } from "./fork/directLargeAttachments.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
   annotateEnvironmentRequest,
@@ -1037,7 +1037,7 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
 
     const large = claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     // A relay or tunnel has its own body limit, and the bytes travel on this request.
-    if (large && !isDirectRouteRequest(request)) {
+    if (large && !(yield* allowsDirectLargeAttachmentUpload(request))) {
       return HttpServerResponse.text("This connection accepts files up to 50 MB.", {
         status: 413,
       });
