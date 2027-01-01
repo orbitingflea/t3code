@@ -14,7 +14,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
 import {
-  hasChatVoiceAttachments,
+  chatVoiceAttachments,
   hasVoiceTranscripts,
   parseTreeChatVoiceNodeId,
 } from "@t3tools/shared/fork/voiceTranscription";
@@ -82,7 +82,7 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
       if (
         message.role !== "user" ||
         (!hasVoiceTranscripts(message.voiceTranscripts) &&
-          !hasChatVoiceAttachments(message.attachments))
+          chatVoiceAttachments(message).length === 0)
       ) {
         continue;
       }
@@ -113,8 +113,7 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
 
 const isVoiceUserTurnItem = (
   item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
-): boolean =>
-  hasVoiceTranscripts(item.voiceTranscripts) || hasChatVoiceAttachments(item.attachments);
+): boolean => hasVoiceTranscripts(item.voiceTranscripts) || chatVoiceAttachments(item).length > 0;
 
 /** Mirrors committed voice transcripts onto user_message turn items inside the write transaction. */
 export const syncVoiceTranscriptTurnItemEvents = Effect.fn(
@@ -271,8 +270,7 @@ export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscript
               now,
             })
           : retryVoiceTranscripts({
-              attachments: message.attachments,
-              voiceTranscripts: message.voiceTranscripts,
+              message,
               attachmentId: command.attachmentId,
               now,
             }),
@@ -304,8 +302,7 @@ export const retryVoiceFailedManualContinuation = Effect.fn(
     skipCancelledBeforeStart: true,
     update: (message, now) =>
       retryVoiceTranscripts({
-        attachments: message.attachments,
-        voiceTranscripts: message.voiceTranscripts,
+        message,
         now,
       }),
   });

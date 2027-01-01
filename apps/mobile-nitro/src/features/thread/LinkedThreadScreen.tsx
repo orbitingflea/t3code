@@ -18,7 +18,7 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
+import { spokenCallMessageMarkdown } from "@t3tools/shared/fork/spokenCallSentences";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -196,9 +196,7 @@ function LinkedThreadEntry(props: {
     return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
   }
   if (entry.type === "spoken-message") {
-    return (
-      <Markdown text={formatSpokenCallMessageDisplay(entry.spokenMessage).inlineDisplayText} />
-    );
+    return <Markdown text={spokenCallMessageMarkdown(entry.spokenMessage)} />;
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (

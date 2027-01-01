@@ -43,19 +43,26 @@ import {
   voiceMessageDuration,
   type SpeechUpload,
 } from "../speech.ts";
+import { extractLiveVoiceContext } from "./liveVoicePrompt.ts";
 
-export function isChatVoiceAttachment(
-  attachment: ChatAttachment,
-): attachment is ChatFileAttachment {
-  return (
-    attachment.type === "file" &&
-    (attachment.mimeType === "audio/wav" || attachment.mimeType === "audio/mp4") &&
-    voiceMessageDuration(attachment) !== null
-  );
+export interface ChatVoiceMessage {
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
 }
 
-export function hasChatVoiceAttachments(attachments: ReadonlyArray<ChatAttachment>): boolean {
-  return attachments.some(isChatVoiceAttachment);
+/**
+ * The message's recordings. Only the app's own recorder has fixed file names, so every audio file
+ * of a spoken message counts, while other messages need the name to tell one from an audio file.
+ */
+export function chatVoiceAttachments(message: ChatVoiceMessage): ReadonlyArray<ChatFileAttachment> {
+  const liveVoice = extractLiveVoiceContext(message.context);
+  const spoken = liveVoice !== null && liveVoice.surface !== "typed";
+  return message.attachments.filter(
+    (attachment): attachment is ChatFileAttachment =>
+      attachment.type === "file" &&
+      (attachment.mimeType === "audio/wav" || attachment.mimeType === "audio/mp4") &&
+      (spoken || voiceMessageDuration(attachment) !== null),
+  );
 }
 
 export function modelSupportsNativeAudioInput(
@@ -493,10 +500,11 @@ export function normalizeVoiceTranscriptText(text: string): string {
 
 export function buildInitialVoiceTranscripts(input: {
   readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context: OrchestrationMessageContext | undefined;
   readonly nowIso: string;
   readonly existing?: VoiceMessageTranscripts | undefined;
 }): VoiceMessageTranscripts | undefined {
-  const voiceAttachments = input.attachments.filter(isChatVoiceAttachment);
+  const voiceAttachments = chatVoiceAttachments(input);
   if (voiceAttachments.length === 0) return undefined;
 
   const entries: Record<string, VoiceMessageTranscriptEntry> = {};
@@ -689,7 +697,7 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
   readonly context?: OrchestrationMessageContext | undefined;
 } {
   const voiceAttachmentIds = new Set(
-    input.attachments.filter(isChatVoiceAttachment).map((attachment) => attachment.id),
+    chatVoiceAttachments(input).map((attachment) => attachment.id),
   );
   const remainingAttachments = input.attachments.filter(
     (attachment) => !voiceAttachmentIds.has(attachment.id),
