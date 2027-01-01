@@ -16,8 +16,8 @@ import {
   rebuildMessageSearch,
   recreateMessageSearchTriggers,
 } from "../orchestration-v2/messageSearchIndex.ts";
+import { ensureLogicalSessionSchema } from "./logicalSession/LogicalSessionStore.ts";
 import { ensureTreeChatSchema } from "./treeChat/TreeChatStore.ts";
-import { ensureVoiceDuplexSchema } from "./voiceDuplex/VoiceDuplexStore.ts";
 import { ensureSealedWorkerThreadsSchema } from "./workerThreadPrune/sealedWorkerThreads.ts";
 
 export const LEGACY_CHAT_GUEST_SHARE_MIGRATION_KEY = "legacy_chat_guest_shares_v1";
@@ -484,5 +484,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* syncMessageSearchTriggers(sql);
   yield* ensureSealedWorkerThreadsSchema(sql);
   yield* ensureTreeChatSchema(sql);
-  yield* ensureVoiceDuplexSchema(sql);
+  yield* sql`DROP TABLE IF EXISTS fork_voice_duplex_updates;`;
+  yield* sql`DROP TABLE IF EXISTS fork_voice_duplex_cursors;`;
+  yield* ensureLogicalSessionSchema(sql);
 });
