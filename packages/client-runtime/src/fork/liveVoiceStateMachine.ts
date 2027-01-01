@@ -81,11 +81,12 @@ export type LiveVoiceSegmenterAction =
       readonly utteranceId?: string | undefined;
       readonly pcm: Float32Array | null;
       readonly durationMs: number;
+      /** Audio received after the end of `pcm`, which locates the clip in time. */
+      readonly trailingMs: number;
     }
   | {
       readonly type: "draft";
       readonly pcm: Float32Array;
-      readonly durationMs: number;
     };
 
 function msToSamples(ms: number, sampleRate: number): number {
@@ -411,7 +412,7 @@ export class LiveVoiceStateMachine {
     if (this.phase !== "speaking" && this.phase !== "checking_pause") return [];
     const action =
       this.voicedSamples >= this.utteranceMinSpeechSamples
-        ? ({ type: "draft", ...this.extractTrimmedUtterance() } as const)
+        ? ({ type: "draft", pcm: this.extractTrimmedUtterance().pcm } as const)
         : null;
     this.clearUtterance();
     this.phase = "listening";
@@ -459,7 +460,7 @@ export class LiveVoiceStateMachine {
   }
 
   private emitEarlyChunk(): LiveVoiceSegmenterAction {
-    const { pcm, durationMs } = this.extractTrimmedUtterance();
+    const clip = this.extractTrimmedUtterance();
     const leadingSilenceSamples = Math.min(this.trailingSilenceSamples, this.preRollMaxSamples);
     const leadingSilence =
       leadingSilenceSamples > 0
@@ -487,8 +488,7 @@ export class LiveVoiceStateMachine {
       reason: "early_chunk",
       chunkRole: "preliminary",
       utteranceId,
-      pcm,
-      durationMs,
+      ...clip,
     };
   }
 
@@ -512,6 +512,7 @@ export class LiveVoiceStateMachine {
         utteranceId,
         pcm: null,
         durationMs: 0,
+        trailingMs: 0,
       };
     }
     if (reason === "turn_complete" || reason === "silence_fallback") this.preserveSilencePreRoll();
@@ -520,7 +521,11 @@ export class LiveVoiceStateMachine {
     return action === null ? [] : [action];
   }
 
-  private extractTrimmedUtterance(): { readonly pcm: Float32Array; readonly durationMs: number } {
+  private extractTrimmedUtterance(): {
+    readonly pcm: Float32Array;
+    readonly durationMs: number;
+    readonly trailingMs: number;
+  } {
     const excessSilence = Math.max(0, this.trailingSilenceSamples - this.maxTrailingSilenceSamples);
     const keepSamples = Math.min(
       Math.max(0, this.maxUtteranceSamples - this.emittedUtteranceSamples),
@@ -530,6 +535,7 @@ export class LiveVoiceStateMachine {
     return {
       pcm,
       durationMs: samplesToMs(keepSamples, this.config.sampleRate),
+      trailingMs: samplesToMs(this.totalUtteranceSamples - keepSamples, this.config.sampleRate),
     };
   }
 

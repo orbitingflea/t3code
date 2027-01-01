@@ -86,6 +86,7 @@ import {
   type ThreadTerminalGroup,
 } from "../types";
 import { readLocalApi } from "~/localApi";
+import { notifyTerminalSelection } from "~/fork/liveVoice/screenSelection";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "~/lib/terminalCloseConfirm";
 import { useClientSettings } from "../hooks/useSettings";
@@ -844,7 +845,8 @@ function TerminalSessionViewport({
         onReply: (data) =>
           void sendTerminalInput(data, readMessages()(msg("Terminal write failed")), "reply"),
         onResize: (cols, rows) => void resizeTerminal(cols, rows),
-        onSelectionChange: () => {},
+        onSelectionChange: () =>
+          notifyTerminalSelection(mount, () => terminalRef.current?.getSelection() ?? ""),
         beforeKey: (event) => handleBeforeKey(event),
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
@@ -1371,6 +1373,7 @@ function TerminalSessionViewport({
       return () => {
         for (const cleanup of cleanups.toReversed()) cleanup();
         if (terminalRef.current === terminal) terminalRef.current = null;
+        notifyTerminalSelection(mount, null);
         terminal.dispose();
       };
     };

@@ -2,6 +2,7 @@ import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type {
   LiveVoiceChunkRole,
   LiveVoiceReplyMode,
+  LiveVoiceSelection,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
@@ -69,7 +70,7 @@ export function liveVoiceTurnContent(input: {
   readonly hasAudio: boolean;
   readonly replyMode?: LiveVoiceReplyMode | undefined;
   readonly fastAgent?: boolean | undefined;
-  readonly selectedText?: string | undefined;
+  readonly selections?: ReadonlyArray<LiveVoiceSelection> | undefined;
   readonly chunkRole?: LiveVoiceChunkRole | undefined;
   readonly utteranceId?: string | undefined;
   readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
@@ -78,7 +79,7 @@ export function liveVoiceTurnContent(input: {
     hasAudio,
     replyMode,
     fastAgent,
-    selectedText,
+    selections = [],
     chunkRole,
     utteranceId,
     precedingMessageIds,
@@ -91,7 +92,7 @@ export function liveVoiceTurnContent(input: {
         createLiveVoiceContextRecord({
           ...(replyMode === undefined ? {} : { replyMode }),
           ...(fastAgent === true ? { fastAgent: true } : {}),
-          ...(selectedText === undefined ? {} : { selectedText }),
+          ...(selections.length === 0 ? {} : { selections }),
           ...(chunkRole === undefined ? {} : { chunkRole }),
           ...(utteranceId === undefined ? {} : { utteranceId }),
           ...(precedingMessageIds === undefined ? {} : { precedingMessageIds }),

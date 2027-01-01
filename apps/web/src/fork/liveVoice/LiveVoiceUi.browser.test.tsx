@@ -89,7 +89,7 @@ function createControllerHarness(overrides?: Partial<LiveVoiceSessionDeps<LiveVo
     attachUtteranceToDraft: (target, wav) => {
       drafted.push({ threadId: target.threadId, wavBytes: wav.byteLength });
     },
-    readSelectedText: () => undefined,
+    observeSelection: () => ({ flush: () => {}, stop: () => {} }),
     claimMicrophone: () => () => {},
     notifyError: () => {},
     ...overrides,

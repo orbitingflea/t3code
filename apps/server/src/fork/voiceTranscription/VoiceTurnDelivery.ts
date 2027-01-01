@@ -11,6 +11,7 @@ import {
 import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
 import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
+import type { LiveVoiceAudioPieces } from "@t3tools/shared/fork/liveVoiceSelections";
 import {
   type ChatVoiceMessage,
   chatVoiceAttachments,
@@ -32,6 +33,7 @@ import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { findHandedOverRuns, findMissedRuns } from "./unsentRuns.ts";
+import type { VoiceSelectionCutter } from "./VoiceSelectionCutter.ts";
 import {
   applyVoiceTranscriptOutcome,
   ensureVoiceTranscripts,
@@ -49,6 +51,8 @@ type VoiceTurnMessageResolution =
       readonly _tag: "ready";
       readonly message: OrchestrationV2ConversationMessage;
       readonly nativeAudio: boolean;
+      /** Set when the message's recording was split at the user's selections. */
+      readonly audioPieces?: LiveVoiceAudioPieces;
     }
   | { readonly _tag: "failed"; readonly error: string }
   | { readonly _tag: "cancelled" };
@@ -649,6 +653,7 @@ const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessa
     ...message,
     messageId,
     voiceTranscripts,
+    selectionMarks: "numbered",
   });
   // History may lack these words or already hold them as a failed clip, which it never sends again.
   const unsentTexts = settled.unsentParts.map(
@@ -757,6 +762,21 @@ export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
   return { _tag: "ready", handoffs };
 });
 
+const nativeAudioMessage = Effect.fn("VoiceTurnDelivery.nativeAudioMessage")(function* (input: {
+  readonly message: OrchestrationV2ConversationMessage;
+  readonly selectionCutter?: Option.Option<VoiceSelectionCutter["Service"]>;
+}): Effect.fn.Return<VoiceTurnMessageResolution> {
+  const cut =
+    input.selectionCutter === undefined || Option.isNone(input.selectionCutter)
+      ? Option.none()
+      : yield* input.selectionCutter.value.cut(input.message);
+  return {
+    _tag: "ready",
+    nativeAudio: true,
+    ...Option.getOrElse(cut, () => ({ message: input.message })),
+  };
+});
+
 /**
  * Ensures voice attachments on a message targeting a non-audio model are transcribed first,
  * then rewrites the delivery copy to plain text without voice attachments.
@@ -770,6 +790,7 @@ export const prepareVoiceMessageForDelivery = Effect.fn(
     readonly providerRegistry: Option.Option<
       Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">
     >;
+    readonly selectionCutter?: Option.Option<VoiceSelectionCutter["Service"]>;
   },
 ): Effect.fn.Return<VoiceTurnMessageResolution> {
   const nativeAudio = yield* resolveTargetModelSupportsNativeAudio(input);
@@ -777,7 +798,7 @@ export const prepareVoiceMessageForDelivery = Effect.fn(
     if (input.isActive !== undefined && !(yield* input.isActive)) {
       return { _tag: "cancelled" };
     }
-    return { _tag: "ready", message: input.message, nativeAudio };
+    return yield* nativeAudioMessage(input);
   }
   const resolved = yield* transcribeVoiceMessage(input, input.message.id, input.message);
   if (resolved._tag === "ready" && input.isActive !== undefined && !(yield* input.isActive)) {
@@ -804,11 +825,7 @@ export const prepareVoiceMessageForStart = Effect.fn(
       const cancelled: VoiceStartResolution = { _tag: "cancelled" };
       return cancelled;
     }
-    const ready: VoiceStartResolution = {
-      _tag: "ready",
-      message: input.message,
-      nativeAudio: true,
-    };
+    const ready: VoiceStartResolution = yield* nativeAudioMessage(input);
     return ready;
   }
   const earlier =

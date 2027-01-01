@@ -1,5 +1,6 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { appendLiveVoicePromptContext } from "@t3tools/shared/fork/liveVoicePrompt";
+import type { LiveVoiceAudioPieces } from "@t3tools/shared/fork/liveVoiceSelections";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   awaitsReceipt,
@@ -37,6 +38,7 @@ import * as Stream from "effect/Stream";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { isActiveRun } from "./CommandPolicy.ts";
+import * as VoiceSelectionCutter from "../fork/voiceTranscription/VoiceSelectionCutter.ts";
 import { prepareVoiceMessageForDelivery } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
@@ -149,6 +151,7 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const selectionCutter = yield* Effect.serviceOption(VoiceSelectionCutter.VoiceSelectionCutter);
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
 
@@ -458,6 +461,7 @@ export const layer: Layer.Layer<
         (selection) => selection !== undefined,
       );
       let resolvedSteerMessage = context.message;
+      let audioPieces: LiveVoiceAudioPieces | undefined;
       if (resolvedSteerMessage !== undefined && steerModelSelections.length > 0) {
         const voiceResolution = yield* prepareVoiceMessageForDelivery({
           threadId: input.threadId,
@@ -474,6 +478,7 @@ export const layer: Layer.Layer<
             ),
             Effect.orElseSucceed(() => true),
           ),
+          selectionCutter,
         });
         if (voiceResolution._tag === "failed") {
           return yield* new ProviderTurnControlError({
@@ -485,7 +490,10 @@ export const layer: Layer.Layer<
           });
         }
         // A cancelled wait means the turn ended; `load` below fails for it, which returns the message.
-        if (voiceResolution._tag === "ready") resolvedSteerMessage = voiceResolution.message;
+        if (voiceResolution._tag === "ready") {
+          resolvedSteerMessage = voiceResolution.message;
+          audioPieces = voiceResolution.audioPieces;
+        }
       }
       const loaded = yield* load({ ...input, operation: "steer" });
       const { message: storedMessage, run } = loaded.context;
@@ -522,7 +530,7 @@ export const layer: Layer.Layer<
               isProviderCommand(message) ||
                 (message.attachments.length === 0 && isSlashCommandMessage(message))
                 ? projected
-                : appendLiveVoicePromptContext(projected, message.context, message.id),
+                : appendLiveVoicePromptContext(projected, message.context, message.id, audioPieces),
             );
           })(),
           attachments: message.attachments,

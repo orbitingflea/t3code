@@ -689,19 +689,9 @@ export function useVoiceInputSessionActivity<T>(
 const presentedOwners = new Map<string, Array<Window | null>>();
 const presentationListeners = new Set<() => void>();
 
-export function isVoiceOwnerPresented(ownerKey: string | null): boolean {
-  return ownerKey !== null && (presentedOwners.get(ownerKey)?.length ?? 0) > 0;
-}
-
-export function getPresentedVoiceOwnerWindow(ownerKey: string | null): Window | null {
-  if (ownerKey === null) return null;
-  const windows = presentedOwners.get(ownerKey);
-  if (!windows) return null;
-  for (let i = windows.length - 1; i >= 0; i -= 1) {
-    const candidate = windows[i];
-    if (candidate) return candidate;
-  }
-  return null;
+/** The windows that show an editor: this page's and its thread pop-outs'. */
+export function presentedVoiceOwnerWindows(): Set<Window> {
+  return new Set([...presentedOwners.values()].flat().filter((view) => view !== null));
 }
 
 export function presentVoiceOwner(ownerKey: string, ownerWindow: Window | null = null): () => void {
@@ -720,14 +710,14 @@ export function presentVoiceOwner(ownerKey: string, ownerWindow: Window | null =
   };
 }
 
-function subscribePresentation(listener: () => void): () => void {
+export function subscribeVoiceOwnerPresentation(listener: () => void): () => void {
   presentationListeners.add(listener);
   return () => presentationListeners.delete(listener);
 }
 
 export function useVoiceOwnerPresented(ownerKey: string | null): boolean {
   return useSyncExternalStore(
-    subscribePresentation,
+    subscribeVoiceOwnerPresentation,
     () => ownerKey !== null && presentedOwners.has(ownerKey),
   );
 }

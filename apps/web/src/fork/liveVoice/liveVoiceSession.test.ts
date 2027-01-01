@@ -41,10 +41,7 @@ import {
   startComposerTurn,
   threadEnvironment,
 } from "../../state/threads";
-import {
-  createDefaultLiveVoiceSessionDeps,
-  readBoundThreadSelectedText,
-} from "./liveVoiceDelivery";
+import { createDefaultLiveVoiceSessionDeps } from "./liveVoiceDelivery";
 import { liveVoiceSession, type LiveVoiceTarget } from "./liveVoiceSession";
 import { createLiveVoiceTarget } from "./liveVoiceTarget";
 import type { SileroVadFrame } from "./sileroVadClient";
@@ -129,7 +126,7 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps<LiveVoiceTarget>
     attachUtteranceToDraft: (target, wav) => {
       drafted.push({ target, wav });
     },
-    readSelectedText: () => undefined,
+    observeSelection: () => ({ flush: () => {}, stop: () => {} }),
     claimMicrophone: claimVoiceMicrophone,
     notifyError: () => {},
     ...overrides,
@@ -157,8 +154,12 @@ function createHarness(overrides?: Partial<LiveVoiceSessionDeps<LiveVoiceTarget>
 
 describe("LiveVoiceSessionController", () => {
   it("completes a turn on Smart Turn completion, attaches optional selected text, and handles Esc to draft", async () => {
-    let selected: string | undefined = "  selected code line  ";
-    const h = createHarness({ readSelectedText: () => selected });
+    const h = createHarness({
+      observeSelection: (record) => {
+        record({}, "  selected code line  ", 0);
+        return { flush: () => {}, stop: () => {} };
+      },
+    });
     const target = makeTarget("thread-a");
 
     await h.controller.start(target);
@@ -174,10 +175,9 @@ describe("LiveVoiceSessionController", () => {
       expect(h.sent).toHaveLength(1);
     });
     expect(h.sent[0]!.target.threadId).toBe(target.threadId);
-    expect(h.sent[0]!.selectedText).toBe("  selected code line  ");
+    expect(h.sent[0]!.selections).toMatchObject([{ text: "selected code line" }]);
     expect(h.sent[0]!.wav?.byteLength).toBeGreaterThan(44);
 
-    selected = undefined;
     h.emitSpeech(20, 0.9);
     expect(h.controller.cancelUtteranceToDraft()).toBe(true);
     expect(h.drafted).toHaveLength(1);
@@ -514,7 +514,6 @@ describe("LiveVoiceSessionController", () => {
     expect(h.controller.getSnapshot().phase).toBe("idle");
 
     expect(liveVoiceSession.getSnapshot().phase).toBe("idle");
-    expect(readBoundThreadSelectedText("not-presented")).toBeUndefined();
   });
 
   it("shows a stalled send only on its own thread and drafts the recording at the deadline", async () => {
@@ -624,6 +623,10 @@ describe("LiveVoiceSessionController", () => {
 
     let failFirst = true;
     const h = createHarness({
+      observeSelection: (record) => {
+        record({}, "chosen", 0);
+        return { flush: () => {}, stop: () => {} };
+      },
       dispatchVoiceTurn: async (input) => {
         if (failFirst) {
           failFirst = false;
@@ -648,7 +651,31 @@ describe("LiveVoiceSessionController", () => {
       expect(h.sent).toHaveLength(1);
     });
     expect(h.sent[0]!.chunkRole).toBeUndefined();
+    expect(h.sent[0]!.selections).toEqual([{ atMs: expect.any(Number), text: "chosen" }]);
     await h.controller.hangUp();
+  });
+
+  it("does not send a selection that was cleared before moving to another environment", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 10_000 });
+    try {
+      const source = {};
+      const h = createHarness({
+        observeSelection: (record) => {
+          record(source, "private", 7_500);
+          record(source, "", 8_000);
+          return { flush: () => {}, stop: () => {} };
+        },
+      });
+      await h.controller.start(makeTarget("a", "env-1"));
+      await h.controller.retarget(makeTarget("b", "env-2"));
+      h.emitSpeech(20, 0.9);
+      h.emitSpeech(20, 0.05);
+      await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+      expect(h.sent[0]).toMatchObject({ target: { environmentId: "env-2" }, selections: [] });
+      await h.controller.hangUp();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("waits for queued VAD flush frames before finalizing or resetting when unmuting rapidly (#1367)", async () => {
@@ -1064,7 +1091,7 @@ describe("LiveVoiceSessionController", () => {
       target,
       messageId: MessageId.make("msg-creating-draft"),
       wav: null,
-      selectedText: undefined,
+      selections: [],
       signal: new AbortController().signal,
     });
     expect(createsThread).toEqual([]);
@@ -1293,7 +1320,7 @@ describe("LiveVoiceSessionController", () => {
         },
         messageId: MessageId.make("msg-runtime-sync"),
         wav: null,
-        selectedText: undefined,
+        selections: [],
         signal: new AbortController().signal,
       });
 

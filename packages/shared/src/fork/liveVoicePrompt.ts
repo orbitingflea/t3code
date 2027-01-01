@@ -6,15 +6,20 @@ import {
 import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
 import {
   LIVE_VOICE_CONTEXT_KIND,
-  LIVE_VOICE_MAX_SELECTED_TEXT_CHARS,
   type LiveVoiceChunkRole,
   LiveVoiceContextPayload,
   type LiveVoiceReplyMode,
+  type LiveVoiceSelection,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
-import { disarmSlashCommands } from "../model.ts";
+import {
+  formatLiveVoiceSelections,
+  limitLiveVoiceSelections,
+  type LiveVoiceAudioPieces,
+  liveVoiceSelectionsOf,
+} from "./liveVoiceSelections.ts";
 import {
   formatVoiceDuplexPrompt,
   formatVoiceDuplexUpdates,
@@ -78,33 +83,20 @@ const DEFAULT_LIVE_VOICE_CONTEXT_ID = ComposerContextId.make("fork_live_voice");
 
 const decodePayload = Schema.decodeUnknownOption(LiveVoiceContextPayload);
 
-export function normalizeLiveVoiceSelectedText(raw: string | null | undefined): string | undefined {
-  if (raw == null) return undefined;
-  const trimmed = raw.replace(/\r\n?/g, "\n").trim();
-  if (trimmed.length === 0) return undefined;
-  if (trimmed.length <= LIVE_VOICE_MAX_SELECTED_TEXT_CHARS) return trimmed;
-  let cut = LIVE_VOICE_MAX_SELECTED_TEXT_CHARS - 1;
-  const lastCode = trimmed.charCodeAt(cut - 1);
-  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
-    cut -= 1;
-  }
-  return `${trimmed.slice(0, cut).trimEnd()}…`;
-}
-
 export function createLiveVoiceContextRecord(input?: {
   readonly contextId?: ComposerContextId;
   readonly replyMode?: LiveVoiceReplyMode | undefined;
   readonly fastAgent?: boolean | undefined;
-  readonly selectedText?: string | null;
+  readonly selections?: ReadonlyArray<LiveVoiceSelection> | undefined;
   readonly chunkRole?: LiveVoiceChunkRole | undefined;
   readonly utteranceId?: string | undefined;
   readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
 }): UnknownContextRecord {
-  const selectedText = normalizeLiveVoiceSelectedText(input?.selectedText);
+  const selections = limitLiveVoiceSelections(input?.selections ?? []);
   const payload: LiveVoiceContextPayload = {
     ...(input?.replyMode === undefined ? {} : { replyMode: input.replyMode }),
     ...(input?.fastAgent === true ? { fastAgent: true } : {}),
-    ...(selectedText === undefined ? {} : { selectedText }),
+    ...(selections.length === 0 ? {} : { selections }),
     ...(input?.chunkRole === undefined ? {} : { chunkRole: input.chunkRole }),
     ...(input?.utteranceId === undefined ? {} : { utteranceId: input.utteranceId }),
     ...(input?.precedingMessageIds === undefined
@@ -130,15 +122,6 @@ export function extractLiveVoiceContext(
     if (decoded._tag === "Some") return decoded.value;
   }
   return null;
-}
-
-function escapeSelectedTextForPrompt(text: string): string {
-  return disarmSlashCommands(text)
-    .replace(
-      /<(?=\/?(?:live_voice_discussion_mode|spoken_voice_call|optional_selected_text|voice_updates)\b)/gi,
-      "&lt;",
-    )
-    .replace(/\p{Sc}(?=[\w:-]*[A-Za-z])/gu, "$&\u200b");
 }
 
 function formatLiveVoiceHandoffNote(
@@ -175,6 +158,8 @@ export function appendLiveVoicePromptContext(
   text: string,
   context: OrchestrationMessageContext | undefined,
   messageId?: MessageId | undefined,
+  /** Set when the recording is sent split at the selections. */
+  audioPieces?: LiveVoiceAudioPieces | undefined,
 ): string {
   const liveVoice = extractLiveVoiceContext(context);
   if (liveVoice === null) return text;
@@ -183,7 +168,6 @@ export function appendLiveVoicePromptContext(
   if (liveVoice.surface === "typed") {
     return [text, updates].filter((block) => block !== null && block.length > 0).join("\n\n");
   }
-  const selectedText = normalizeLiveVoiceSelectedText(liveVoice.selectedText);
   const spoken = liveVoice.replyMode === "spoken";
   const tag = spoken ? "spoken_voice_call" : "live_voice_discussion_mode";
   const { duplex } = liveVoice;
@@ -211,11 +195,8 @@ export function appendLiveVoicePromptContext(
   }
   const blocks = [`<${tag}>\n${promptLines.join("\n")}\n</${tag}>`];
   if (updates !== null) blocks.push(updates);
-  if (selectedText !== undefined) {
-    blocks.push(
-      `<optional_selected_text note="The user had this screen text selected while speaking; treat it as optional reference only, as the selection may be unintentional.">\n${escapeSelectedTextForPrompt(selectedText)}\n</optional_selected_text>`,
-    );
-  }
+  const selections = formatLiveVoiceSelections(liveVoiceSelectionsOf(liveVoice), audioPieces);
+  if (selections !== null) blocks.push(selections);
   const suffix = blocks.join("\n\n");
   return text.length === 0 ? suffix : `${text}\n\n${suffix}`;
 }

@@ -2,9 +2,16 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import type { SpokenCallInterruptReason } from "@t3tools/contracts/fork/spokenCall";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
 import { type M, msg, mSource } from "gt-i18n";
 
+import { scopedThreadKey, scopeThreadRef } from "../environment/index.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
+import {
+  LiveVoiceSelectionTracker,
+  type RecordLiveVoiceSelection,
+} from "./liveVoiceSelectionTracker.ts";
 import { LiveVoiceSpokenCall, type LiveVoiceSpokenCallDeps } from "./liveVoiceSpokenCall.ts";
 import { LiveVoiceStateMachine, type LiveVoiceSegmenterAction } from "./liveVoiceStateMachine.ts";
 import {
@@ -21,6 +28,7 @@ import type { SpokenCallPlaybackStatus } from "./spokenCallPlayback.ts";
 export { isLiveVoiceActiveIn, matchesLiveVoiceTarget, type LiveVoiceTarget };
 
 const VOICE_LEVEL_HISTORY = 512;
+const nowMs = () => Effect.runSync(Clock.currentTimeMillis);
 
 export type LiveVoiceSessionPhase =
   | "idle"
@@ -51,6 +59,12 @@ export interface LiveVoiceCapture {
   readonly pause: () => void;
   readonly stop: () => Promise<void>;
   readonly dispose: () => void;
+}
+
+export interface LiveVoiceSelectionObserver {
+  /** Reports a selection that changed too recently to be reported yet. */
+  readonly flush: () => void;
+  readonly stop: () => void;
 }
 
 export interface LiveVoiceMicrophoneOwner {
@@ -106,6 +120,8 @@ export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoice
     owner: LiveVoiceMicrophoneOwner,
   ) => (() => void) | Promise<(() => void) | null>;
   readonly notifyError: (message: string) => void;
+  /** Reports what the user selects on screen, from what is selected now. */
+  readonly observeSelection?: (record: RecordLiveVoiceSelection) => LiveVoiceSelectionObserver;
   /** Puts the session's own errors in the app's language. */
   readonly translate?: M;
 }
@@ -141,6 +157,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private readonly spokenCall: LiveVoiceSpokenCall<Target>;
   private readonly turns: LiveVoiceTurnQueue<Target>;
   private readonly targets: LiveVoiceTargetTracker<Target>;
+  private readonly selections = new LiveVoiceSelectionTracker();
 
   private snapshot: LiveVoiceSessionSnapshot<Target> = IDLE_SNAPSHOT;
   private mode: LiveVoiceReplyMode = "text";
@@ -149,6 +166,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private vadClient: LiveVoiceDetector | null = null;
   private capture: LiveVoiceCapture | null = null;
   private releaseMic: (() => void) | null = null;
+  private selectionObserver: LiveVoiceSelectionObserver | null = null;
+  private lastFrameAt = 0;
   private sessionAbort: AbortController | null = null;
   private pauseAbort: AbortController | null = null;
   private pendingHangUp: Promise<void> | null = null;
@@ -170,7 +189,10 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       onCommit: (fsm, commit, gen) => {
         this.abortPause();
         this.handleActions(fsm.finishUtterance(), gen);
+        const previous = this.targets.target;
         commit();
+        if (previous?.environmentId !== this.targets.target?.environmentId)
+          this.selections.changeEnvironment(nowMs());
         if (this.capture) this.syncActiveSnapshot(gen);
       },
       onPrepareFailed: (error, gen) =>
@@ -199,6 +221,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.turns = new LiveVoiceTurnQueue(deps, {
       translate: this.translate,
       onReportError: (target, message) => this.reportError(target, message),
+      onNotSent: () => this.selections.forgetSent(),
       onPendingChange: () => {
         if (this.fsm && this.targets.target) return this.syncActiveSnapshot(this.gen);
         this.publish({ ...this.snapshot, pendingSends: this.turns.pendingSends });
@@ -257,6 +280,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         modelBytes,
         onFrames: (frames) => {
           if (!isGen() || this.fsm !== fsm) return;
+          this.lastFrameAt = nowMs();
           for (const frame of frames) {
             this.handleActions(fsm.pushFrame(frame.pcm, frame.speechProbability), gen);
             if (
@@ -302,6 +326,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       });
       if (!alive()) return capture.dispose();
       this.capture = capture;
+      this.selectionObserver = deps.observeSelection?.(this.selections.record) ?? null;
       this.syncActiveSnapshot(gen);
     } catch (error) {
       if (alive())
@@ -499,6 +524,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           target,
           this.mode,
           action.pcm,
+          this.takeSelections(target, action),
           action.chunkRole,
           action.utteranceId,
           this.fastAgent,
@@ -507,6 +533,19 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         void this.turns.attachDraft(target, encodeSpeechWav(action.pcm));
       }
     }
+  }
+
+  private takeSelections(
+    target: Target,
+    action: Extract<LiveVoiceSegmenterAction, { type: "send" }>,
+  ) {
+    this.selectionObserver?.flush();
+    return this.selections.take({
+      threadKey: scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId)),
+      startedAt: this.lastFrameAt - action.trailingMs - action.durationMs,
+      durationMs: action.durationMs,
+      utteranceId: action.utteranceId,
+    });
   }
 
   private failSession(message: string, gen: number): void {
@@ -535,6 +574,9 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.sessionAbort?.abort();
     this.sessionAbort = null;
     this.abortPause();
+    this.selectionObserver?.stop();
+    this.selectionObserver = null;
+    this.selections.clear();
     this.fsm = null;
     this.spokenCall.dispose();
     this.vadClient?.dispose();

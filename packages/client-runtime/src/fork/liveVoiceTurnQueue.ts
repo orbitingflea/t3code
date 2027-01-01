@@ -2,6 +2,7 @@ import { MessageId } from "@t3tools/contracts/baseSchemas";
 import type {
   LiveVoiceChunkRole,
   LiveVoiceReplyMode,
+  LiveVoiceSelection,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Clock from "effect/Clock";
@@ -23,7 +24,8 @@ export interface LiveVoiceTurnQueueDeps<Target> {
     readonly target: Target;
     readonly messageId: MessageId;
     readonly wav: Uint8Array<ArrayBuffer> | null;
-    readonly selectedText: string | undefined;
+    /** What the user selected on screen around this speech, in order. */
+    readonly selections: ReadonlyArray<LiveVoiceSelection>;
     readonly replyMode?: LiveVoiceReplyMode | undefined;
     readonly fastAgent?: boolean | undefined;
     readonly chunkRole?: LiveVoiceChunkRole | undefined;
@@ -36,12 +38,13 @@ export interface LiveVoiceTurnQueueDeps<Target> {
     target: Target,
     wav: Uint8Array<ArrayBuffer>,
   ) => Promise<void> | void;
-  readonly readSelectedText: (ownerKey: string, target?: Target) => string | undefined;
 }
 
 interface TurnQueueHost<Target> {
   readonly translate: M;
   readonly onReportError: (target: Target, message: string) => void;
+  /** What a recording carried did not reach the agent; the recording becomes a draft. */
+  readonly onNotSent: () => void;
   readonly onPendingChange: () => void;
 }
 
@@ -70,12 +73,12 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
     target: Target,
     replyMode: LiveVoiceReplyMode,
     pcm: Float32Array | null,
+    selections: ReadonlyArray<LiveVoiceSelection>,
     chunkRole?: LiveVoiceChunkRole,
     utteranceId?: string,
     fastAgent?: boolean,
   ): void {
     const wav = pcm === null ? null : encodeSpeechWav(pcm);
-    const selectedText = this.deps.readSelectedText(target.ownerKey, target);
     const deadline = nowMs() + SEND_TIMEOUT_MS;
 
     const clip =
@@ -102,7 +105,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
                 target,
                 messageId,
                 wav,
-                selectedText,
+                selections,
                 replyMode,
                 ...(fastAgent === true ? { fastAgent: true } : {}),
                 ...(chunkRole === undefined ? {} : { chunkRole }),
@@ -121,6 +124,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
             this.recordSplit(utteranceId, [...(preceding ?? []), messageId]);
           }
         } catch (error) {
+          this.host.onNotSent();
           if (utteranceId !== undefined && chunkRole === "preliminary")
             this.recordSplit(utteranceId, "failed");
           let message = this.errorText(error, msg("Could not send live voice message."));
@@ -154,6 +158,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
   }
 
   async attachDraft(target: Target, wav: Uint8Array<ArrayBuffer>): Promise<void> {
+    this.host.onNotSent();
     try {
       await this.deps.attachUtteranceToDraft(target, wav);
     } catch (error) {
