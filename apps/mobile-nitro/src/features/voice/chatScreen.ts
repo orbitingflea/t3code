@@ -87,8 +87,6 @@ export function registerChatComposer(threadKey: string, view: View): () => void 
   };
 }
 
-const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 } as const;
-
 function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
   const threadKey = scopedThreadKey(ref);
   const screen = root.view.getFrameInWindow();
@@ -97,13 +95,7 @@ function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
   const rows = [...messages].flatMap(([view, message]) => {
     if (message.threadKey !== threadKey) return [];
     const rowFrame = view.getFrameInWindow();
-    if (
-      !isRowAttachedToWindow({
-        screenX: screen.x,
-        rowFrame,
-        safeAreaInsets: rowFrame.y === 0 ? view.safeAreaInsets : ZERO_INSETS,
-      })
-    ) {
+    if (!isRowAttachedToWindow({ screenX: screen.x, rowFrame })) {
       return [];
     }
     const registeredTexts = textViews.get(messageTextKey(threadKey, message.key));
