@@ -5,7 +5,10 @@ import {
   DeliverSecretToolInput,
   type SecretDeliveryError,
 } from "@t3tools/contracts/fork/secretDelivery";
-import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -26,18 +29,24 @@ export const makeCanDeliverSecret = Effect.gen(function* () {
   const store = Option.getOrUndefined(yield* Effect.serviceOption(ProjectionStoreV2));
   return Effect.fnUntraced(function* (
     scope: Pick<McpInvocationContext.McpInvocationScope, "thread" | "runtimeModeCeiling">,
+    preloadedShell?: OrchestrationV2ThreadShell | null,
   ) {
     if (scope.thread === undefined) return false;
     if (scope.runtimeModeCeiling !== undefined && scope.runtimeModeCeiling !== "full-access") {
       return false;
     }
-    if (store === undefined) return undefined;
-    const shell = yield* store
-      .getThreadShell(scope.thread.threadId)
-      .pipe(Effect.orElseSucceed(() => null));
+    if (preloadedShell === undefined && store === undefined) return undefined;
+    const shell =
+      preloadedShell !== undefined
+        ? preloadedShell
+        : yield* store!
+            .getThreadShell(scope.thread.threadId)
+            .pipe(Effect.orElseSucceed(() => null));
     return (
       shell !== null &&
       shell.deletedAt === null &&
+      shell.archivedAt === null &&
+      shell.providerInstanceId === scope.thread.providerInstanceId &&
       shell.runtimeMode === "full-access" &&
       shell.interactionMode === "default" &&
       (shell.linkOrigin === undefined || !linkOriginIsFenced(shell.linkOrigin))

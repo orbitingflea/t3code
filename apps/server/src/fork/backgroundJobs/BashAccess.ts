@@ -1,6 +1,7 @@
 import {
   linkOriginIsFenced,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
@@ -70,15 +71,20 @@ export const usesBash = (
 // Credentials survive mode changes. Recheck the live thread for every list and call.
 export const makeLimitBashAccess = Effect.gen(function* () {
   const store = Option.getOrUndefined(yield* Effect.serviceOption(ProjectionStoreV2));
-  return Effect.fnUntraced(function* (scope: McpInvocationContext.McpInvocationScope) {
+  return Effect.fnUntraced(function* (
+    scope: McpInvocationContext.McpInvocationScope,
+    preloadedShell?: OrchestrationV2ThreadShell | null,
+  ) {
     const { thread, runtimeModeCeiling } = scope;
     if (!scope.capabilities.has("bash")) return scope.capabilities;
     const denied = new Set(scope.capabilities);
     denied.delete("bash");
-    if (!thread || !store) return denied;
-    const shell = yield* store
-      .getThreadShell(thread.threadId)
-      .pipe(Effect.orElseSucceed(() => null));
+    if (!thread || (preloadedShell === undefined && !store)) return denied;
+    if (runtimeModeCeiling !== undefined && runtimeModeCeiling !== "full-access") return denied;
+    const shell =
+      preloadedShell !== undefined
+        ? preloadedShell
+        : yield* store!.getThreadShell(thread.threadId).pipe(Effect.orElseSucceed(() => null));
     return shell !== null &&
       isLocalThread(shell, thread.providerInstanceId) &&
       usesBash(scope, {
