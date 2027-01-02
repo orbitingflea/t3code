@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  consumeDeferredCodeRestore,
   createPersistedPositionMemory,
+  deferCodeRestore,
   flushAllPersistedPreviewPositions,
   previewPositionPersistence,
+  saveCodeScroll,
+  trackCodeScroll,
 } from "./previewPositionStorage";
 
 const isNonNegNumber = (value: unknown): value is number =>
@@ -544,5 +548,34 @@ describe("previewPositionStorage", () => {
     const reloaded = createPersistedPositionMemory<number>({ ...base, storage: backing });
     expect(reloaded.get("alpha")).toBe(111);
     expect(reloaded.get("beta")).toBe(222);
+  });
+
+  it("retains and consumes a deferred code restore at a clamped non-zero scrollTop until the user scrolls", () => {
+    const state = {
+      scrollContainer: { scrollTop: 3800, onscroll: null } as unknown as HTMLElement,
+      cancelRestore: null,
+      handledRequestId: null,
+      revealedScrollTop: null,
+      position: { line: 180, offset: 0 },
+    };
+    const saved = { line: 210, offset: 4 };
+    deferCodeRestore(state, saved, 3800);
+
+    // Trailing scroll event at the same clamped scrollTop must not cancel the deferred restore.
+    trackCodeScroll("file-clamped", state, null, 0, () => ({ line: 180, offset: 0 }));
+    state.scrollContainer!.onscroll?.(new Event("scroll"));
+    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 0)).toBe(true);
+    expect(state.position).toEqual(saved);
+
+    // Closing at the clamped scrollTop keeps the deferred saved position intact.
+    deferCodeRestore(state, saved, 3800);
+    state.position = { line: 180, offset: 0 };
+    saveCodeScroll("file-clamped", state, null, 0, { line: 180, offset: 0 }, 3800);
+    expect(state.position).toEqual(saved);
+
+    // User scrolling away cancels the deferred restore.
+    deferCodeRestore(state, saved, 3800);
+    (state.scrollContainer as { scrollTop: number }).scrollTop = 1200;
+    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 0)).toBe(false);
   });
 });

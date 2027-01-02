@@ -388,4 +388,75 @@ describe("code preview persisted line-link reveal behavior", () => {
       },
     );
   });
+
+  it("retries restoring a streamed file when the saved line arrives with too few trailing lines to avoid scroll clamping", async () => {
+    using _env = setup();
+    const relativePath = "logs/streamed-clamped.log";
+    const lines = Array.from({ length: 500 }, (_, i) => `log line ${i + 1}`);
+    const fullText = lines.join("\n");
+    const encoder = new TextEncoder();
+
+    state.file = {
+      relativePath,
+      contents: fullText,
+      byteLength: fullText.length,
+      truncated: false,
+    };
+    {
+      await using _first = await render(renderPanel(relativePath, null));
+      await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(5000));
+      scroller()!.scrollTop = 4200;
+      await vi.waitFor(() => {
+        flushAllPersistedPreviewPositions();
+        expect(readSavedCodeEntry(relativePath).position?.line).toBeGreaterThan(100);
+      });
+    }
+    flushAllPersistedPreviewPositions();
+    const savedPosition = readSavedCodeEntry(relativePath).position!;
+    const savedLine = savedPosition.line!;
+    const partialLineCount = savedLine + 2;
+    const prefix = `${lines.slice(0, partialLineCount).join("\n")}\n`;
+
+    const streamUrl = "http://stream.test/streamed-clamped.log";
+    state.file = { relativePath, contents: prefix, byteLength: fullText.length, truncated: true };
+    state.assetUrl = {
+      _tag: "Success",
+      url: streamUrl,
+      expiresAt: 1_800_000_000_000,
+      waiting: false,
+    };
+
+    let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const origFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!url.startsWith(streamUrl)) return origFetch(input, init);
+      const stream = new ReadableStream<Uint8Array>({
+        start: (c) => ((controller = c), c.enqueue(encoder.encode(prefix))),
+      });
+      return Promise.resolve(new Response(stream, { status: 200 }));
+    });
+
+    let frames = 0;
+    const origRaf = window.requestAnimationFrame.bind(window);
+    using _raf = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb) => origRaf((ts) => (cb(ts), (frames += 1))));
+
+    await using _screen = await render(renderPanel(relativePath, null));
+    await vi.waitFor(() => {
+      expect(controller).not.toBeNull();
+      expect(frames).toBeGreaterThanOrEqual(31);
+      expect(scroller()?.scrollTop ?? 0).toBeLessThan(4000);
+    });
+
+    controller!.enqueue(encoder.encode(lines.slice(partialLineCount).join("\n")));
+    controller!.close();
+    await vi.waitFor(
+      () => expect(Math.abs((scroller()?.scrollTop ?? 0) - 4200)).toBeLessThanOrEqual(24),
+      {
+        timeout: 5000,
+      },
+    );
+  });
 });
