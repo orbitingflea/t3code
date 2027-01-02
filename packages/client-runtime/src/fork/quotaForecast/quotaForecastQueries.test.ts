@@ -1118,9 +1118,27 @@ describe("quotaForecastQueries", () => {
           const unmountSourceScoped = registry.mount(sourceScopedAtom);
           try {
             yield* Queue.take(online.saved);
-            expect(seenInputs[6]?.skipSourceIds).toBeUndefined();
+            expect(seenInputs[6]?.skipSourceIds).toEqual(["pool-separate", "pool-whole"]);
           } finally {
             unmountSourceScoped();
+          }
+
+          const wholeScopedAtom = sourceScopedQueries.historyResultsAtom(
+            [mixedEnv],
+            QUERY_INPUT,
+            [],
+            undefined,
+            {
+              environmentIds: [mixedEnv],
+              sourceIds: [UsageLimitSourceId.make("pool-whole")],
+            },
+          );
+          const unmountWholeScoped = registry.mount(wholeScopedAtom);
+          try {
+            yield* Queue.take(online.saved);
+            expect(seenInputs[7]?.skipSourceIds).toEqual(["pool-dup", "pool-separate"]);
+          } finally {
+            unmountWholeScoped();
           }
         } finally {
           registry.dispose();

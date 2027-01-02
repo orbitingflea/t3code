@@ -287,7 +287,7 @@ const makeInternal = Effect.gen(function* () {
     recordRollingQuery(cacheKey, window, input, nowMs);
     const staleMaxAgeMs = Math.min(
       HISTORY_STALE_MAX_AGE_MS,
-      Math.floor((window.spanSeconds * 1000) / 2),
+      Math.floor((window.durationSeconds * 1000) / 2),
     );
     return yield* historyCache.get(cacheKey, fetchSources(poolSources, input), {
       force: input.force,
