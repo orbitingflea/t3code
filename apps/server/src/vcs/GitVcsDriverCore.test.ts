@@ -11820,7 +11820,7 @@ it.layer(layerTest)("in-process index inspection and worktree command reduction"
       }),
   );
 
-  it.effect(
+  it.effect.skipIf(!gitAtLeast(37))(
     "statusDetailsLocal inspects gitlinks in-process when core.untrackedCache is enabled",
     () =>
       Effect.gen(function* () {
