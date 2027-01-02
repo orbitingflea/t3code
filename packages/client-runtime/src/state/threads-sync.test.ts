@@ -238,6 +238,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         ),
       ),
   });
+  const closed = yield* Deferred.make<void>();
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: supervisorState,
@@ -246,6 +247,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Ref.update(retryCount, (count) => count + 1),
+    closed: Deferred.await(closed),
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const cache = Persistence.EnvironmentCacheStore.of({
     loadShell: () => Effect.succeedNone,
@@ -400,6 +402,10 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       supervisorSession,
       Option.some(testSession(client, sessionConfig)),
     ),
+    replaceSessionWithConfig: (
+      config: Effect.Effect<{ readonly threadSnapshotPagination?: boolean }>,
+    ) => SubscriptionRef.set(supervisorSession, Option.some(testSession(client, config))),
+    closeSupervisor: Deferred.succeed(closed, undefined).pipe(Effect.asVoid),
   };
 });
 
@@ -2389,6 +2395,60 @@ describe("EnvironmentThreads", () => {
       const unpagedLoads = yield* Ref.get(unpaged.loaderCalls);
       yield* unpaged.saveLatestThreadPage(() => true);
       expect(yield* Ref.get(unpaged.loaderCalls)).toBe(unpagedLoads);
+
+      // Reconnecting to an unpaged server while waiting for the user to return must skip loading.
+      const downgraded = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        socketSnapshots: true,
+        httpSnapshot: latestPage,
+      });
+      yield* awaitSubscriptionCount(downgraded, 1);
+      viewed = "other-host";
+      screenUseChanged();
+      const waitingForReturn = yield* downgraded
+        .saveLatestThreadPage(() => true)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* downgraded.replaceSessionWithConfig(Effect.succeed({}));
+      const downgradedLoads = yield* Ref.get(downgraded.loaderCalls);
+      viewed = TARGET.environmentId;
+      screenUseChanged();
+      yield* Fiber.join(waitingForReturn);
+      expect(yield* Ref.get(downgraded.loaderCalls)).toBe(downgradedLoads);
+      expect(yield* Ref.get(downgraded.backgroundSaves)).toHaveLength(0);
+
+      // Removing the environment while waiting for the user to return cancels the wait immediately.
+      const removed = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        socketSnapshots: true,
+        httpSnapshot: latestPage,
+      });
+      yield* awaitSubscriptionCount(removed, 1);
+      viewed = "other-host";
+      screenUseChanged();
+      const waitingForRemoved = yield* removed
+        .saveLatestThreadPage(() => true)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const removedLoads = yield* Ref.get(removed.loaderCalls);
+      yield* removed.closeSupervisor;
+      yield* Fiber.join(waitingForRemoved);
+      expect(yield* Ref.get(removed.loaderCalls)).toBe(removedLoads);
+
+      // Waiting indefinitely for the user to return times out instead of holding the lane forever.
+      const timedOut = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        socketSnapshots: true,
+        httpSnapshot: latestPage,
+      });
+      yield* awaitSubscriptionCount(timedOut, 1);
+      viewed = "other-host";
+      screenUseChanged();
+      const waitingToTimeout = yield* timedOut
+        .saveLatestThreadPage(() => true)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const timedOutLoads = yield* Ref.get(timedOut.loaderCalls);
+      yield* TestClock.adjust("31 minutes");
+      yield* Fiber.join(waitingToTimeout);
+      expect(yield* Ref.get(timedOut.loaderCalls)).toBe(timedOutLoads);
     }),
   );
 
