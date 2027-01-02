@@ -22,7 +22,6 @@ import {
   PullRequestListControls,
   PullRequestSavedView,
 } from "@t3tools/client-runtime/pull-request-list";
-import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
 import {
   HostPressureDismissal,
   type HostPressureDismissals,
@@ -68,7 +67,6 @@ export const IssueSavedView = Schema.Struct({
 export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
-const isReviewPromptHistory = Schema.is(ReviewPromptHistory);
 
 const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
@@ -185,10 +183,7 @@ export interface Preferences {
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
-  /** The store release whose update notice was swiped away. */
-  readonly dismissedStoreUpdate?: string;
   readonly openedWrapped2026?: boolean;
-  readonly reviewPrompt?: ReviewPromptHistory;
   /** Hardware-keyboard Return behavior in the composer. */
   readonly composerEnterBehavior?: ComposerEnterBehavior;
   readonly followUpBehavior?: FollowUpBehavior;
@@ -330,9 +325,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     collapsedProjectGroups?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
     hostPressureDismissals?: HostPressureDismissals;
-    dismissedStoreUpdate?: string;
     openedWrapped2026?: boolean;
-    reviewPrompt?: ReviewPromptHistory;
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
     reviewDefaultSection?: ReviewDefaultSection;
@@ -490,14 +483,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.hostPressureDismissals =
       parsed.hostPressureDismissals.filter(isHostPressureDismissal);
   }
-  if (typeof parsed.dismissedStoreUpdate === "string") {
-    preferences.dismissedStoreUpdate = parsed.dismissedStoreUpdate;
-  }
   if (typeof parsed.openedWrapped2026 === "boolean") {
     preferences.openedWrapped2026 = parsed.openedWrapped2026;
-  }
-  if (isReviewPromptHistory(parsed.reviewPrompt)) {
-    preferences.reviewPrompt = parsed.reviewPrompt;
   }
   if (parsed.composerEnterBehavior === "send" || parsed.composerEnterBehavior === "newline") {
     preferences.composerEnterBehavior = parsed.composerEnterBehavior;

@@ -3,7 +3,6 @@ import {
   ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
 import { ModelOptionMemory } from "@t3tools/client-runtime/model-option-memory";
-import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
 import { ComposerVoiceMode } from "@t3tools/client-runtime/fork/composer-voice-mode";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
@@ -319,10 +318,7 @@ const Preferences = Schema.Struct({
   workflowQuestionKind: Schema.NullOr(Schema.String),
   /** Dismissed host pressure notices, per environment and pressure kind. */
   hostPressureDismissals: Schema.Array(HostPressureDismissal),
-  /** The store release whose update notice was closed. */
-  dismissedStoreUpdate: Schema.NullOr(Schema.String),
   openedWrapped2026: Schema.Boolean,
-  reviewPrompt: Schema.NullOr(ReviewPromptHistory),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
   /** apps/mobile's preferred microphone priority list. */
@@ -402,9 +398,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   connectOnboardingOptOutAccounts: [],
   workflowQuestionKind: null,
   hostPressureDismissals: [],
-  dismissedStoreUpdate: null,
   openedWrapped2026: false,
-  reviewPrompt: null,
   connectDevicesSeenThrough: {},
   microphones: [],
   dictationEnabled: true,
@@ -655,17 +649,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Array.isArray(record.hostPressureDismissals) && record.hostPressureDismissals.length > 0
         ? record.hostPressureDismissals.filter(cachedSchemaIs(HostPressureDismissal))
         : DEFAULT_PREFERENCES.hostPressureDismissals,
-    dismissedStoreUpdate: nullableFieldOr(
-      Schema.String,
-      record.dismissedStoreUpdate,
-      DEFAULT_PREFERENCES.dismissedStoreUpdate,
-    ),
     openedWrapped2026: boolOr(record.openedWrapped2026, DEFAULT_PREFERENCES.openedWrapped2026),
-    reviewPrompt: nullableFieldOr(
-      ReviewPromptHistory,
-      record.reviewPrompt,
-      DEFAULT_PREFERENCES.reviewPrompt,
-    ),
     connectDevicesSeenThrough:
       typeof record.connectDevicesSeenThrough === "object" &&
       record.connectDevicesSeenThrough !== null &&

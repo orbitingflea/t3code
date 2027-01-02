@@ -29,7 +29,6 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, hitchRecorder, shareFile } from "../../ui/uikit.ts";
 import { WebView } from "../../ui/WebView.tsx";
-import { openStorePage, storeUpdateAtom } from "../appStore/storeUpdate.ts";
 import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
@@ -40,7 +39,6 @@ export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const m = useMessages();
-  const storeUpdate = useAtomValue(storeUpdateAtom);
   const versionTaps = useRef(0);
   const [commitShown, setCommitShown] = useState(false);
   const isAndroid = Platform.OS === "android";
@@ -76,14 +74,6 @@ export function AboutScreen() {
             onPress={() => openUrl(appCommitUrl(T3_COMMIT))}
           />
         ) : null}
-        {storeUpdate === null ? null : (
-          <GroupedRow
-            icon="arrow.down.circle"
-            title={m(msg("Update available"))}
-            chevron
-            onPress={openStorePage}
-          />
-        )}
         <GroupedRow
           icon="atom"
           title={m(msg("Renderer"))}

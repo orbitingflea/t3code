@@ -146,7 +146,6 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
-import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
 import { installForkAndroidUpdateChecks } from "./fork/appUpdate/forkAndroidUpdate";
 import { holdLaunchSheetLink, takeLaunchSheetPath } from "./fork/launchSheetLink";
 import { enableIdleFrames } from "./lib/idleFrames";
@@ -339,7 +338,6 @@ const appServiceDisposers = [
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
-  installStoreUpdateChecks(),
   installForkAndroidUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
 ];

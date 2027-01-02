@@ -1027,7 +1027,13 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
       EventLoopMonitor.layer,
       // The receiver is the one the other layers share: a layer is built once per reference.
       HealthTelemetry.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
-    ).pipe(Layer.provideMerge(ForkDisabledUpstreamTelemetry.disabledAnalyticsLayer)),
+    ).pipe(
+      Layer.provideMerge(
+        ForkDisabledUpstreamTelemetry.disabledAnalyticsLayer.pipe(
+          Layer.provide(layerServerSettings),
+        ),
+      ),
+    ),
   ),
   Layer.provideMerge(layerExternalLauncher),
   Layer.provideMerge(RemoteOpenTargets.layer.pipe(Layer.provide(ProcessRunner.layer))),

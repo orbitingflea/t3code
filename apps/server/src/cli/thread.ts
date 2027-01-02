@@ -98,7 +98,7 @@ export class ThreadServerUnreachableError extends Schema.TaggedError<ThreadServe
   }
 }
 
-export class ThreadToolFailedError extends Schema.TaggedError<ThreadToolFailedError>()(
+class ThreadToolFailedError extends Schema.TaggedError<ThreadToolFailedError>()(
   "ThreadToolFailedError",
   { tool: Schema.String, detail: Schema.String },
 ) {

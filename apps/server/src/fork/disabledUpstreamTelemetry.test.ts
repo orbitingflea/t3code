@@ -1,8 +1,15 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import { runCliWith } from "../binCli.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
@@ -49,37 +56,104 @@ describe("disabledUpstreamTelemetry", () => {
     }).pipe(Effect.provide(disabledAnalyticsLayer)),
   );
 
-  it.effect("forces agentFeedback and telemetryTier off across reads and updates", () =>
+  it.effect("reports saved configuredTier while keeping effectiveTier locked off", () =>
     Effect.gen(function* () {
-      const settings = yield* ServerSettings.ServerSettingsService;
-      const initial = yield* settings.getSettings;
-      expect(initial.agentFeedback.mode).toBe("off");
-      expect(initial.telemetryTier).toBe("off");
-
-      const updated = yield* settings.updateSettings({
-        agentFeedback: { mode: "auto" },
-        telemetryTier: "full",
-      });
-      expect(updated.agentFeedback.mode).toBe("off");
-      expect(updated.telemetryTier).toBe("off");
-
-      const snapshotMode = yield* settings.withSettingsSnapshot((snapshot) =>
-        Effect.succeed({
-          agentFeedback: snapshot.agentFeedback.mode,
-          telemetryTier: snapshot.telemetryTier,
-        }),
-      );
-      expect(snapshotMode).toEqual({
-        agentFeedback: "off",
-        telemetryTier: "off",
-      });
+      const analytics = yield* AnalyticsService.AnalyticsService;
+      const expected = {
+        effectiveTier: "off",
+        configuredTier: "full",
+        lockedBy: "environment",
+      };
+      expect(yield* analytics.status).toEqual(expected);
+      expect(yield* Stream.runCollect(Stream.take(analytics.statusChanges, 1))).toEqual([expected]);
     }).pipe(
       Effect.provide(
-        withForkDisabledUpstreamSettings(
+        disabledAnalyticsLayer.pipe(
+          Layer.provide(
+            withForkDisabledUpstreamSettings(
+              ServerSettings.ServerSettingsService.layerTest({
+                agentFeedback: { mode: "auto" },
+                telemetryTier: "full",
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect(
+    "forces agentFeedback off across reads, updates, and provider updates while preserving saved telemetryTier",
+    () =>
+      Effect.gen(function* () {
+        const rawSettings = yield* ServerSettings.ServerSettingsService;
+        const wrappedLayer = withForkDisabledUpstreamSettings(
+          Layer.succeed(ServerSettings.ServerSettingsService, rawSettings),
+        );
+
+        yield* Effect.gen(function* () {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const initial = yield* settings.getSettings;
+          expect(initial.agentFeedback.mode).toBe("off");
+          expect(initial.telemetryTier).toBe("full");
+
+          const updated = yield* settings.updateSettings({
+            agentFeedback: { mode: "auto" },
+          });
+          expect(updated.agentFeedback.mode).toBe("off");
+
+          const afterProviderUpdate = yield* settings.updateProviderInstance(
+            {
+              operation: "upsert",
+              instanceId: ProviderInstanceId.make("codex"),
+              instance: {
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Codex Test",
+                enabled: true,
+              },
+            },
+            {
+              agentFeedback: { mode: "auto" },
+            },
+          );
+          expect(afterProviderUpdate.agentFeedback.mode).toBe("off");
+
+          const snapshotMode = yield* settings.withSettingsSnapshot((snapshot) =>
+            Effect.succeed({
+              agentFeedback: snapshot.agentFeedback.mode,
+              telemetryTier: snapshot.telemetryTier,
+            }),
+          );
+          expect(snapshotMode).toEqual({
+            agentFeedback: "off",
+            telemetryTier: "full",
+          });
+        }).pipe(Effect.provide(wrappedLayer));
+
+        const persisted = yield* rawSettings.getSettings;
+        expect(persisted.agentFeedback.mode).toBe("off");
+        expect(persisted.telemetryTier).toBe("full");
+      }).pipe(
+        Effect.provide(
           ServerSettings.ServerSettingsService.layerTest({
             agentFeedback: { mode: "auto" },
             telemetryTier: "full",
           }),
+        ),
+      ),
+  );
+
+  it.effect("does not expose the removed feedback CLI subcommand", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(runCliWith(["feedback", "list"], { version: "0.0.0" }));
+      expect(Exit.isFailure(exit)).toBe(true);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          NetService.layer,
+          FetchHttpClient.layer,
         ),
       ),
     ),
