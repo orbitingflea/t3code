@@ -80,6 +80,9 @@ function shouldPublishAgentAwarenessEvent(
   event: OrchestrationV2DomainEvent,
   foreground: boolean,
 ): boolean {
+  if (isVoiceFastThreadId(event.threadId)) {
+    return false;
+  }
   if (event.type === "thread.created" && event.payload.historyOrigin === "v1_import") {
     return false;
   }
@@ -348,7 +351,6 @@ const waitingUser = (thread: AgentAwarenessThread | null) =>
 
 const hasSideChatResult = (environmentId: EnvironmentId, thread: AgentAwarenessThread) =>
   thread.lineage.sideChat === true &&
-  !isVoiceFastThreadId(thread.id) &&
   thread.archivedAt === null &&
   projectThreadAwarenessV2({ environmentId, project: { title: "" }, thread }) !== null;
 
@@ -440,6 +442,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
   return input.threads
     .filter((thread) => {
+      if (isVoiceFastThreadId(thread.id)) return false;
       // Publishing a waiting subagent republishes its top-level thread.
       if (subagentUserWait(thread) !== null) return true;
       const project = projectById.get(thread.projectId);
@@ -647,6 +650,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   }).pipe(Effect.uninterruptible, Effect.withSpan("AgentAwarenessRelay.forgetLink"));
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
+    if (isVoiceFastThreadId(threadId)) return;
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
       yield* cancelPublishRetries;

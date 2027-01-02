@@ -1,5 +1,6 @@
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
 
 import {
   isNonShellThreadEvent,
@@ -80,6 +81,7 @@ export function makeShellChangeLog(maxChanges = MAX_RETAINED_AGGREGATES) {
           if (stored.sequence <= head) continue;
         }
         head = stored.sequence;
+        if (!("aggregateKind" in stored) && isVoiceFastThreadId(stored.event.threadId)) continue;
         const key =
           "aggregateKind" in stored
             ? `project:${stored.aggregateId}`
