@@ -101,6 +101,7 @@ function makeRegistry(
   presentations: ReturnType<typeof makePresentations>,
   options: {
     readonly history: AsyncResult.AsyncResult<GetQuotaForecastHistoryResult, unknown>;
+    readonly historySourceIds?: ReadonlyArray<UsageLimitSourceId>;
     readonly budgets: AsyncResult.AsyncResult<GetQuotaForecastBudgetsResult, unknown>;
     readonly globalResets?: AsyncResult.AsyncResult<GetQuotaGlobalResetsResult, unknown>;
     readonly permissions?: ReadonlyArray<"orchestration:read" | "diagnostics:read">;
@@ -115,6 +116,19 @@ function makeRegistry(
       quotaForecastHistoryAtom(presentations, ENV_ID, SEVEN_DAY_QUERY),
       options.history,
     ),
+    ...(options.historySourceIds !== undefined
+      ? [
+          Atom.initialValue(
+            quotaForecastHistoryAtom(
+              presentations,
+              ENV_ID,
+              SEVEN_DAY_QUERY,
+              options.historySourceIds,
+            ),
+            options.history,
+          ),
+        ]
+      : []),
     Atom.initialValue(
       quotaForecastBudgetsAtom({ environmentId: ENV_ID, input: ENV_ID }),
       options.budgets,
@@ -746,6 +760,7 @@ describe("MergedUsageLimits", () => {
             },
           ],
         }),
+        historySourceIds: [hub1.id],
         budgets: AsyncResult.success({ now: NOW_MS / 1000, budgets: [] }),
         extraProviders: [[disabledEnvId, [disabledProvider]]],
       }),

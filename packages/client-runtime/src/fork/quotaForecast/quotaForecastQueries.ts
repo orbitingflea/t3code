@@ -77,20 +77,97 @@ function persistRecent<A extends { readonly now: number }, I, Input = unknown>(
   schema: Schema.Codec<A, I>,
   isComplete: (value: A) => boolean,
   maxAgeSecondsForInput: (input: Input | undefined) => number = () => PERSIST_MAX_AGE_SECONDS,
-  storageKeyForInput: (key: string, input: Input | undefined) => string = (key) => key,
 ): QueryPersistence<A, Input> {
   const base = persistQuery(schema);
   return {
     load: Effect.fn("quotaForecastPersistence.load")(function* (environmentId, key, input) {
-      const stored = yield* base.load(environmentId, storageKeyForInput(key, input));
+      const stored = yield* base.load(environmentId, key);
       const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
       const maxAgeSeconds = maxAgeSecondsForInput(input);
       return Option.filter(stored, (value) => Math.abs(nowSeconds - value.now) <= maxAgeSeconds);
     }),
-    save: (environmentId, key, value, input) =>
-      isComplete(value)
-        ? base.save(environmentId, storageKeyForInput(key, input), value)
-        : Effect.void,
+    save: (environmentId, key, value) =>
+      isComplete(value) ? base.save(environmentId, key, value) : Effect.void,
+  };
+}
+
+function parsePoolSourceEntries(
+  poolSources: ReadonlyArray<string>,
+): ReadonlyArray<readonly [UsageLimitSourceSnapshot["id"], string]> {
+  return poolSources.map(
+    (entry) => JSON.parse(entry) as readonly [UsageLimitSourceSnapshot["id"], string],
+  );
+}
+
+function historySourceStorageKey(
+  input: QuotaForecastHistoryQueryKey,
+  sourceId: UsageLimitSourceSnapshot["id"],
+  url: string,
+): string {
+  return queryPersistenceKey(HISTORY_QUERY_LABEL, {
+    lookbackSeconds: input.lookbackSeconds,
+    stepSeconds: input.stepSeconds,
+    source: [sourceId, url],
+  });
+}
+
+function persistHistoryBySource(): QueryPersistence<
+  GetQuotaForecastHistoryResult,
+  QuotaForecastHistoryAtomInput
+> {
+  const base = persistQuery(GetQuotaForecastHistoryResult);
+  const maxAgeSecondsFor = (input: QuotaForecastHistoryAtomInput | undefined) =>
+    input === undefined
+      ? PERSIST_MAX_AGE_SECONDS
+      : Math.min(PERSIST_MAX_AGE_SECONDS, Math.floor(input.lookbackSeconds / 2));
+  return {
+    load: Effect.fn("quotaForecastHistoryPersistence.load")(function* (environmentId, key, input) {
+      const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
+      const maxAgeSeconds = maxAgeSecondsFor(input);
+      const entries = input ? parsePoolSourceEntries(input.poolSources) : [];
+      if (input === undefined || entries.length === 0) {
+        if (input?.skipSourceIds && input.skipSourceIds.length > 0) return Option.none();
+        const stored = yield* base.load(environmentId, key);
+        return Option.filter(stored, (value) => Math.abs(nowSeconds - value.now) <= maxAgeSeconds);
+      }
+      const skipped = new Set(input.skipSourceIds ?? []);
+      const wanted = entries.filter(([id]) => !skipped.has(id));
+      const loaded = yield* Effect.forEach(
+        wanted,
+        ([id, url]) => base.load(environmentId, historySourceStorageKey(input, id, url)),
+        { concurrency: "unbounded" },
+      );
+      let latestNow = Number.NEGATIVE_INFINITY;
+      const sources: Array<GetQuotaForecastHistoryResult["sources"][number]> = [];
+      for (const item of loaded) {
+        if (Option.isNone(item)) continue;
+        if (Math.abs(nowSeconds - item.value.now) > maxAgeSeconds) continue;
+        latestNow = Math.max(latestNow, item.value.now);
+        for (const source of item.value.sources) sources.push(source);
+      }
+      return sources.length === 0 ? Option.none() : Option.some({ now: latestNow, sources });
+    }),
+    save: Effect.fn("quotaForecastHistoryPersistence.save")(
+      function* (environmentId, key, value, input) {
+        if (!value.sources.every((source) => source.error === undefined)) return;
+        if (input === undefined || input.poolSources.length === 0) {
+          if (input?.skipSourceIds && input.skipSourceIds.length > 0) return;
+          yield* base.save(environmentId, key, value);
+          return;
+        }
+        const urlById = new Map(parsePoolSourceEntries(input.poolSources));
+        yield* Effect.forEach(
+          value.sources,
+          (source) =>
+            base.save(
+              environmentId,
+              historySourceStorageKey(input, source.sourceId, urlById.get(source.sourceId) ?? ""),
+              { now: value.now, sources: [source] },
+            ),
+          { concurrency: "unbounded" },
+        );
+      },
+    ),
   };
 }
 
@@ -181,8 +258,19 @@ function skippedPoolSourceIds(
   const isSelected = limitSourceFilter(filterPresentationSources(presentations, allowedSourceIds));
   const skipped = new Set<UsageLimitSourceSnapshot["id"]>();
   for (const source of serverConfig.usageLimitSources ?? []) {
-    if (source.kind === "pool" && !isSelected(source)) {
+    if (
+      source.kind === "pool" &&
+      ((allowedSourceIds !== null && !allowedSourceIds.has(source.id)) || !isSelected(source))
+    ) {
       skipped.add(source.id);
+    }
+  }
+  if (allowedSourceIds !== null) {
+    for (const [id, config] of Object.entries(serverConfig.settings?.usageLimitSources ?? {})) {
+      const sourceId = id as UsageLimitSourceSnapshot["id"];
+      if (config.enabled && config.kind === "pool" && !allowedSourceIds.has(sourceId)) {
+        skipped.add(sourceId);
+      }
     }
   }
   return [...skipped].sort();
@@ -232,23 +320,20 @@ export function createQuotaForecastQueries<R, ER>(
   const forcedHistoryRefreshKeys = new Set<string>();
   const forcedBudgetRefreshEnvs = new Set<EnvironmentId>();
   const forcedGlobalResetsEnvs = new Set<EnvironmentId>();
-  const trackedHistoryInputs = new Map<string, QuotaForecastHistoryQueryKey>();
+  const trackedHistoryQueries = new Map<
+    EnvironmentId,
+    Map<
+      string,
+      {
+        readonly input: QuotaForecastHistoryAtomInput;
+        readonly atom: Atom.Atom<unknown>;
+      }
+    >
+  >();
 
   const historyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: HISTORY_QUERY_LABEL,
-    persistence: persistRecent(
-      GetQuotaForecastHistoryResult,
-      (value) => value.sources.every((source) => source.error === undefined),
-      (input: QuotaForecastHistoryAtomInput | undefined) =>
-        input === undefined
-          ? PERSIST_MAX_AGE_SECONDS
-          : Math.min(PERSIST_MAX_AGE_SECONDS, Math.floor(input.lookbackSeconds / 2)),
-      (key, input) => {
-        if (input?.skipSourceIds === undefined) return key;
-        const { skipSourceIds: _skipSourceIds, ...rest } = input;
-        return queryPersistenceKey(HISTORY_QUERY_LABEL, rest);
-      },
-    ),
+    persistence: persistHistoryBySource(),
     staleTimeMs: HISTORY_STALE_TIME_MS,
     idleTtlMs: IDLE_TTL_MS,
     refreshIntervalMs: REFRESH_INTERVAL_MS,
@@ -284,24 +369,33 @@ export function createQuotaForecastQueries<R, ER>(
       .filter(([, s]) => s.enabled && s.kind === "pool")
       .map(([id, s]) => JSON.stringify([id, s.url]))
       .sort();
-    return historyQueryAtom({
-      environmentId,
-      input: {
-        ...input,
-        poolSources: sources,
-        ...(skipSourceIds.length > 0 ? { skipSourceIds } : {}),
-      },
-    });
+    const atomInput: QuotaForecastHistoryAtomInput = {
+      ...input,
+      poolSources: sources,
+      ...(skipSourceIds.length > 0 ? { skipSourceIds } : {}),
+    };
+    const atom = historyQueryAtom({ environmentId, input: atomInput });
+    let forEnv = trackedHistoryQueries.get(environmentId);
+    if (forEnv === undefined) {
+      forEnv = new Map();
+      trackedHistoryQueries.set(environmentId, forEnv);
+    }
+    forEnv.set(JSON.stringify(atomInput), { input: atomInput, atom });
+    return atom;
   };
 
   const historyAtom = (
     presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
     environmentId: EnvironmentId,
     input: QuotaForecastHistoryQueryKey,
-  ) => {
-    trackedHistoryInputs.set(`${input.lookbackSeconds}:${input.stepSeconds}`, input);
-    return buildHistoryAtom(presentations, environmentId, input);
-  };
+    sourceIds?: ReadonlyArray<UsageLimitSourceSnapshot["id"]>,
+  ) =>
+    buildHistoryAtom(
+      presentations,
+      environmentId,
+      input,
+      sourceIds !== undefined ? new Set(sourceIds) : null,
+    );
 
   const historyResultsForKeyAtom = Atom.family((key: string) => {
     const parsed = JSON.parse(key) as {
@@ -324,13 +418,8 @@ export function createQuotaForecastQueries<R, ER>(
         [...get(presentationsAtom)].filter(([environmentId]) => asked.has(environmentId)),
       );
       const presentations = filterPresentationSources(rawPresentations, allowedSourceIds);
-      const queryHistoryAtom = (environmentId: EnvironmentId) => {
-        trackedHistoryInputs.set(
-          `${parsed.input.lookbackSeconds}:${parsed.input.stepSeconds}`,
-          parsed.input,
-        );
-        return buildHistoryAtom(rawPresentations, environmentId, parsed.input, allowedSourceIds);
-      };
+      const queryHistoryAtom = (environmentId: EnvironmentId) =>
+        buildHistoryAtom(rawPresentations, environmentId, parsed.input, allowedSourceIds);
       const primary = parsed.environmentIds.map((environmentId) => ({
         environmentId,
         result: get(queryHistoryAtom(environmentId)),
@@ -506,14 +595,21 @@ export function createQuotaForecastQueries<R, ER>(
       ) {
         return;
       }
-      const skipSourceIds = skippedPoolSourceIds(target.presentations, target.environmentId);
-      for (const input of trackedHistoryInputs.values()) {
-        const atom = buildHistoryAtom(target.presentations, target.environmentId, input);
-        refreshQueryAtom(get, atom, () => {
-          forcedHistoryRefreshKeys.add(
-            historyForceKey(target.environmentId!, { ...input, skipSourceIds }),
-          );
-        });
+      const tracked = trackedHistoryQueries.get(target.environmentId);
+      if (tracked === undefined) return;
+      const nodes = get.registry.getNodes();
+      for (const [key, { input, atom }] of tracked) {
+        const cacheAtom = cacheTargetAtom(atom);
+        if (!isAtomObserved(get.registry, cacheAtom)) {
+          if (nodes.has(cacheAtom)) {
+            get.refresh(atom);
+          } else {
+            tracked.delete(key);
+          }
+          continue;
+        }
+        forcedHistoryRefreshKeys.add(historyForceKey(target.environmentId, input));
+        get.refresh(atom);
       }
     },
   );

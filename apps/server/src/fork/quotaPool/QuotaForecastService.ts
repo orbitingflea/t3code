@@ -85,7 +85,6 @@ interface RollingHistoryWindow {
 }
 
 interface RecentRollingQuery {
-  readonly spanSeconds: number;
   readonly durationSeconds: number;
   readonly untilOffsetSeconds: number;
   readonly provider: GetQuotaForecastHistoryInput["provider"];
@@ -193,7 +192,6 @@ const makeInternal = Effect.gen(function* () {
   ) => {
     recentRollingQueries.delete(cacheKey);
     recentRollingQueries.set(cacheKey, {
-      spanSeconds: window.spanSeconds,
       durationSeconds: window.durationSeconds,
       untilOffsetSeconds: window.untilOffsetSeconds,
       provider: input.provider,

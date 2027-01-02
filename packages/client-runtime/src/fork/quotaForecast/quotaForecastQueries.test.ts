@@ -951,24 +951,40 @@ describe("quotaForecastQueries", () => {
         const online = yield* makeHarness(
           (input) =>
             Effect.gen(function* () {
-              seenInputs.push(
-                (input ?? {}) as {
-                  readonly stepSeconds?: number;
-                  readonly force?: boolean;
-                  readonly skipSourceIds?: ReadonlyArray<string>;
-                },
-              );
-              return {
-                now: (yield* Clock.currentTimeMillis) / 1000,
-                sources: [
-                  {
-                    sourceId: UsageLimitSourceId.make("pool-separate"),
-                    label: "Separate Pool",
-                    truncated: false,
-                    points: [{ ts: NOW_SECONDS - 60, accounts: [] }],
-                  },
-                ],
+              const typed = (input ?? {}) as {
+                readonly stepSeconds?: number;
+                readonly force?: boolean;
+                readonly skipSourceIds?: ReadonlyArray<string>;
               };
+              seenInputs.push(typed);
+              const nowSec = (yield* Clock.currentTimeMillis) / 1000;
+              const skipped = new Set(typed.skipSourceIds ?? []);
+              const sources = [
+                {
+                  sourceId: UsageLimitSourceId.make("pool-whole"),
+                  label: "Whole Pool",
+                  truncated: false,
+                  points: [{ ts: nowSec - 60, accounts: [] }],
+                },
+                {
+                  sourceId: UsageLimitSourceId.make("pool-dup"),
+                  label: "Duplicate Pool",
+                  truncated: false,
+                  points: [{ ts: nowSec - 60, accounts: [] }],
+                },
+                {
+                  sourceId: UsageLimitSourceId.make("pool-separate"),
+                  label: "Separate Pool",
+                  truncated: false,
+                  points: [{ ts: nowSec - 60, accounts: [] }],
+                },
+              ].filter(
+                (source) =>
+                  !skipped.has(source.sourceId) &&
+                  (source.sourceId !== "pool-whole" ||
+                    (skipped.has("pool-dup") && skipped.has("pool-separate"))),
+              );
+              return { now: nowSec, sources };
             }),
           records,
           "connected",
@@ -978,6 +994,17 @@ describe("quotaForecastQueries", () => {
         const uncoveredPresentations = makeMixedPresentations(false);
         const registry = AtomRegistry.make();
         try {
+          const uncoveredInitialAtom = online.queries.historyAtom(
+            uncoveredPresentations,
+            mixedEnv,
+            shortInput,
+          );
+          yield* awaitAtomResult(registry, uncoveredInitialAtom);
+          yield* Queue.take(online.saved);
+          yield* Queue.take(online.saved);
+          expect(seenInputs[0]?.skipSourceIds).toBeUndefined();
+
+          yield* TestClock.setTime(NOW_MS + 2 * 3_600_000);
           const longAtom = online.queries.historyAtom(coveredPresentations, mixedEnv, QUERY_INPUT);
           const shortAtom = online.queries.historyAtom(coveredPresentations, mixedEnv, shortInput);
           const unmountLong = registry.mount(longAtom);
@@ -987,7 +1014,7 @@ describe("quotaForecastQueries", () => {
             yield* Queue.take(online.saved);
             yield* awaitAtomResult(registry, shortAtom);
             yield* Queue.take(online.saved);
-            expect(seenInputs.map((entry) => entry.skipSourceIds)).toEqual([
+            expect(seenInputs.slice(1).map((entry) => entry.skipSourceIds)).toEqual([
               ["pool-dup"],
               ["pool-dup"],
             ]);
@@ -999,7 +1026,7 @@ describe("quotaForecastQueries", () => {
             online.queries.refreshHistory(registry, coveredPresentations, mixedEnv);
             yield* Queue.take(online.saved);
             expect(
-              seenInputs.map(({ stepSeconds, force, skipSourceIds }) => ({
+              seenInputs.slice(1).map(({ stepSeconds, force, skipSourceIds }) => ({
                 stepSeconds,
                 force,
                 skipSourceIds,
@@ -1020,42 +1047,59 @@ describe("quotaForecastQueries", () => {
 
             yield* awaitAtomResult(registry, shortAtom);
             yield* Queue.take(online.saved);
-            expect(seenInputs).toHaveLength(4);
-            expect(seenInputs[3]?.stepSeconds).toBe(shortInput.stepSeconds);
-            expect(seenInputs[3]?.force).toBeUndefined();
-            expect(seenInputs[3]?.skipSourceIds).toEqual(["pool-dup"]);
+            expect(seenInputs).toHaveLength(5);
+            expect(seenInputs[4]?.stepSeconds).toBe(shortInput.stepSeconds);
+            expect(seenInputs[4]?.force).toBeUndefined();
+            expect(seenInputs[4]?.skipSourceIds).toEqual(["pool-dup"]);
           } finally {
             unmountLong();
           }
 
-          const offlineAfterCovered = yield* makeHarness(
+          const offlineWhileBothFresh = yield* makeHarness(
             () => Effect.die("unexpected RPC"),
             records,
             "offline",
           );
-          const offlineRegistry = AtomRegistry.make();
+          const offlineFreshRegistry = AtomRegistry.make();
           try {
-            const restored = yield* awaitAtomResult(
-              offlineRegistry,
-              offlineAfterCovered.queries.historyAtom(
+            const restoredBoth = yield* awaitAtomResult(
+              offlineFreshRegistry,
+              offlineWhileBothFresh.queries.historyAtom(
                 uncoveredPresentations,
                 mixedEnv,
-                QUERY_INPUT,
+                shortInput,
               ),
             );
-            expect(restored.sources.map((source) => source.sourceId)).toEqual(["pool-separate"]);
+            expect(restoredBoth.sources.map((source) => source.sourceId)).toEqual([
+              "pool-dup",
+              "pool-separate",
+            ]);
           } finally {
-            offlineRegistry.dispose();
+            offlineFreshRegistry.dispose();
           }
 
-          const uncoveredAtom = online.queries.historyAtom(
-            uncoveredPresentations,
-            mixedEnv,
-            QUERY_INPUT,
+          yield* TestClock.setTime(NOW_MS + 3 * 3_600_000);
+          const offlineAfterDupExpired = yield* makeHarness(
+            () => Effect.die("unexpected RPC"),
+            records,
+            "offline",
           );
-          yield* awaitAtomResult(registry, uncoveredAtom);
-          yield* Queue.take(online.saved);
-          expect(seenInputs[4]?.skipSourceIds).toBeUndefined();
+          const offlineExpiredRegistry = AtomRegistry.make();
+          try {
+            const restoredSeparateOnly = yield* awaitAtomResult(
+              offlineExpiredRegistry,
+              offlineAfterDupExpired.queries.historyAtom(
+                uncoveredPresentations,
+                mixedEnv,
+                shortInput,
+              ),
+            );
+            expect(restoredSeparateOnly.sources.map((source) => source.sourceId)).toEqual([
+              "pool-separate",
+            ]);
+          } finally {
+            offlineExpiredRegistry.dispose();
+          }
 
           const scopedPresentationsAtom = Atom.make(coveredPresentations);
           const scopedQueries = createQuotaForecastQueries(online.runtime, scopedPresentationsAtom);
@@ -1118,7 +1162,14 @@ describe("quotaForecastQueries", () => {
           const unmountSourceScoped = registry.mount(sourceScopedAtom);
           try {
             yield* Queue.take(online.saved);
-            expect(seenInputs[6]?.skipSourceIds).toBeUndefined();
+            expect(seenInputs[6]?.skipSourceIds).toEqual(["pool-separate", "pool-whole"]);
+
+            sourceScopedQueries.refreshHistory(registry, sameEnvCoveringPresentations, mixedEnv);
+            yield* Queue.take(online.saved);
+            expect(seenInputs[7]).toMatchObject({
+              force: true,
+              skipSourceIds: ["pool-separate", "pool-whole"],
+            });
           } finally {
             unmountSourceScoped();
           }
@@ -1136,7 +1187,7 @@ describe("quotaForecastQueries", () => {
           const unmountWholeScoped = registry.mount(wholeScopedAtom);
           try {
             yield* Queue.take(online.saved);
-            expect(seenInputs[7]?.skipSourceIds).toEqual(["pool-dup"]);
+            expect(seenInputs[8]?.skipSourceIds).toEqual(["pool-dup", "pool-separate"]);
           } finally {
             unmountWholeScoped();
           }
