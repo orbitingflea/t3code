@@ -2297,6 +2297,21 @@ describe("v2 run and attempt history", () => {
       `turn-fold:${continuationKey}`,
       "final",
     ]);
+    expect(collapsed.find((row) => row.id === `turn-fold:${continuationKey}`)).toMatchObject({
+      label: "Worked for 10s",
+    });
+    const stopped = deriveMessagesTimelineRows({
+      timelineEntries: entries.slice(0, 4),
+      latestRun: { runId, status: "interrupted", startedAt: at(0), completedAt: at(10) },
+      isWorking: false,
+      expandedRunIds: new Set(),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(stopped.find((row) => row.id === `turn-fold:${continuationKey}`)).toMatchObject({
+      label: "You stopped after 10s",
+    });
     const expanded = deriveMessagesTimelineRows({
       timelineEntries: entries,
       isWorking: false,

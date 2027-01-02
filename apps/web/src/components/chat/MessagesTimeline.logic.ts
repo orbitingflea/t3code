@@ -1744,6 +1744,7 @@ function deriveTurnFolds(input: {
     // so each segment opens on its own.
     const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
+    let primaryFoldEmitted = foldFirstSegment;
     if (foldFirstSegment) {
       foldsByAnchorEntryId.set(group.anchorEntryId, {
         runId,
@@ -1758,29 +1759,34 @@ function deriveTurnFolds(input: {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
       const anchorEntry = entries[0];
       if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
-      const segmentMs = computeElapsedMs(
-        steer.createdAt,
-        entries
-          .filter((entry) => !lateSubagentIds.has(entry.id))
-          .map(timelineEntryEnd)
-          .reduce<string | null>(
-            maxIsoTimestamp,
-            index === group.steerSegments.length - 1 ? stoppedAt : null,
-          ) ?? steer.createdAt,
-      );
+      const isPrimaryFold = !primaryFoldEmitted;
+      const segmentMs = isPrimaryFold
+        ? null
+        : computeElapsedMs(
+            steer.createdAt,
+            entries
+              .filter((entry) => !lateSubagentIds.has(entry.id))
+              .map(timelineEntryEnd)
+              .reduce<string | null>(
+                maxIsoTimestamp,
+                index === group.steerSegments.length - 1 ? stoppedAt : null,
+              ) ?? steer.createdAt,
+          );
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,
         createdAt: steer.createdAt,
         hiddenEntryIds: segmentHiddenIds(entries),
         entryIds: new Set(entries.map((entry) => entry.id)),
-        label:
-          segmentMs !== null
+        label: isPrimaryFold
+          ? label
+          : segmentMs !== null
             ? resolve(
                 msg`Continued for ${{ duration: formatWholeSecondsDuration(segmentMs, resolve) }}`,
               )
             : resolve(msg("Continued")),
       });
+      primaryFoldEmitted = true;
     }
   }
   return foldsByAnchorEntryId;
