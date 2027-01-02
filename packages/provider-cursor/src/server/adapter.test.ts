@@ -724,6 +724,7 @@ describe("CursorAdapter", () => {
           readonly model?: string;
           readonly status?: "finished" | "error";
           readonly summaryCompleted?: { readonly failed?: boolean };
+          readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
         },
       ) {
         runOrdinal += 1;
@@ -735,6 +736,7 @@ describe("CursorAdapter", () => {
           ...(options?.model
             ? { modelSelection: { instanceId: CURSOR_INSTANCE, model: options.model } }
             : {}),
+          ...(options?.runtimePolicy ? { runtimePolicy: options.runtimePolicy } : {}),
         };
         const turn = compact
           ? yield* thread.compact("Open the app.", turnOptions)
@@ -756,6 +758,28 @@ describe("CursorAdapter", () => {
       yield* setDeviceAccess(true);
       assert.deepEqual(yield* send(), told(false, true, true));
       assert.deepEqual(yield* send(), told(false, false, false));
+
+      // Mode transitions deliver updated deliver_secret guidance without resending the full block.
+      assert.deepEqual(
+        yield* send(false, undefined, { runtimePolicy: { interactionMode: "plan" } }),
+        told(false, false, false),
+      );
+      assert.include(sentMessages.at(-1)!, "never paste it in chat");
+      assert.notInclude(sentMessages.at(-1)!, "write it to a local file");
+      assert.deepEqual(
+        yield* send(false, undefined, { runtimePolicy: { interactionMode: "plan" } }),
+        told(false, false, false),
+      );
+      assert.equal(sentMessages.at(-1)!, "Open the app.");
+      assert.deepEqual(
+        yield* send(false, undefined, {
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default" },
+        }),
+        told(false, false, false),
+      );
+      assert.include(sentMessages.at(-1)!, "write it to a local file");
+      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.equal(sentMessages.at(-1)!, "Open the app.");
       yield* send(true);
       assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
       yield* setDeviceAccess(false);

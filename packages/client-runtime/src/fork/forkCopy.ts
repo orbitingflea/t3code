@@ -14,6 +14,10 @@ export function forkToolSummaryLabel(count: number, done: boolean): string {
   return `${done ? "Used" : "Tried to use"} the Dashboard ${counted(count, "time")}`;
 }
 
+export function forkSecretDeliverySummaryLabel(count: number, done: boolean): string {
+  return `${done ? "Shared" : "Tried to share"} ${counted(count, "secret")}`;
+}
+
 export const SIDEBAR_HIDDEN_COPY = {
   shelfLabel: "Hidden",
   hideAction: "Hide",

@@ -1,10 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  canDeliverSecrets,
+  SECRET_DELIVERY_DISABLED_LINE,
+  SECRET_DELIVERY_ENABLED_LINE,
   stripT3PromptInstructions,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3AcpInstructions,
   t3AcpPromptWithInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
@@ -216,5 +220,111 @@ describe("T3 device instructions", () => {
 
     const prose = "Why does <t3_code_instructions> show up in chat?";
     assert.equal(stripT3PromptInstructions(prose), prose);
+  });
+
+  it("gates deliver_secret instructions by mode while keeping the privacy warning", () => {
+    assert.isTrue(canDeliverSecrets({ runtimeMode: "full-access", interactionMode: "default" }));
+    assert.isFalse(canDeliverSecrets({ runtimeMode: "full-access", interactionMode: "plan" }));
+    assert.isFalse(canDeliverSecrets({ runtimeMode: "auto", interactionMode: "default" }));
+    assert.isFalse(
+      canDeliverSecrets({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        maxRuntimeMode: "auto",
+      }),
+    );
+
+    const restrictedSystem = t3OrchestrationSystemPrompt(true, false, false, {
+      secretDelivery: false,
+    })!;
+    assert.include(restrictedSystem, SECRET_DELIVERY_DISABLED_LINE);
+    assert.include(restrictedSystem, "never paste it in chat");
+    assert.notInclude(restrictedSystem, "write it to a local file");
+
+    const planAcp = t3AcpInstructions({
+      interactionMode: "plan",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+    });
+    assert.include(planAcp, SECRET_DELIVERY_DISABLED_LINE);
+    assert.notInclude(planAcp, "write it to a local file");
+
+    const acpFromAuto = t3AcpPromptWithInstructions({
+      prompt: "Create a token.",
+      state: {
+        interactionMode: "default",
+        runtimeMode: "full-access",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+      previousState: {
+        interactionMode: "default",
+        runtimeMode: "auto",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.include(acpFromAuto, SECRET_DELIVERY_ENABLED_LINE);
+
+    // Mode transition on prompt-based providers (e.g. Cursor plan -> full-access -> plan).
+    const firstPlan = t3OrchestrationPrompt({
+      prompt: "Plan the deployment.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+      secretDelivery: false,
+      secretDeliveryDelivered: undefined,
+    });
+    assert.include(firstPlan, SECRET_DELIVERY_DISABLED_LINE);
+    assert.notInclude(firstPlan, "write it to a local file");
+
+    assert.equal(
+      t3OrchestrationPrompt({
+        prompt: "Still planning.",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+        orchestrationDelivered: true,
+        deviceInstructionsDelivered: false,
+        browserInstructionsDelivered: false,
+        secretDelivery: false,
+        secretDeliveryDelivered: false,
+      }),
+      "Still planning.",
+    );
+
+    const upgraded = t3OrchestrationPrompt({
+      prompt: "Generate the key.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      orchestrationDelivered: true,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+      secretDelivery: true,
+      secretDeliveryDelivered: false,
+    });
+    assert.include(upgraded, SECRET_DELIVERY_ENABLED_LINE);
+    assert.notInclude(upgraded, "## T3 Code orchestration");
+
+    const downgraded = t3OrchestrationPrompt({
+      prompt: "Back to plan.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      orchestrationDelivered: true,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+      secretDelivery: false,
+      secretDeliveryDelivered: true,
+    });
+    assert.include(downgraded, SECRET_DELIVERY_DISABLED_LINE);
+    assert.notInclude(downgraded, "write it to a local file");
   });
 });

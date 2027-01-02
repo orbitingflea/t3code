@@ -36,6 +36,13 @@ interface DispatchSecretDeliveryInput<EEmit, EProj, EDispatch> {
   readonly onDispatchError: (cause: string) => EDispatch;
 }
 
+const ACTIVE_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
 export const dispatchSecretDeliveryRecord = Effect.fn(
   "SecretDelivery.dispatchSecretDeliveryRecord",
 )(function* <EEmit, EProj, EDispatch>(input: DispatchSecretDeliveryInput<EEmit, EProj, EDispatch>) {
@@ -43,9 +50,19 @@ export const dispatchSecretDeliveryRecord = Effect.fn(
   const projection = yield* input.projectionStore
     .getRunCardRecords(command.threadId, command.runId, command.nodeId, "secret_delivery")
     .pipe(Effect.mapError(input.onProjectionError));
+  if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) {
+    return yield* Effect.fail(
+      input.onDispatchError(`Thread ${command.threadId} is no longer active.`),
+    );
+  }
   const run = projection.runs.find((candidate) => candidate.id === command.runId);
   if (run === undefined) {
     return yield* Effect.fail(input.onDispatchError(`Run ${command.runId} was not found.`));
+  }
+  if (!ACTIVE_RUN_STATUSES.has(run.status)) {
+    return yield* Effect.fail(
+      input.onDispatchError(`Run ${command.runId} is no longer active (${run.status}).`),
+    );
   }
   const existing = projection.turnItems.find((item) => item.id === command.turnItemId);
   if (existing === undefined && run.rootNodeId !== command.nodeId) {

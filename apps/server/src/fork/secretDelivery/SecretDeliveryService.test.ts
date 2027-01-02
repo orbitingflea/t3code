@@ -94,7 +94,11 @@ const withService = <A, E>(
     readonly failedRecords?: number;
     readonly runtimeMode?: RuntimeMode;
     readonly interactionMode?: ProviderInteractionMode;
-    readonly onBeforeRecord?: (fs: FileSystem.FileSystem, tempDir: string) => Effect.Effect<void>;
+    readonly onBeforeRecord?: (
+      fs: FileSystem.FileSystem,
+      tempDir: string,
+      projections: ProjectionStore.ProjectionStoreV2["Service"],
+    ) => Effect.Effect<void>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -132,8 +136,10 @@ const withService = <A, E>(
     );
     const layerThreads = Layer.effect(
       ThreadManagementService.ThreadManagementService,
-      Effect.map(ThreadManagementService.ThreadManagementService, (real) =>
-        ThreadManagementService.ThreadManagementService.of({
+      Effect.gen(function* () {
+        const real = yield* ThreadManagementService.ThreadManagementService;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        return ThreadManagementService.ThreadManagementService.of({
           ...real,
           dispatch: (command) => {
             if (command.type === "secret_delivery.record" && failedRecords > 0) {
@@ -149,15 +155,15 @@ const withService = <A, E>(
             if (command.type === "secret_delivery.record" && options.onBeforeRecord !== undefined) {
               dispatched.push(command);
               return options
-                .onBeforeRecord(fs, tempDir)
+                .onBeforeRecord(fs, tempDir, projections)
                 .pipe(Effect.andThen(real.dispatch(command)));
             }
             dispatched.push(command);
             return real.dispatch(command);
           },
-        }),
-      ),
-    ).pipe(Layer.provide(layerRealThreads));
+        });
+      }),
+    ).pipe(Layer.provide(Layer.merge(layerRealThreads, layerProjection)));
 
     const layerSecretStore = ServerSecretStore.layer.pipe(
       Layer.provide(layerServerConfig),
@@ -407,7 +413,7 @@ it.effect(
         assert.strictEqual(yield* fs.exists(keyFile), true);
 
         const read = yield* service.read({ threadId, turnItemId: delivered.turnItemId });
-        assert.deepStrictEqual(read.values, { "0": "admin-user", "1": pem });
+        assert.deepStrictEqual(read.values, { "0": "admin-user", "1": `${pem}\n` });
       }),
     ),
 );
@@ -629,5 +635,66 @@ it.effect(
           assert.strictEqual(yield* fs.exists(secretFile), true);
         }),
       { runtimeMode: "auto" },
+    ),
+);
+
+it.effect.each(["completed", "rolled_back"] as const)(
+  "rejects recording and keeps the source file when the run becomes %s before record dispatch",
+  (finalStatus) =>
+    withService(
+      ({ service, tempDir, secretsDir }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const secretFile = path.join(tempDir, `${finalStatus}-secret.txt`);
+          yield* fs.writeFileString(secretFile, "must-not-delete-after-run-ends");
+
+          const err = yield* service
+            .deliver({
+              threadId,
+              providerInstanceId: instanceId,
+              input: {
+                label: "Late Secret",
+                reason: "Run ended before record",
+                file: secretFile,
+              },
+            })
+            .pipe(Effect.flip);
+
+          assert.strictEqual(err.reason, "record_failed");
+          assert.strictEqual(yield* fs.exists(secretFile), true);
+          const storedEntries = (yield* fs.readDirectory(secretsDir)).filter(
+            (name) => name.startsWith("secret-delivery-") && name !== "secret-delivery-salt.bin",
+          );
+          assert.deepStrictEqual(storedEntries, []);
+        }),
+      {
+        onBeforeRecord: (_fs, _tempDir, projections) =>
+          projections
+            .apply({
+              id: EventId.make(`run-${finalStatus}`),
+              type: "run.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: instanceId,
+                modelSelection,
+                providerThreadId,
+                userMessageId: MessageId.make("message-1"),
+                rootNodeId,
+                activeAttemptId: attemptId,
+                status: finalStatus,
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            })
+            .pipe(Effect.orDie),
+      },
     ),
 );

@@ -303,6 +303,7 @@ import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/sn
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  canDeliverSecrets,
   t3OrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
@@ -3229,6 +3230,7 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly homeWidgetsAvailable?: boolean;
+  readonly secretDelivery?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -3412,6 +3414,7 @@ export function makeClaudeQueryOptions(input: {
             ? ""
             : t3OrchestrationInstructions(CLAUDE_PROVIDER, {
                 widgetRouting: input.homeWidgetsAvailable === true,
+                secretDelivery: input.secretDelivery,
               }) +
               (input.shellPolicy === "t3" ? "" : CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS) +
               (input.delegated === true ? "" : CLAUDE_SEND_TO_USER_INSTRUCTIONS) +
@@ -17842,6 +17845,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
               (flags) => flags.homeWidgets,
             ),
+            secretDelivery: canDeliverSecrets(turnInput.runtimePolicy),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

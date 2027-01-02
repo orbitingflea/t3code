@@ -14,6 +14,7 @@ import {
 import { BASH_PROVIDERS, usesBash } from "../../fork/backgroundJobs/BashAccess.ts";
 import { requireCodexBash } from "../../fork/backgroundJobs/CodexBash.ts";
 import { DELEGATE_ONLY_PROVIDERS } from "@t3tools/provider-core/server/fork/nativeSubagents";
+import { canDeliverSecrets } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
@@ -1086,6 +1087,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
               homeWidgets: input.homeWidgetsAvailable === true,
+              secretDelivery: canDeliverSecrets(input.runtimePolicy),
             },
           )
         : undefined;

@@ -2,7 +2,7 @@ import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
 
-import { forkToolSummaryLabel } from "./fork/forkCopy.ts";
+import { forkSecretDeliverySummaryLabel, forkToolSummaryLabel } from "./fork/forkCopy.ts";
 
 export interface T3ToolSummaryCall {
   readonly input: unknown;
@@ -617,6 +617,9 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "secret-delivery":
+      label = forkSecretDeliverySummaryLabel(selected.length, done);
+      break;
     case "worktree-handoff": {
       const count = countEntities(entityIds("worktreePath"));
       label = done
