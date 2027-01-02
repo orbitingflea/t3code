@@ -19,7 +19,7 @@ import {
   VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
   VOICE_TRANSCRIPTION_PENDING_MARKER,
 } from "@t3tools/contracts/fork/voiceTranscription";
-import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
+import { voiceFastMessageIdOf, voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ComposerContextId,
@@ -4405,6 +4405,399 @@ it.effect(
           cancelledEarlierId,
         ])).get(cancelledEarlierId)!;
         assert.isUndefined(cancelledEarlierAfter.voiceTranscripts);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "unblocks the fast voice thread when a pending parent run is cancelled before starting",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-fast-cancel-" });
+      const projectId = ProjectId.make("project-voice-fast-cancel");
+      const parentThreadId = ThreadId.make("thread-voice-fast-cancel");
+      const fastThreadId = voiceFastThreadIdOf(parentThreadId);
+      const blockerClip = makeVoiceAttachment("voice-fast-cancel-blocker");
+      const cancelledClip = makeVoiceAttachment("voice-fast-cancel-1");
+      const laterClip = makeVoiceAttachment("voice-fast-cancel-2");
+      const inFlightClipA = makeVoiceAttachment("voice-fast-cancel-3a");
+      const inFlightClipB = makeVoiceAttachment("voice-fast-cancel-3b");
+      const blockerStarted = yield* Deferred.make<void>();
+      const releaseBlocker = yield* Deferred.make<void>();
+      const inFlightStarted = yield* Deferred.make<void>();
+      const releaseInFlight = yield* Deferred.make<void>();
+      let transcribeCalls = 0;
+
+      const layer = makeTestLayer("voice-fast-cancel", baseDir, () =>
+        Effect.gen(function* () {
+          transcribeCalls += 1;
+          const call = transcribeCalls;
+          if (call === 1) {
+            yield* Deferred.succeed(blockerStarted, undefined);
+            yield* Deferred.await(releaseBlocker);
+            return "Blocker words";
+          }
+          if (call === 2) return "Cancelled parent clip words";
+          if (call === 3) return "Later clip words";
+          if (call === 4) {
+            yield* Deferred.succeed(inFlightStarted, undefined);
+            yield* Deferred.await(releaseInFlight);
+            return "In-flight part A words";
+          }
+          return "In-flight part B words";
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, parentThreadId, baseDir);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd:thread:fast-cancel"),
+          threadId: fastThreadId,
+          projectId,
+          title: "Fast Voice Thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "system",
+          creationSource: "server",
+        });
+        yield* Effect.forEach(
+          [blockerClip, cancelledClip, laterClip, inFlightClipA, inFlightClipB],
+          writeVoiceAttachmentFile,
+          { discard: true },
+        );
+
+        const slowContext = (contextId: string, attachment: ChatFileAttachment) => {
+          const base = makeVoiceContext([{ contextId, attachment }]);
+          return {
+            ...base,
+            records: [
+              ...base.records,
+              {
+                ...createLiveVoiceContextRecord(),
+                payload: { duplex: { track: "slow" as const } },
+              },
+            ],
+          };
+        };
+
+        const blockerMsgId = MessageId.make("msg-fast-cancel-blocker");
+        const cancelledMsgId = MessageId.make("msg-fast-cancel-1");
+        const laterMsgId = MessageId.make("msg-fast-cancel-2");
+        const fastCancelledMsgId = voiceFastMessageIdOf(cancelledMsgId);
+        const fastLaterMsgId = voiceFastMessageIdOf(laterMsgId);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:fast-cancel:blocker"),
+          threadId: parentThreadId,
+          messageId: blockerMsgId,
+          text: "[Voice](t3-context://v1/file/file_blocker)",
+          attachments: [blockerClip],
+          context: slowContext("file_blocker", blockerClip),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* Deferred.await(blockerStarted);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:fast-cancel:parent-1"),
+          threadId: parentThreadId,
+          messageId: cancelledMsgId,
+          text: "[Voice](t3-context://v1/file/file_1)",
+          attachments: [cancelledClip],
+          context: slowContext("file_1", cancelledClip),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:fast-cancel:fast-1"),
+          threadId: fastThreadId,
+          messageId: fastCancelledMsgId,
+          text: "[Voice](t3-context://v1/file/file_1)",
+          attachments: [cancelledClip],
+          context: makeVoiceContext([{ contextId: "file_1", attachment: cancelledClip }]),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:fast-cancel:parent-2"),
+          threadId: parentThreadId,
+          messageId: laterMsgId,
+          text: "[Voice](t3-context://v1/file/file_2)",
+          attachments: [laterClip],
+          context: slowContext("file_2", laterClip),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:fast-cancel:fast-2"),
+          threadId: fastThreadId,
+          messageId: fastLaterMsgId,
+          text: "[Voice](t3-context://v1/file/file_2)",
+          attachments: [laterClip],
+          context: makeVoiceContext([{ contextId: "file_2", attachment: laterClip }]),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        for (let i = 0; i < 10; i += 1) yield* Effect.yieldNow;
+        assert.strictEqual(transcribeCalls, 1);
+
+        const parentCancelledRun = (yield* projections.getThreadRecords(parentThreadId, [
+          "runs",
+        ])).runs.find((run) => run.userMessageId === cancelledMsgId)!;
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd:fast-cancel:cancel-parent-1"),
+          threadId: parentThreadId,
+          runId: parentCancelledRun.id,
+        });
+
+        const fastFirst = yield* waitForVoiceMessage(
+          fastThreadId,
+          fastCancelledMsgId,
+          (message) => message.voiceTranscripts?.[cancelledClip.id]?.status === "completed",
+        );
+        assert.strictEqual(
+          fastFirst.voiceTranscripts?.[cancelledClip.id]?.transcript,
+          "Cancelled parent clip words",
+        );
+
+        yield* Deferred.succeed(releaseBlocker, undefined);
+        const fastSecond = yield* waitForVoiceMessage(
+          fastThreadId,
+          fastLaterMsgId,
+          (message) => message.voiceTranscripts?.[laterClip.id]?.status === "completed",
+        );
+        assert.strictEqual(
+          fastSecond.voiceTranscripts?.[laterClip.id]?.transcript,
+          "Later clip words",
+        );
+
+        const parentCancelledMessage = (yield* projections.getMessagesById(parentThreadId, [
+          cancelledMsgId,
+        ])).get(cancelledMsgId);
+        assert.strictEqual(
+          parentCancelledMessage?.voiceTranscripts?.[cancelledClip.id]?.status,
+          "pending",
+        );
+        assert.strictEqual(transcribeCalls, 3);
+
+        const inFlightMsgId = MessageId.make("msg-fast-cancel-3");
+        const fastInFlightMsgId = voiceFastMessageIdOf(inFlightMsgId);
+        const multiBaseContext = makeVoiceContext([
+          { contextId: "file_3a", attachment: inFlightClipA },
+          { contextId: "file_3b", attachment: inFlightClipB },
+        ]);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:fast-cancel:parent-3"),
+          threadId: parentThreadId,
+          messageId: inFlightMsgId,
+          text: "[Voice](t3-context://v1/file/file_3a) [Voice](t3-context://v1/file/file_3b)",
+          attachments: [inFlightClipA, inFlightClipB],
+          context: {
+            ...multiBaseContext,
+            records: [
+              ...multiBaseContext.records,
+              {
+                ...createLiveVoiceContextRecord(),
+                payload: { duplex: { track: "slow" as const } },
+              },
+            ],
+          },
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* Deferred.await(inFlightStarted);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:fast-cancel:fast-3"),
+          threadId: fastThreadId,
+          messageId: fastInFlightMsgId,
+          text: "[Voice](t3-context://v1/file/file_3a) [Voice](t3-context://v1/file/file_3b)",
+          attachments: [inFlightClipA, inFlightClipB],
+          context: multiBaseContext,
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const parentInFlightRun = (yield* projections.getThreadRecords(parentThreadId, [
+          "runs",
+        ])).runs.find((run) => run.userMessageId === inFlightMsgId)!;
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd:fast-cancel:cancel-parent-3"),
+          threadId: parentThreadId,
+          runId: parentInFlightRun.id,
+        });
+        for (let i = 0; i < 10; i += 1) yield* Effect.yieldNow;
+        assert.strictEqual(transcribeCalls, 4);
+
+        yield* Deferred.succeed(releaseInFlight, undefined);
+        const fastThird = yield* waitForVoiceMessage(
+          fastThreadId,
+          fastInFlightMsgId,
+          (message) =>
+            message.voiceTranscripts?.[inFlightClipA.id]?.status === "completed" &&
+            message.voiceTranscripts?.[inFlightClipB.id]?.status === "completed",
+        );
+        assert.strictEqual(
+          fastThird.voiceTranscripts?.[inFlightClipA.id]?.transcript,
+          "In-flight part A words",
+        );
+        assert.strictEqual(
+          fastThird.voiceTranscripts?.[inFlightClipB.id]?.transcript,
+          "In-flight part B words",
+        );
+        assert.strictEqual(transcribeCalls, 5);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "still runs the plain fallback when a queued voice message is promoted to an active run mid-transcription",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-promoted-fallback-" });
+      const projectId = ProjectId.make("project-voice-promoted-fallback");
+      const threadId = ThreadId.make("thread-voice-promoted-fallback");
+      const clip = makeVoiceAttachment("voice-promoted-fallback-clip");
+      const longWav = encodeSpeechWav(new Float32Array(32_000).fill(0.1));
+      const firstStarted = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      let calls = 0;
+
+      const layer = makeTestLayer("voice-promoted-fallback", baseDir, () =>
+        Effect.gen(function* () {
+          calls += 1;
+          if (calls === 1) {
+            yield* Deferred.succeed(firstStarted, undefined);
+            yield* Deferred.await(releaseFirst);
+            return "No times here";
+          }
+          return "Promoted fallback words";
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        const config = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const filePath = resolveAttachmentPath({
+          attachmentsDir: config.attachmentsDir,
+          attachment: clip,
+        })!;
+        yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+        yield* fs.writeFile(filePath, longWav);
+
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+        const activeMsgId = MessageId.make("msg-promoted-active");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:promoted-active"),
+          threadId,
+          messageId: activeMsgId,
+          text: "Active turn",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const promotedMsgId = MessageId.make("msg-promoted-voice");
+        const baseContext = makeVoiceContext([{ contextId: "file_promoted", attachment: clip }]);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:promoted-voice"),
+          threadId,
+          messageId: promotedMsgId,
+          text: "[Voice](t3-context://v1/file/file_promoted)",
+          attachments: [clip],
+          context: {
+            ...baseContext,
+            records: [
+              ...baseContext.records,
+              createLiveVoiceContextRecord({
+                selections: [{ text: "target", atMs: 500 }],
+              }),
+            ],
+          },
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* Deferred.await(firstStarted);
+
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const activeRun = runs.find((run) => run.userMessageId === activeMsgId)!;
+        const queuedRun = runs.find((run) => run.userMessageId === promotedMsgId)!;
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd:promoted-cancel-old"),
+          threadId,
+          runId: queuedRun.id,
+        });
+        const stored = (yield* projections.getMessagesById(threadId, [promotedMsgId])).get(
+          promotedMsgId,
+        )!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("evt:promoted-rebind-run"),
+              type: "message.updated",
+              threadId,
+              runId: activeRun.id,
+              ...(stored.nodeId === null ? {} : { nodeId: stored.nodeId }),
+              occurredAt: now,
+              payload: { ...stored, runId: activeRun.id },
+            },
+          ],
+        });
+
+        yield* Deferred.succeed(releaseFirst, undefined);
+        const completed = yield* waitForVoiceMessage(
+          threadId,
+          promotedMsgId,
+          (message) => message.voiceTranscripts?.[clip.id]?.status === "completed",
+        );
+        assert.strictEqual(
+          completed.voiceTranscripts?.[clip.id]?.transcript,
+          "Promoted fallback words",
+        );
+        assert.strictEqual(calls, 2);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

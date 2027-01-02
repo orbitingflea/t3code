@@ -10,6 +10,8 @@ import {
   VoiceTranscriptionRpcError,
 } from "@t3tools/contracts/fork/voiceTranscription";
 import {
+  isVoiceFastThreadId,
+  voiceFastMessageIdOf,
   voiceFastThreadIdOf,
   voiceParentMessageIdOf,
   voiceParentThreadIdOf,
@@ -33,6 +35,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -103,12 +106,22 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadQueues = yield* KeyedLock.makeRunner<ThreadId>();
   const recordingSlots = yield* Semaphore.make(MAX_CONCURRENT_RECORDINGS);
+  const inFlight = new Set<string>();
+  const recordingKey = (threadId: ThreadId, messageId: MessageId, attachmentId: string) =>
+    `${threadId}\0${messageId}\0${attachmentId}`;
 
-  const isWanted = (threadId: ThreadId, message: OrchestrationV2ConversationMessage) =>
-    message.runId === null || parseTreeChatVoiceNodeId(message.id) !== null
+  const isWanted = (threadId: ThreadId, messageId: MessageId) =>
+    parseTreeChatVoiceNodeId(messageId) !== null
       ? Effect.succeed(true)
-      : projections.getRun(threadId, message.runId).pipe(
-          Effect.map((run) => run === undefined || !cancelledBeforeStart(run)),
+      : projections.getMessagesById(threadId, [messageId]).pipe(
+          Effect.flatMap((messages) => {
+            const latestRunId = messages.get(messageId)?.runId;
+            return latestRunId == null
+              ? Effect.succeed(true)
+              : projections
+                  .getRun(threadId, latestRunId)
+                  .pipe(Effect.map((run) => run === undefined || !cancelledBeforeStart(run)));
+          }),
           Effect.orElseSucceed(() => true),
         );
 
@@ -124,7 +137,38 @@ const make = Effect.gen(function* () {
     const messages = yield* threads
       .getMessagesById(parentThreadId, [parentMessageId])
       .pipe(Effect.retry(STORE_RETRY), Effect.option);
-    return Option.getOrUndefined(messages)?.get(parentMessageId)?.voiceTranscripts?.[attachmentId];
+    const parentMessage = Option.getOrUndefined(messages)?.get(parentMessageId);
+    const entry = parentMessage?.voiceTranscripts?.[attachmentId];
+    if (parentMessage === undefined || entry === undefined || entry.status === "completed") {
+      return entry;
+    }
+    const parentInFlight = () =>
+      inFlight.has(recordingKey(parentThreadId, parentMessageId, attachmentId));
+    if (entry.status === "pending" && parentInFlight()) {
+      return entry;
+    }
+    if (parentMessage.runId !== null && parseTreeChatVoiceNodeId(parentMessage.id) === null) {
+      const parentRun = yield* projections
+        .getRun(parentThreadId, parentMessage.runId)
+        .pipe(Effect.retry(STORE_RETRY), Effect.option);
+      if (
+        Option.isNone(parentRun) ||
+        (parentRun.value !== undefined && cancelledBeforeStart(parentRun.value))
+      ) {
+        return entry.status === "pending" && parentInFlight() ? entry : undefined;
+      }
+    }
+    if (entry.status !== "pending") return entry;
+    if (parentMessage.role !== "user") return undefined;
+    const parentShell = yield* projections
+      .getThreadShell(parentThreadId)
+      .pipe(Effect.retry(STORE_RETRY), Effect.option);
+    return (Option.isNone(parentShell) ||
+      parentShell.value === null ||
+      parentShell.value.deletedAt !== null) &&
+      !parentInFlight()
+      ? undefined
+      : entry;
   });
 
   const transcribeNextPending = Effect.fn("ChatVoiceTranscriptionService.transcribeNextPending")(
@@ -174,74 +218,95 @@ const make = Effect.gen(function* () {
         (candidate) => candidate.type === "file" && candidate.id === attachmentId,
       );
 
-      const treeNodeId = parseTreeChatVoiceNodeId(message.id);
-      const withoutContext = (cause: unknown) =>
-        Effect.logWarning("Transcribing a chat voice message without its conversation", {
-          threadId,
-          messageId: message.id,
-          cause,
-        }).pipe(Effect.as([]));
-      const context =
-        treeNodeId !== null
-          ? yield* readTreeVoiceContext({ trees }, threadId, {
-              id: treeNodeId,
-              edge: "before",
-            }).pipe(Effect.catch(withoutContext))
-          : yield* readChatVoiceContext({ projections }, projection.value.thread, {
-              id: message.id,
-              edge: "before",
-            }).pipe(Effect.catch(withoutContext));
+      const key = recordingKey(threadId, message.id, attachmentId);
+      const { applied, outcome } = yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          inFlight.add(key);
+        }),
+        () =>
+          Effect.gen(function* () {
+            const treeNodeId = parseTreeChatVoiceNodeId(message.id);
+            const withoutContext = (cause: unknown) =>
+              Effect.logWarning("Transcribing a chat voice message without its conversation", {
+                threadId,
+                messageId: message.id,
+                cause,
+              }).pipe(Effect.as([]));
+            const context =
+              treeNodeId !== null
+                ? yield* readTreeVoiceContext({ trees }, threadId, {
+                    id: treeNodeId,
+                    edge: "before",
+                  }).pipe(Effect.catch(withoutContext))
+                : yield* readChatVoiceContext({ projections }, projection.value.thread, {
+                    id: message.id,
+                    edge: "before",
+                  }).pipe(Effect.catch(withoutContext));
 
-      const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(message.context));
-      const timedSelectionTimesMs =
-        selections.length > 0 && selections.every((selection) => selection.atMs !== undefined)
-          ? selections.map((selection) => selection.atMs!)
-          : undefined;
-      const outcome: VoiceMessageTranscriptApplyOutcome =
-        sharedOutcome(parentEntry) ??
-        // A recording sent again, as to a fast voice agent's new session, is not heard again.
-        ordered
-          .map((earlier) => sharedOutcome(earlier.voiceTranscripts?.[attachmentId]))
-          .find((settled) => settled?.status === "completed") ??
-        (yield* transcriber.transcribeAttachment({
-          attachment,
-          prompt: buildVoiceTranscriptionPrompt(context),
-          selections:
-            timedSelectionTimesMs === undefined
-              ? undefined
-              : {
-                  timesMs: timedSelectionTimesMs,
-                  timedPrompt: buildVoiceTranscriptionPrompt(context, { timed: true }),
-                },
-          logContext: { threadId, messageId: message.id, attachmentId },
-          projectId: projection.value.thread.projectId,
-          isWanted: isWanted(threadId, message),
-        }));
+            const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(message.context));
+            const timedSelectionTimesMs =
+              selections.length > 0 && selections.every((selection) => selection.atMs !== undefined)
+                ? selections.map((selection) => selection.atMs!)
+                : undefined;
+            const resolved: VoiceMessageTranscriptApplyOutcome =
+              sharedOutcome(parentEntry) ??
+              // A recording sent again, as to a fast voice agent's new session, is not heard again.
+              ordered
+                .map((earlier) => sharedOutcome(earlier.voiceTranscripts?.[attachmentId]))
+                .find((settled) => settled?.status === "completed") ??
+              (yield* transcriber.transcribeAttachment({
+                attachment,
+                prompt: buildVoiceTranscriptionPrompt(context),
+                selections:
+                  timedSelectionTimesMs === undefined
+                    ? undefined
+                    : {
+                        timesMs: timedSelectionTimesMs,
+                        timedPrompt: buildVoiceTranscriptionPrompt(context, { timed: true }),
+                      },
+                logContext: { threadId, messageId: message.id, attachmentId },
+                projectId: projection.value.thread.projectId,
+                isWanted: isWanted(threadId, message.id),
+              }));
 
-      const applied = yield* random.uuidV4().pipe(
-        // The orchestrator answers a failed command's id with the same failure, so every attempt
-        // needs its own.
-        Effect.flatMap((attemptId) =>
-          threads.dispatch({
-            type: "thread.voice-transcript.apply",
-            commandId: CommandId.make(`voice-transcript-apply:${attemptId}`),
-            threadId,
-            messageId: message.id,
-            attachmentId,
-            attempt,
-            outcome,
+            const persisted = yield* random.uuidV4().pipe(
+              // The orchestrator answers a failed command's id with the same failure, so every attempt
+              // needs its own.
+              Effect.flatMap((attemptId) =>
+                threads.dispatch({
+                  type: "thread.voice-transcript.apply",
+                  commandId: CommandId.make(`voice-transcript-apply:${attemptId}`),
+                  threadId,
+                  messageId: message.id,
+                  attachmentId,
+                  attempt,
+                  outcome: resolved,
+                }),
+              ),
+              Effect.retry(STORE_RETRY),
+              Effect.as(true),
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to persist chat voice transcription update", {
+                  threadId,
+                  messageId: message.id,
+                  attachmentId,
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+            return { applied: persisted, outcome: resolved };
           }),
-        ),
-        Effect.retry(STORE_RETRY),
-        Effect.as(true),
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to persist chat voice transcription update", {
-            threadId,
-            messageId: message.id,
-            attachmentId,
-            cause,
-          }).pipe(Effect.as(false)),
-        ),
+        (_, exit) =>
+          Effect.sync(() => {
+            inFlight.delete(key);
+          }).pipe(
+            Effect.andThen(
+              !(Exit.isSuccess(exit) && exit.value.applied) &&
+                extractLiveVoiceContext(message.context)?.duplex?.track === "slow"
+                ? wakeFastThread(threadId, message.id)
+                : Effect.void,
+            ),
+          ),
       );
 
       if (applied && outcome.status === "completed" && message.runId !== null) {
@@ -395,15 +460,53 @@ const make = Effect.gen(function* () {
     return { retried: result.storedEvents.length > 0 };
   });
 
-  const onDomainEvent = (event: OrchestrationV2DomainEvent) => {
-    if (event.type !== "message.updated" || event.payload.role !== "user") return Effect.void;
-    const { context, voiceTranscripts } = event.payload;
-    if (hasPendingVoiceTranscripts(voiceTranscripts)) return transcribePending(event.threadId);
-    return voiceTranscripts !== undefined &&
-      extractLiveVoiceContext(context)?.duplex?.track === "slow"
-      ? transcribePending(voiceFastThreadIdOf(event.threadId))
-      : Effect.void;
+  const wakeFastThread = (threadId: ThreadId, userMessageId?: MessageId): Effect.Effect<void> => {
+    if (isVoiceFastThreadId(threadId)) return Effect.void;
+    const fastThreadId = voiceFastThreadIdOf(threadId);
+    const shouldWake =
+      userMessageId === undefined
+        ? projections
+            .getThreadShell(fastThreadId)
+            .pipe(Effect.map((shell) => shell !== null && shell.deletedAt === null))
+        : projections
+            .getMessagesById(fastThreadId, [voiceFastMessageIdOf(userMessageId)])
+            .pipe(
+              Effect.map((messages) =>
+                hasPendingVoiceTranscripts(
+                  messages.get(voiceFastMessageIdOf(userMessageId))?.voiceTranscripts,
+                ),
+              ),
+            );
+    return shouldWake.pipe(
+      Effect.orElseSucceed(() => true),
+      Effect.flatMap((wake) => (wake ? transcribePending(fastThreadId) : Effect.void)),
+    );
   };
+
+  const onDomainEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+    if (event.type === "run.updated") {
+      if (cancelledBeforeStart(event.payload)) {
+        yield* wakeFastThread(event.threadId, event.payload.userMessageId);
+      }
+      return;
+    }
+    if (event.type === "thread.deleted") {
+      yield* wakeFastThread(event.threadId);
+      return;
+    }
+    if (event.type !== "message.updated" || event.payload.role !== "user") return;
+    const { context, voiceTranscripts } = event.payload;
+    if (hasPendingVoiceTranscripts(voiceTranscripts)) {
+      yield* transcribePending(event.threadId);
+    }
+    if (
+      voiceTranscripts !== undefined &&
+      extractLiveVoiceContext(context)?.duplex?.track === "slow" &&
+      Object.values(voiceTranscripts).some((entry) => entry.status !== "pending")
+    ) {
+      yield* wakeFastThread(event.threadId, event.payload.id);
+    }
+  });
 
   const transcribeDictation: ChatVoiceTranscriptionService["Service"]["transcribeDictation"] = (
     payload,

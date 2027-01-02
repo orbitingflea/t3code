@@ -113,7 +113,7 @@ interface VoiceTranscriptionRequest {
     | undefined;
   readonly projectId: ProjectId | null;
   readonly logContext: Readonly<Record<string, unknown>>;
-  /** Read before each retry, so a recording nobody waits for stops using the model. */
+  /** Read before another model call, so a recording nobody waits for stops using the model. */
   readonly isWanted?: Effect.Effect<boolean> | undefined;
 }
 
@@ -220,6 +220,9 @@ export const makeVoiceTranscriber = Effect.gen(function* () {
         if (Option.isSome(read)) return { status: "completed" as const, ...read.value };
         yield* Effect.logWarning("Voice transcript came back without phrase times", logContext);
         timed = undefined;
+        if (isWanted !== undefined && !(yield* isWanted)) {
+          return yield* failed(logContext, "Voice transcription was cancelled.");
+        }
         result = yield* Effect.result(transcribe(prompt));
       }
       if (Result.isSuccess(result)) return completed(result.success);
