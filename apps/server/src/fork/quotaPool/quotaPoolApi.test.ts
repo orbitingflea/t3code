@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Deferred from "effect/Deferred";
@@ -931,6 +932,122 @@ describe("quotaPoolApi", () => {
           yield* Effect.yieldNow;
           expect(calls).toBe(5);
         }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "invalidates history cache when a referenced secret rotates or becomes unreadable",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_S * 1000);
+        const secretRef = {
+          provider: SecretProviderId.make("vault"),
+          reference: "pool#key",
+        };
+        let resolvedSecret: string | undefined = "token-acct-a";
+        const seenAuthHeaders: Array<string | undefined> = [];
+        let secretReadCalls = 0;
+
+        const httpLayer = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              const auth = request.headers.authorization;
+              seenAuthHeaders.push(auth);
+              const retentionDays =
+                auth === "Bearer token-acct-a"
+                  ? 10
+                  : auth === "Bearer token-acct-b"
+                    ? 20
+                    : auth === "Bearer token-acct-c"
+                      ? 30
+                      : 0;
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  ...SAMPLE_HISTORY_PAYLOAD,
+                  retention_days: retentionDays,
+                }),
+              );
+            }),
+          ),
+        );
+
+        const secretResolver = Layer.succeed(
+          SecretResolver.SecretResolver,
+          SecretResolver.SecretResolver.of({
+            label: (provider) => Effect.succeed(provider),
+            read: (references) =>
+              Effect.sync(() => {
+                secretReadCalls += 1;
+                return references.map((reference) =>
+                  reference.reference === secretRef.reference ? resolvedSecret : undefined,
+                );
+              }),
+            invalidate: () => Effect.void,
+          }),
+        );
+
+        const settingsLayer = ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("pool-main")]: {
+              kind: "pool",
+              label: "Primary Pool",
+              url: "http://127.0.0.1:8731",
+              managementKey: secretRef,
+              enabled: true,
+            },
+          },
+        });
+
+        const testEnv = Layer.mergeAll(
+          httpLayer,
+          settingsLayer,
+          secretResolver,
+          alwaysAllowBackground,
+          serverConfigLayer,
+          Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
+        );
+
+        const forecast = yield* QuotaForecastService.make.pipe(Effect.provide(testEnv));
+        const query = (offsetSeconds: number) =>
+          forecast.getHistory({
+            since: NOW_S + offsetSeconds - 172_800,
+            until: NOW_S + offsetSeconds + 60,
+            stepSeconds: 1_800,
+            limit: 2_000,
+          });
+
+        const initial = yield* query(0);
+        expect(initial.sources[0]?.retentionDays).toBe(10);
+        expect(seenAuthHeaders).toEqual(["Bearer token-acct-a"]);
+        expect(secretReadCalls).toBe(1);
+
+        yield* TestClock.adjust("10 seconds");
+        const cached = yield* query(10);
+        expect(cached.sources[0]?.retentionDays).toBe(10);
+        expect(seenAuthHeaders).toEqual(["Bearer token-acct-a"]);
+
+        resolvedSecret = "token-acct-b";
+        const rotated = yield* query(10);
+        expect(rotated.sources[0]?.retentionDays).toBe(20);
+        expect(seenAuthHeaders).toEqual(["Bearer token-acct-a", "Bearer token-acct-b"]);
+
+        yield* TestClock.adjust("90 seconds");
+        resolvedSecret = undefined;
+        const removed = yield* query(100);
+        expect(removed.sources[0]?.error).toContain("secret provider");
+        expect(removed.sources[0]?.points).toEqual([]);
+        expect(seenAuthHeaders).toEqual(["Bearer token-acct-a", "Bearer token-acct-b"]);
+
+        resolvedSecret = "token-acct-c";
+        const restored = yield* query(100);
+        expect(restored.sources[0]?.retentionDays).toBe(30);
+        expect(seenAuthHeaders).toEqual([
+          "Bearer token-acct-a",
+          "Bearer token-acct-b",
+          "Bearer token-acct-c",
+        ]);
       }).pipe(Effect.scoped),
   );
 });
