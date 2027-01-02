@@ -48,8 +48,8 @@ export function makeOutboundDispatcher(
     keepAliveTimeout?: number;
   } = {},
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
-  proxy: Undici.EnvHttpProxyAgent.Options | undefined = undici.getGlobalDispatcher().constructor
-    .name === "EnvHttpProxyAgent"
+  proxy: Undici.EnvHttpProxyAgent.Options | null | undefined = undici.getGlobalDispatcher()
+    .constructor.name === "EnvHttpProxyAgent"
     ? {}
     : undefined,
 ): Undici.Dispatcher {
@@ -61,7 +61,7 @@ export function makeOutboundDispatcher(
           ...(lookup !== undefined ? { lookup } : {}),
         };
   const agent = { allowH2: false, ...options, connect: mergedConnect };
-  return proxy === undefined
+  return proxy == null
     ? new undici.Agent(agent)
     : new undici.EnvHttpProxyAgent({
         ...proxy,

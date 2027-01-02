@@ -305,6 +305,29 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
 const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
   peer.capabilities.mcpModeLimitHeader === true && peer.capabilities.linkFence === true;
 
+/**
+ * Reads services already bound inside `client` (for example via
+ * `FetchHttpClient.layer.pipe(Layer.provide(...))`) without sending a request.
+ */
+const readClientContext = (client: HttpClient.HttpClient) =>
+  Effect.suspend(() => {
+    const sentinel = Symbol("peer-http-client-context");
+    let seen: Context.Context<never> | undefined;
+    return client
+      .postprocess(
+        Effect.flatMap(Effect.context<never>(), (context) => {
+          seen = context;
+          return Effect.die(sentinel);
+        }),
+      )
+      .pipe(
+        Effect.updateContext((_: Context.Context<never>) => Context.empty()),
+        Effect.catch(() => Effect.void),
+        Effect.catchDefect((defect) => (defect === sentinel ? Effect.void : Effect.die(defect))),
+        Effect.map(() => seen ?? Context.empty()),
+      );
+  });
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -339,19 +362,28 @@ const make = Effect.gen(function* () {
       (resolver) => Effect.sync(resolver.close),
     ));
   const peerNames = PeerNameLookup.make(peerNameResolver, () => clock.currentTimeMillisUnsafe());
+  const peerProxy = yield* PeerNameLookup.Proxy;
   const peerFetch = yield* Effect.acquireRelease(
-    Effect.sync(() => PeerNameLookup.makeFetch(peerNames.lookup)),
+    Effect.sync(() => PeerNameLookup.makeFetch(peerNames.lookup, peerProxy)),
     (made) => Effect.promise(() => made.close()),
   );
+  const clientContext = yield* readClientContext(httpClient);
+  const clientInit = Context.getOrUndefined(clientContext, FetchHttpClient.RequestInit);
+  const clientFetch = Context.getOrUndefined(clientContext, FetchHttpClient.Fetch);
   const buildContext = yield* Effect.context<never>();
   const buildInit = Context.getOrUndefined(buildContext, FetchHttpClient.RequestInit);
   const buildFetch = Context.getOrUndefined(buildContext, FetchHttpClient.Fetch);
-  const customBuildFetch = isDefaultOutboundFetch(buildFetch) ? undefined : buildFetch;
+  const customBuildFetch = !isDefaultOutboundFetch(buildFetch)
+    ? buildFetch
+    : !isDefaultOutboundFetch(clientFetch)
+      ? clientFetch
+      : undefined;
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
     Effect.flatMap(Effect.context<never>(), (context) => {
       const callInit = Context.getOrUndefined(context, FetchHttpClient.RequestInit);
       const callFetch = Context.getOrUndefined(context, FetchHttpClient.Fetch);
       const withRedirect = Effect.provideService(response, FetchHttpClient.RequestInit, {
+        ...clientInit,
         ...buildInit,
         ...callInit,
         redirect: "manual",

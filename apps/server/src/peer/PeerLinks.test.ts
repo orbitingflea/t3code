@@ -3,6 +3,7 @@ import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environm
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type * as Undici from "undici";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -398,6 +399,20 @@ it.effect("resolves MCP call hostnames through PeerNameLookup", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
+      const undici = loadUndici();
+      const previousDispatcher = undici.getGlobalDispatcher();
+      vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:1");
+      vi.stubEnv("http_proxy", "http://127.0.0.1:1");
+      vi.stubEnv("NO_PROXY", "127.0.0.1");
+      vi.stubEnv("no_proxy", "127.0.0.1");
+      const envProxy = new undici.EnvHttpProxyAgent();
+      undici.setGlobalDispatcher(envProxy);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          undici.setGlobalDispatcher(previousDispatcher);
+          vi.unstubAllEnvs();
+        }).pipe(Effect.andThen(Effect.promise(() => envProxy.destroy()))),
+      );
       const lookedUp: Array<string> = [];
       const a = yield* makeA(laptop).pipe(
         Effect.provideService(PeerNameLookup.Resolver, {
@@ -416,6 +431,42 @@ it.effect("resolves MCP call hostnames through PeerNameLookup", () =>
       `;
       expect((yield* probe(a)).caller).toContain("Laptop");
       expect(lookedUp).toContain("box-mcp.tailnet.ts.net");
+    }),
+  ).pipe(
+    Effect.provideService(FetchHttpClient.Fetch, createOutboundFetch()),
+    Effect.provide(NodeHttpServer.layerTest),
+  ),
+);
+
+it.effect("preserves a custom fetch provided directly to FetchHttpClient.layer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const baseFetch = yield* FetchHttpClient.Fetch;
+      const seen: Array<{
+        readonly redirect: globalThis.RequestInit["redirect"];
+        readonly credentials: globalThis.RequestInit["credentials"];
+      }> = [];
+      const customFetch = ((input, init) => {
+        seen.push({ redirect: init?.redirect, credentials: init?.credentials });
+        return baseFetch(input, init);
+      }) as typeof globalThis.fetch;
+      const customHttpClient = FetchHttpClient.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(FetchHttpClient.Fetch, customFetch),
+            Layer.succeed(FetchHttpClient.RequestInit, { credentials: "omit" }),
+          ),
+        ),
+      );
+      const a = yield* makeA(laptop, undefined, customHttpClient);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      expect((yield* probe(a)).caller).toContain("Laptop");
+      expect(seen.length).toBeGreaterThan(0);
+      expect(
+        seen.every((entry) => entry.redirect === "manual" && entry.credentials === "omit"),
+      ).toBe(true);
     }),
   ).pipe(
     Effect.provideService(FetchHttpClient.Fetch, createOutboundFetch()),
