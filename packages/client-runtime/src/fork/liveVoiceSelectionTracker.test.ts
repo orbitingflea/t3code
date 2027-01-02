@@ -99,4 +99,35 @@ describe("LiveVoiceSelectionTracker", () => {
       { atMs: 0, text: "important error trace", held: true },
     ]);
   });
+
+  it("drops selections cleared during an environment switch even when speech starts at or before the clear", () => {
+    const tracker = new LiveVoiceSelectionTracker();
+    tracker.record(page, "previous environment secret", 1_000);
+    tracker.changeEnvironment(5_000);
+    tracker.record(page, "", 5_000);
+
+    expect(tracker.take({ threadKey: "env-b:t1", startedAt: 4_700, durationMs: 1_000 })).toEqual(
+      [],
+    );
+    expect(tracker.take({ threadKey: "env-b:t1", startedAt: 5_000, durationMs: 1_000 })).toEqual(
+      [],
+    );
+  });
+
+  it("keeps selections still held after an environment switch and drops pre-switch ones cleared by resetSources", () => {
+    const tracker = new LiveVoiceSelectionTracker();
+    const shared = {};
+    const nextEnv = {};
+    tracker.record(page, "old env text", 1_000);
+    tracker.record(shared, "still selected", 1_500);
+    tracker.changeEnvironment(5_000, () => {
+      tracker.record(page, "", 5_002);
+      tracker.record(nextEnv, "new env text", 5_002);
+    });
+
+    expect(tracker.take({ threadKey: "env-b:t1", startedAt: 4_700, durationMs: 1_000 })).toEqual([
+      { atMs: -3_200, text: "still selected" },
+      { atMs: 302, text: "new env text" },
+    ]);
+  });
 });
