@@ -925,12 +925,11 @@ function useFileLineReveal(
 
     if (savePosition && scrollContainer) {
       savePosition.current = () => {
-        if (
-          state.cancelRestore ||
-          hasPendingCodeRestore(state, scrollContainer.scrollTop) ||
-          state.revealedScrollTop === scrollContainer.scrollTop
-        )
+        if (hasPendingCodeRestore(state, scrollContainer.scrollTop)) {
+          state.savedBeforeClose = true;
           return;
+        }
+        if (state.cancelRestore || state.revealedScrollTop === scrollContainer.scrollTop) return;
         if (revealLine !== null && state.handledRequestId !== revealRequestId) return;
         state.savedBeforeClose = true;
         saveCodeScrollBeforeClose(
