@@ -2500,6 +2500,7 @@
   "adc1435d48c7bf60": "Rendre une page HTML",
   "badd5d18a9ce67c5": "Envoyer un message",
   "79fc40a891a040f0": "Ajouter un agent au chat",
+  "58c1171d4159212d": "Mettre à jour un agent dans le chat",
   "a2c46167cb01b10f": "Retirer un agent du chat",
   "8216609f0f47ad35": "Publier aux autres agents",
   "ae6972c7bee22a13": "Lire le tableau des agents",
@@ -13556,6 +13557,20 @@
     ["status", "select", { "completed": "Notes vocales partagées", "declined": "Refus de partager des notes vocales", "failed": "Impossible de partager des notes vocales", "inProgress": "Partage de notes vocales", "other": "Partage de notes vocales", "stopped": "Arrêt du partage de notes vocales" }]
   ],
   "a25ab735bbe8aa9f": [["status", "select", { "completed": "Agent ajouté au chat", "declined": "Ajout d'un agent au chat refusé", "failed": "Échec de l'ajout d'un agent au chat", "inProgress": "Ajout d'un agent au chat", "other": "Ajout d'un agent au chat", "stopped": "Ajout d'un agent au chat arrêté" }]],
+  "208ea4faca4673ab": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Agent mis à jour dans le chat",
+        "declined": "Mise à jour d'un agent dans le chat refusée",
+        "failed": "Échec de la mise à jour d'un agent dans le chat",
+        "inProgress": "Mise à jour d'un agent dans le chat",
+        "other": "Mise à jour d'un agent dans le chat",
+        "stopped": "Mise à jour d'un agent dans le chat arrêtée"
+      }
+    ]
+  ],
   "eca9fd04a5ab11f3": [["status", "select", { "completed": "Agent retiré du chat", "declined": "Retrait d'un agent du chat refusé", "failed": "Échec du retrait d'un agent du chat", "inProgress": "Retrait d'un agent du chat", "other": "Retrait d'un agent du chat", "stopped": "Retrait d'un agent du chat arrêté" }]],
   "616f4a969d098e5e": [
     [

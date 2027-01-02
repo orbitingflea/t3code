@@ -132,7 +132,11 @@ describe("T3 device instructions", () => {
       state: { ...state, toolExposure: "deferred-proxy" },
     });
     assert.include(withProxy, "including `delegate_task`");
+    assert.include(withProxy, "`runner_*`");
+    assert.include(withProxy, "`runner_create`");
     assert.include(withProxy, "tool_call({ name, arguments })");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "`runner_create`");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "`runner_update`");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 

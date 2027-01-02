@@ -2474,6 +2474,7 @@
   "adc1435d48c7bf60": "Renderizar una página HTML",
   "badd5d18a9ce67c5": "Enviar un mensaje",
   "79fc40a891a040f0": "Añadir un agente al chat",
+  "58c1171d4159212d": "Actualizar un agente en el chat",
   "a2c46167cb01b10f": "Quitar un agente del chat",
   "8216609f0f47ad35": "Publicar para los demás agentes",
   "ae6972c7bee22a13": "Leer el tablón de los agentes",
@@ -13494,6 +13495,20 @@
   ],
   "a25ab735bbe8aa9f": [
     ["status", "select", { "completed": "Agente añadido al chat", "declined": "Se rechazó añadir un agente al chat", "failed": "No se pudo añadir un agente al chat", "inProgress": "Añadiendo un agente al chat", "other": "Añadiendo un agente al chat", "stopped": "Se detuvo la adición de un agente al chat" }]
+  ],
+  "208ea4faca4673ab": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Agente actualizado en el chat",
+        "declined": "Se rechazó actualizar un agente en el chat",
+        "failed": "No se pudo actualizar un agente en el chat",
+        "inProgress": "Actualizando un agente en el chat",
+        "other": "Actualizando un agente en el chat",
+        "stopped": "Se detuvo la actualización de un agente en el chat"
+      }
+    ]
   ],
   "eca9fd04a5ab11f3": [
     ["status", "select", { "completed": "Agente quitado del chat", "declined": "Se rechazó quitar un agente del chat", "failed": "No se pudo quitar un agente del chat", "inProgress": "Quitando un agente del chat", "other": "Quitando un agente del chat", "stopped": "Se detuvo la retirada de un agente del chat" }]

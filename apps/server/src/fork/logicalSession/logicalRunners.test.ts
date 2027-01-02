@@ -8,7 +8,7 @@ import { ProviderEvents } from "../../../testkit/story/ProviderEvents.ts";
 import { Thread } from "../../../testkit/story/ThreadCommands.ts";
 import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import { makeHiddenOrganizeCommand } from "../sidebarHidden/SidebarHidden.ts";
-import { MAIN, makeChat } from "./logicalRunners.testkit.ts";
+import { CODEX, MAIN, makeChat } from "./logicalRunners.testkit.ts";
 
 const runEnded =
   (threadId: ThreadId, status: "interrupted" | "rolled_back" | "completed") =>
@@ -511,6 +511,48 @@ describe.concurrent("runners of one chat", () => {
       );
       yield* runners.remove({ callerThreadId: MAIN, name: "docs" });
       expect(yield* names).toEqual(["main"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("lets a runner start with a chosen model and switch models mid-flight", () =>
+    Effect.gen(function* () {
+      const { runners, threads, create, given, ends } = yield* makeChat;
+      const docs = yield* create("docs", {
+        modelSelection: { instanceId: CODEX, model: "model-alpha" },
+      });
+      yield* given(docs);
+      yield* ends(docs, "[SILENT]");
+
+      const before = yield* threads.getThreadShell(docs);
+      expect(before?.modelSelection.model).toBe("model-alpha");
+
+      const updated = yield* runners.update({
+        callerThreadId: MAIN,
+        name: "docs",
+        modelSelection: { instanceId: CODEX, model: "model-beta" },
+      });
+      expect(updated.message).toContain("model-beta");
+      const after = yield* threads.getThreadShell(docs);
+      expect(after?.modelSelection.model).toBe("model-beta");
+
+      const board = yield* runners.board({ callerThreadId: MAIN });
+      expect(board.runners.find(({ name }) => name === "docs")?.model).toBe("model-beta");
+
+      const selfUpdated = yield* runners.update({
+        callerThreadId: docs,
+        modelSelection: { instanceId: CODEX, model: "model-gamma" },
+      });
+      expect(selfUpdated.name).toBe("docs");
+      expect((yield* threads.getThreadShell(docs))?.modelSelection.model).toBe("model-gamma");
+
+      const refused = yield* runners
+        .update({
+          callerThreadId: docs,
+          name: "main",
+          modelSelection: { instanceId: CODEX, model: "model-alpha" },
+        })
+        .pipe(Effect.flip);
+      expect(refused.refused).toBe(true);
     }).pipe(Effect.scoped),
   );
 });

@@ -7,12 +7,14 @@ import {
   PRIMARY_RUNNER_NAME,
 } from "@t3tools/contracts/fork/logicalSession";
 import { silentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isDelegatedAppThread,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { formatRunnerPost } from "@t3tools/shared/fork/logicalTurnPrompt";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { modelSelectionCommandType } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -50,9 +52,15 @@ interface CreateInput extends Caller {
   readonly name: string;
   readonly task: string;
   readonly projectId?: ProjectId | undefined;
+  readonly modelSelection?: ModelSelection | undefined;
   readonly receivesUserMessages?: boolean | undefined;
   readonly canManageRunners?: boolean | undefined;
   readonly modes: Pick<StartedModes, "runtimeMode" | "interactionMode">;
+}
+
+interface UpdateInput extends Caller {
+  readonly name?: string | undefined;
+  readonly modelSelection: ModelSelection;
 }
 
 interface BoardRunner {
@@ -60,6 +68,7 @@ interface BoardRunner {
   readonly running: boolean;
   readonly receivesUserMessages: boolean;
   readonly canManageRunners: boolean;
+  readonly model?: string;
   readonly task?: string;
 }
 
@@ -187,7 +196,7 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
             threadId: physicalThreadId,
             projectId: input.projectId ?? main.projectId,
             title: `${main.title} · ${name}`,
-            modelSelection: main.modelSelection,
+            modelSelection: input.modelSelection ?? main.modelSelection,
             runtimeMode: modes.runtimeMode,
             interactionMode: modes.interactionMode,
             branch: sharesWorkspace ? main.branch : null,
@@ -354,6 +363,40 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
     };
   });
 
+  const update = Effect.fn("LogicalRunners.update")(function* (input: UpdateInput) {
+    const caller = yield* requireRunner(input.callerThreadId);
+    const targetName = (input.name ?? caller.name).toLowerCase();
+    if (targetName !== caller.name && !caller.canManageRunners) {
+      return yield* refuse("Only a runner that may manage runners can update another runner.");
+    }
+    const workers = yield* store.listWorkers(caller.threadId).pipe(Effect.mapError(unreadable));
+    const target =
+      targetName === PRIMARY_RUNNER_NAME
+        ? mainRunnerOf(caller.threadId)
+        : workers.find((worker) => worker.name === targetName);
+    if (target === undefined) return yield* unknownRunners([targetName], workers);
+
+    const shell = yield* threads
+      .getThreadShell(target.physicalThreadId)
+      .pipe(Effect.mapError(unreadable));
+    if (shell === null || shell.deletedAt !== null) {
+      return yield* refuse(`Runner \`${target.name}\` no longer exists.`);
+    }
+    const type = modelSelectionCommandType(shell.providerInstanceId, input.modelSelection);
+    yield* threads
+      .dispatch({
+        type,
+        commandId: CommandId.make(`logical-runner-model:${yield* random.uuidV4()}`),
+        threadId: target.physicalThreadId,
+        modelSelection: input.modelSelection,
+      })
+      .pipe(Effect.mapError(failed(`Could not change the model for \`${target.name}\`.`)));
+    return {
+      name: target.name,
+      message: `Updated \`${target.name}\`: model set to \`${input.modelSelection.model}\`.`,
+    };
+  });
+
   const board = Effect.fn("LogicalRunners.board")(function* ({ callerThreadId }: Caller) {
     const runner = yield* store.resolveRunnerByPhysicalThread(callerThreadId);
     if (runner === undefined || runner.status === "removed") return { runners: [], posts: [] };
@@ -371,6 +414,9 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
           running: thread?.activeRunId != null,
           receivesUserMessages: entry.receivesUserMessages,
           canManageRunners: entry.canManageRunners,
+          ...(thread?.modelSelection.model === undefined
+            ? {}
+            : { model: thread.modelSelection.model }),
           ...(entry.task === null ? {} : { task: entry.task }),
         })),
     );
@@ -443,7 +489,7 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
   });
 
   return {
-    tools: { create, remove, post, board },
+    tools: { create, update, remove, post, board },
     relayUserMessage,
     announceFailure,
   };

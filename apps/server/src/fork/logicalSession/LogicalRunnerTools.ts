@@ -5,10 +5,18 @@ import {
   RUNNER_CREATE_TOOL_NAME,
   RUNNER_POST_TOOL_NAME,
   RUNNER_REMOVE_TOOL_NAME,
+  RUNNER_UPDATE_TOOL_NAME,
 } from "@t3tools/contracts/fork/logicalSession";
 import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  OrchestratorMcpFailure,
+  OrchestratorMcpModelSelection,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { SPOKEN_CALL_SILENT_REPLY } from "@t3tools/shared/fork/liveVoicePrompt";
+import { findProviderModel } from "@t3tools/shared/listedModels";
+import { findProviderOptionConflict } from "@t3tools/shared/model";
 import { SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -16,10 +24,12 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
+import { providerOptionDescriptors, refuseAgentModePick } from "../../mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { nonSubagentThreadsOnly } from "../subagentSendToUserGuard.ts";
 import { VoiceDuplexService } from "../voiceDuplex/VoiceDuplexService.ts";
 import type { LogicalRunnerError } from "./logicalRunners.ts";
@@ -33,6 +43,7 @@ const SPEAK_THROUGH_TOOLS = `From now on, also in this turn, speak to the user o
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
+  ProviderRegistry.ProviderRegistry,
 ];
 
 const CreateRunnerTool = Tool.make(RUNNER_CREATE_TOOL_NAME, {
@@ -44,6 +55,7 @@ const CreateRunnerTool = Tool.make(RUNNER_CREATE_TOOL_NAME, {
     projectId: Schema.optional(
       ProjectId.annotate({ description: "Defaults to this chat's project and checkout." }),
     ),
+    modelSelection: Schema.optional(OrchestratorMcpModelSelection),
     receivesUserMessages: Schema.optional(
       Schema.Boolean.annotate({
         description: "Wake it with every user message, as you are. Default false.",
@@ -63,6 +75,24 @@ const CreateRunnerTool = Tool.make(RUNNER_CREATE_TOOL_NAME, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, nonSubagentThreadsOnly);
+
+const UpdateRunnerTool = Tool.make(RUNNER_UPDATE_TOOL_NAME, {
+  description: "Switch a runner's model mid-flight. Omit `name` to update yourself.",
+  parameters: Schema.Struct({
+    name: Schema.optional(LogicalRunnerName),
+    modelSelection: OrchestratorMcpModelSelection,
+  }),
+  success: Schema.Struct({ name: Schema.String, message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Update a runner")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, nonSubagentThreadsOnly);
 
 const RemoveRunnerTool = Tool.make(RUNNER_REMOVE_TOOL_NAME, {
@@ -109,6 +139,7 @@ const BoardTool = Tool.make(RUNNER_BOARD_TOOL_NAME, {
         running: Schema.Boolean,
         receivesUserMessages: Schema.Boolean,
         canManageRunners: Schema.Boolean,
+        model: Schema.optional(Schema.String),
         task: Schema.optional(Schema.String),
       }),
     ),
@@ -134,10 +165,44 @@ const BoardTool = Tool.make(RUNNER_BOARD_TOOL_NAME, {
 
 export const LogicalRunnerToolkit = Toolkit.make(
   CreateRunnerTool,
+  UpdateRunnerTool,
   RemoveRunnerTool,
   PostTool,
   BoardTool,
 );
+
+const validateModelSelection = Effect.fn("LogicalRunnerTools.validateModelSelection")(function* (
+  modelSelection: ModelSelection,
+  callerRuntimeMode: RuntimeMode,
+) {
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  const provider = providers.find(
+    (candidate) => candidate.instanceId === modelSelection.instanceId,
+  );
+  if (provider === undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `Unknown provider instance \`${modelSelection.instanceId}\`. Call orchestrator_capabilities to list available providers and models.`,
+    });
+  }
+  const conflict = findProviderOptionConflict(
+    findProviderModel(provider, modelSelection.model)?.capabilities?.optionDescriptors ?? [],
+    modelSelection.options ?? [],
+  );
+  if (conflict) {
+    const [left, right] = conflict;
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `Model ${modelSelection.model} rejected options: ${left.id}=${left.value} cannot run with ${right.id}=${right.value}.`,
+    });
+  }
+  yield* refuseAgentModePick({
+    callerRuntimeMode,
+    picked: modelSelection.options,
+    descriptors: providerOptionDescriptors(provider),
+    held: undefined,
+  });
+});
 
 const callerOf = Effect.fn("LogicalRunnerTools.callerOf")(function* (toolName: string) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -163,12 +228,28 @@ export const layerHandlers = McpToolAccess.toLayer(
         (params, modes) =>
           Effect.gen(function* () {
             const caller = yield* callerOf(RUNNER_CREATE_TOOL_NAME);
+            if (params.modelSelection !== undefined) {
+              yield* validateModelSelection(params.modelSelection, modes.runtimeMode);
+            }
             const created = yield* runners
               .create({ ...caller, ...params, name: params.name.toLowerCase(), modes })
               .pipe(Effect.mapError(toFailure));
             return { ...created, message: SPEAK_THROUGH_TOOLS };
           }),
         { refused: "add runners in this environment" },
+      ),
+      [RUNNER_UPDATE_TOOL_NAME]: McpToolAccess.actsAsCaller((params, _, limits) =>
+        Effect.gen(function* () {
+          const caller = yield* callerOf(RUNNER_UPDATE_TOOL_NAME);
+          yield* validateModelSelection(params.modelSelection, limits.runtimeMode);
+          return yield* runners
+            .update({
+              ...caller,
+              ...params,
+              ...(params.name === undefined ? {} : { name: params.name.toLowerCase() }),
+            })
+            .pipe(Effect.mapError(toFailure));
+        }),
       ),
       [RUNNER_REMOVE_TOOL_NAME]: McpToolAccess.actsAsCaller(({ name }) =>
         Effect.gen(function* () {

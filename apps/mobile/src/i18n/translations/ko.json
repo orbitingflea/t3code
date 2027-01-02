@@ -4786,6 +4786,7 @@
   "adc1435d48c7bf60": "HTML 페이지 렌더링",
   "badd5d18a9ce67c5": "메시지 보내기",
   "79fc40a891a040f0": "채팅에 에이전트 추가",
+  "58c1171d4159212d": "채팅의 에이전트 업데이트",
   "a2c46167cb01b10f": "채팅에서 에이전트 제거",
   "8216609f0f47ad35": "다른 에이전트에게 게시",
   "ae6972c7bee22a13": "에이전트 게시판 읽기",
@@ -8009,6 +8010,9 @@
   "d23427d111136c5d": [["status", "select", { "completed": "음성 초안 전달 완료", "declined": "음성 초안 전달 거부됨", "failed": "음성 초안 전달 실패", "inProgress": "음성 초안 전달 중", "other": "음성 초안 전달 중", "stopped": "음성 초안 전달 중지됨" }]],
   "be400ff4e6664f5b": [["status", "select", { "completed": "음성 메모 공유 완료", "declined": "음성 메모 공유 거부됨", "failed": "음성 메모 공유 실패", "inProgress": "음성 메모 공유 중", "other": "음성 메모 공유 중", "stopped": "음성 메모 공유 중지됨" }]],
   "a25ab735bbe8aa9f": [["status", "select", { "completed": "채팅에 에이전트를 추가함", "declined": "채팅에 에이전트 추가를 거부함", "failed": "채팅에 에이전트를 추가하지 못함", "inProgress": "채팅에 에이전트 추가 중", "other": "채팅에 에이전트 추가 중", "stopped": "채팅에 에이전트 추가를 중지함" }]],
+  "208ea4faca4673ab": [
+    ["status", "select", { "completed": "채팅의 에이전트를 업데이트함", "declined": "채팅의 에이전트 업데이트를 거부함", "failed": "채팅의 에이전트를 업데이트하지 못함", "inProgress": "채팅의 에이전트 업데이트 중", "other": "채팅의 에이전트 업데이트 중", "stopped": "채팅의 에이전트 업데이트를 중지함" }]
+  ],
   "eca9fd04a5ab11f3": [["status", "select", { "completed": "채팅에서 에이전트를 제거함", "declined": "채팅에서 에이전트 제거를 거부함", "failed": "채팅에서 에이전트를 제거하지 못함", "inProgress": "채팅에서 에이전트 제거 중", "other": "채팅에서 에이전트 제거 중", "stopped": "채팅에서 에이전트 제거를 중지함" }]],
   "616f4a969d098e5e": [["status", "select", { "completed": "다른 에이전트에게 게시함", "declined": "다른 에이전트에게 게시를 거부함", "failed": "다른 에이전트에게 게시하지 못함", "inProgress": "다른 에이전트에게 게시 중", "other": "다른 에이전트에게 게시 중", "stopped": "다른 에이전트에게 게시를 중지함" }]],
   "5daecefaad1c2925": [["status", "select", { "completed": "에이전트 게시판을 읽음", "declined": "에이전트 게시판 읽기를 거부함", "failed": "에이전트 게시판을 읽지 못함", "inProgress": "에이전트 게시판 읽는 중", "other": "에이전트 게시판 읽는 중", "stopped": "에이전트 게시판 읽기를 중지함" }]],

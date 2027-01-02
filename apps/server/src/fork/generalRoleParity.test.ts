@@ -946,6 +946,7 @@ it.effect.each([claude, codex].map((fixture) => ({ fixture, driver: fixture.prov
             "runner_create",
             "runner_post",
             "runner_remove",
+            "runner_update",
             "send_to_user",
             "unwatch_pull_request",
             "voice_release_draft",

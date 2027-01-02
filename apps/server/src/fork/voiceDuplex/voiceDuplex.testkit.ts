@@ -24,6 +24,7 @@ export const layerSingleAgent = Layer.succeed(
     sendToUser: () => Effect.succeed("Shown to the user. Don't repeat it."),
     runners: {
       create: () => noRunners,
+      update: () => noRunners,
       remove: () => noRunners,
       post: () => noRunners,
       board: () => Effect.succeed({ runners: [], posts: [] }),

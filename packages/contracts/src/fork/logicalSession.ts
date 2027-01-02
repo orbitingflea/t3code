@@ -55,6 +55,7 @@ export const PRIMARY_RUNNER_NAME = "main" as const;
 export const FAST_VOICE_RUNNER_NAME = "voice" as const;
 
 export const RUNNER_CREATE_TOOL_NAME = "runner_create" as const;
+export const RUNNER_UPDATE_TOOL_NAME = "runner_update" as const;
 export const RUNNER_REMOVE_TOOL_NAME = "runner_remove" as const;
 export const RUNNER_POST_TOOL_NAME = "runner_post" as const;
 export const RUNNER_BOARD_TOOL_NAME = "runner_board" as const;

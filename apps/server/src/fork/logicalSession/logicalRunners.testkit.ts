@@ -32,7 +32,7 @@ import * as SpokenCallService from "../spokenCall/SpokenCallService.ts";
 import * as VoiceDuplexService from "../voiceDuplex/VoiceDuplexService.ts";
 import { voiceProvidersLayer } from "../voiceTranscription/testFixture.ts";
 
-const CODEX = ProviderInstanceId.make("codex");
+export const CODEX = ProviderInstanceId.make("codex");
 export const MAIN = ThreadId.make("thread-main");
 
 /** What an agent was given: a new turn, or a message for the turn it is in. */
