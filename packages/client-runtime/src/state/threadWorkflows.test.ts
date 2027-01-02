@@ -350,6 +350,47 @@ describe("thread workflows", () => {
     }
   });
 
+  it("shows held waiting voice messages in the queue so users can discard them before resuming", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      turnItems: [],
+      runs: [
+        { id: "stopped", status: "interrupted", ordinal: 1 },
+        {
+          id: "spoken-held",
+          status: "queued",
+          userMessageId: "message-spoken",
+          ordinal: 2,
+          queueHeld: true,
+        },
+        {
+          id: "notification-held",
+          status: "queued",
+          userMessageId: "message-notification",
+          ordinal: 3,
+          queueHeld: true,
+        },
+      ],
+      messages: [
+        { id: "message-spoken", text: "Spoken question", shownWhileQueued: true },
+        {
+          id: "message-notification",
+          text: "Background job finished",
+          notification: { source: { kind: "command" }, outcome: "succeeded" },
+        },
+      ],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+
+    expect(state.isHeld).toBe(true);
+    expect(state.canSendNow).toBe(true);
+    expect(state.queuedRuns.map(({ run, text }) => [run.id, text])).toEqual([
+      ["spoken-held", "Spoken question"],
+    ]);
+  });
+
   it("hides automatic completion delivery from the visible queue", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },

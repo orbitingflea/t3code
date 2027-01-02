@@ -4585,6 +4585,85 @@ it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
   },
 );
 
+it("keeps a queued voice message and its fast reply at the bottom when a newer turn starts ahead of it", () => {
+  const firstPrompt = userMessage();
+  const question: OrchestrationV2TurnItem = {
+    ...base("item-question", "2026-06-20T00:00:02.000Z", 1),
+    runId: RunId.make("run-waiting"),
+    status: "pending",
+    completedAt: null,
+    type: "user_message",
+    messageId: MessageId.make("message-question"),
+    createdBy: "user",
+    creationSource: "web",
+    inputIntent: "queued_turn",
+    shownWhileQueued: true,
+    text: "How long will it take?",
+    attachments: [],
+  };
+  const spokenReply: OrchestrationV2TurnItem = {
+    ...base("item-spoken-reply", "2026-06-20T00:00:02.000Z", 2),
+    runId: RunId.make("run-waiting"),
+    parentItemId: question.id,
+    status: "running",
+    completedAt: null,
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__voice_speak",
+    input: { text: "About a minute." },
+  };
+  const newerRunId = RunId.make("run-newer");
+  const newerPrompt: OrchestrationV2TurnItem = {
+    ...base("item-newer-prompt", "2026-06-20T00:00:03.000Z", 3),
+    runId: newerRunId,
+    status: "completed",
+    completedAt: DateTime.makeUnsafe("2026-06-20T00:00:03.000Z"),
+    type: "user_message",
+    messageId: MessageId.make("message-newer-prompt"),
+    createdBy: "user",
+    creationSource: "web",
+    inputIntent: "turn_start",
+    text: "Run the quick check first.",
+    attachments: [],
+  };
+  const newerReply: OrchestrationV2TurnItem = {
+    ...base("item-newer-reply", "2026-06-20T00:00:04.000Z", 4),
+    runId: newerRunId,
+    status: "completed",
+    completedAt: DateTime.makeUnsafe("2026-06-20T00:00:04.000Z"),
+    type: "assistant_message",
+    messageId: MessageId.make("message-newer-reply"),
+    text: "Quick check passed.",
+    streaming: false,
+    phase: "final_answer",
+  };
+  const feed = buildThreadFeed(
+    [firstPrompt, question, spokenReply, newerPrompt, newerReply].map((item, position) =>
+      projected(item, position),
+    ),
+  );
+  const rows = deriveThreadFeedPresentation(
+    feed,
+    {
+      runId: newerRunId,
+      status: "completed",
+      startedAt: "2026-06-20T00:00:03.000Z",
+      completedAt: "2026-06-20T00:00:04.000Z",
+    },
+    new Set(),
+  );
+  expect(
+    rows.map((row) =>
+      row.type === "message" ? row.message.id : row.type === "spoken-message" ? row.itemId : row.id,
+    ),
+  ).toEqual([
+    MessageId.make("message-user"),
+    MessageId.make("message-newer-prompt"),
+    MessageId.make("message-newer-reply"),
+    MessageId.make("message-question"),
+    TurnItemId.make("item-spoken-reply"),
+  ]);
+});
+
 it("provides a translatable sentence for every T3 MCP tool definition", () => {
   const variants: ReadonlyArray<readonly [string, unknown?]> = [
     ...[...T3_MCP_TOOL_NAMES].map((name) => [name] as const),
