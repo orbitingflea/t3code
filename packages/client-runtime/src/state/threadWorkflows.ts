@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { spokenMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -343,9 +344,19 @@ export function canForkFromRun(run: Pick<Run, "status">): boolean {
 export function canForkProjectedAssistantItem(input: {
   readonly projectedItem: Projection["visibleTurnItems"][number];
   readonly capabilities?: OrchestrationV2ProviderCapabilities | undefined;
+  readonly run?: Pick<Run, "status"> | null | undefined;
 }): boolean {
   const item = input.projectedItem.item;
-  if (item.type !== "assistant_message" || item.runId === null || item.status !== "completed") {
+  const isSpokenReply =
+    item.type === "dynamic_tool" && spokenMessageFromToolItem(item) !== undefined;
+  if (
+    (item.type !== "assistant_message" && !isSpokenReply) ||
+    item.runId === null ||
+    item.status !== "completed"
+  ) {
+    return false;
+  }
+  if (input.run != null && !canForkFromRun(input.run)) {
     return false;
   }
   if (input.capabilities === undefined) {

@@ -25,6 +25,7 @@ import {
   deriveWorkflowAgentCounts,
   type WorkflowAgentCounts,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { spokenMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import {
   deriveUsageLimitNoticeRows,
   presentRunStop,
@@ -949,7 +950,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
       const activeRun = current ? resolveActiveThreadRun(current) : null;
       if (activeRun && !canForkFromRun(activeRun)) return null;
       const projectedItem = get(quietVisibleTurnItemsAtomFamily(key)).findLast(
-        ({ item }) => item.type === "assistant_message" && item.status === "completed",
+        ({ item }) =>
+          item.status === "completed" &&
+          (item.type === "assistant_message" ||
+            (item.type === "dynamic_tool" && spokenMessageFromToolItem(item) !== undefined)),
       );
       // A jump can leave an older reply on screen with newer history still missing above the seam.
       const history = get(historyAtomFamily(key));

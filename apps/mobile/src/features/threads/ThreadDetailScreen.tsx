@@ -74,7 +74,11 @@ import {
   deriveContentSideInsets,
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
-import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  htmlRenderFromToolItem,
+  sentMessageFromToolItem,
+  spokenMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type {
@@ -1239,9 +1243,11 @@ function ThreadDetailBody(
           String(item.id) === String(jumpMessageId) &&
           (item.type === "proposed_plan" ||
             (item.type === "dynamic_tool" &&
-              item.status === "completed" &&
-              (sentMessageFromToolItem(item) !== undefined ||
-                htmlRenderFromToolItem(item) !== undefined)))
+              ((item.status === "completed" &&
+                (sentMessageFromToolItem(item) !== undefined ||
+                  htmlRenderFromToolItem(item) !== undefined)) ||
+                ((item.status === "running" || item.status === "completed") &&
+                  spokenMessageFromToolItem(item) !== undefined))))
         );
       }),
     [jumpMessageId],

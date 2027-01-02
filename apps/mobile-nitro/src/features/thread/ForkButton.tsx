@@ -77,16 +77,15 @@ function SubscribedForkButton(props: {
         : { environmentId: threadRef.environmentId, threadId: projectedItem.sourceThreadId },
     [threadRef, projectedItem.sourceThreadId],
   );
-  const canFork = useAtomValue(environmentThreadDetails.quietThreadAtom(sourceRef), (scoped) =>
-    canForkProjectedAssistantItem({
+  const canFork = useAtomValue(environmentThreadDetails.quietThreadAtom(sourceRef), (scoped) => {
+    const support =
+      scoped === null ? null : resolveV2ItemSupport(scoped.projection, projectedItem.sourceItemId);
+    return canForkProjectedAssistantItem({
       projectedItem,
-      capabilities:
-        scoped === null
-          ? undefined
-          : resolveV2ItemSupport(scoped.projection, projectedItem.sourceItemId).providerSession
-              ?.capabilities,
-    }),
-  );
+      capabilities: support?.providerSession?.capabilities,
+      run: support?.run,
+    });
+  });
   if (!canFork || projectedItem.item.runId === null) return null;
   return <ForkButtonAction threadRef={threadRef} projectedItem={projectedItem} />;
 }

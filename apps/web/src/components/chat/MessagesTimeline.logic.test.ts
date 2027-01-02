@@ -39,6 +39,8 @@ import {
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
+import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
+import { nextTurnDetailAnnouncement, turnDetail } from "./turnDetailAnnouncement";
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
@@ -1764,8 +1766,10 @@ describe("v2 run and attempt history", () => {
       id: "spoken-1",
       kind: "spoken-message",
       createdAt: at(11),
+      updatedAt: at(11),
       runId,
       answersItemId: null,
+      projectedItem: {} as never,
       spokenMessage: {
         status: "completed",
         text: "Checking status now.",
@@ -1777,6 +1781,45 @@ describe("v2 run and attempt history", () => {
     expect(liveAnswerPreview([user, step, passed])).toBe("step");
     expect(liveAnswerPreview([user, passed])).toBe("Ran command");
     expect(liveAnswerPreview([user, step, runningCmd, spoken])).toBe("Running git");
+    expect(liveAnswerPreview([user, spoken])).toBe("Checking status now.");
+    expect(liveAnswerPreview([user, passed, spoken])).toBe("Checking status now.");
+
+    const minimapItems = deriveTimelineMinimapItems(
+      deriveMessagesTimelineRows({
+        timelineEntries: [user, spoken],
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }),
+    );
+    expect(minimapItems).toEqual([
+      expect.objectContaining({
+        userText: "user",
+        assistantText: "Checking status now.",
+      }),
+    ]);
+
+    const speakingSpoken: TimelineEntry = {
+      ...spoken,
+      spokenMessage: { ...spoken.spokenMessage, status: "speaking", heardCount: 0 },
+    };
+    const baseline = nextTurnDetailAnnouncement(null, {
+      ...turnDetail([user], undefined, null),
+      level: "messages",
+      status: "working",
+    });
+    const whileSpeaking = nextTurnDetailAnnouncement(baseline.memory, {
+      ...turnDetail([user, speakingSpoken], undefined, baseline.memory.tailId),
+      level: "messages",
+      status: "working",
+    });
+    expect(whileSpeaking.messages).toEqual([]);
+    const afterSpoken = nextTurnDetailAnnouncement(whileSpeaking.memory, {
+      ...turnDetail([user, spoken], undefined, whileSpeaking.memory.tailId),
+      level: "messages",
+      status: "working",
+    });
+    expect(afterSpoken.messages).toEqual(["T3 Code: Checking status now."]);
     const queuedPendingItem: OrchestrationV2ProjectedTurnItem = {
       position: 12,
       visibility: "local",

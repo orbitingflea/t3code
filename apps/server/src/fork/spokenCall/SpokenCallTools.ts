@@ -1,5 +1,7 @@
 import { MessageId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
+  SpokenCallBlockedReason,
+  type SpokenCallError,
   SpokenCallMessageResult,
   VOICE_SPEAK_MAX_TEXT_LENGTH,
   VOICE_SPEAK_TOOL_NAME,
@@ -18,6 +20,8 @@ import { nonSubagentThreadsOnly, refuseSendToUserForSubagent } from "../subagent
 import { VoiceDuplexService } from "../voiceDuplex/VoiceDuplexService.ts";
 import { mapSpokenCallError } from "./spokenCallFailure.ts";
 
+const isNormalBlockCode = Schema.is(SpokenCallBlockedReason);
+
 const VoiceSpeakTool = Tool.make(VOICE_SPEAK_TOOL_NAME, {
   description:
     "Deliver a reply during a voice call (<spoken_voice_call>) or two-agent voice session (<live_voice_discussion_mode>). Pass the latest user message ID as afterMessageId. Spoken calls gate on user speech and return heard progress on interruption.",
@@ -29,10 +33,17 @@ const VoiceSpeakTool = Tool.make(VOICE_SPEAK_TOOL_NAME, {
       description: "Latest user message ID from the voice prompt block.",
     }),
   }),
-  success: Schema.Struct({
-    spokenMessage: SpokenCallMessageResult,
-    message: Schema.String,
-  }),
+  success: Schema.Union([
+    Schema.Struct({
+      spokenMessage: SpokenCallMessageResult,
+      message: Schema.String,
+    }),
+    Schema.Struct({
+      blocked: Schema.Literal(true),
+      reason: SpokenCallBlockedReason,
+      message: Schema.String,
+    }),
+  ]),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [
@@ -69,7 +80,21 @@ export const layerHandlers = McpToolAccess.toLayer(
               text: params.text,
               afterMessageId: params.afterMessageId,
             })
-            .pipe(Effect.mapError(mapSpokenCallError));
+            .pipe(
+              Effect.catchIf(
+                (
+                  error: SpokenCallError,
+                ): error is SpokenCallError & { readonly code: SpokenCallBlockedReason } =>
+                  isNormalBlockCode(error.code),
+                (error) =>
+                  Effect.succeed({
+                    blocked: true as const,
+                    reason: error.code,
+                    message: error.message,
+                  }),
+              ),
+              Effect.mapError(mapSpokenCallError),
+            );
         }),
       ),
     };

@@ -2297,14 +2297,15 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "attempt-fold" ||
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
-                  row.kind === "spoken-message" ||
+                  (row.kind === "spoken-message" && row.spokenMessage.status === "speaking") ||
                   row.kind === "home-widget" ||
                   row.kind === "mcp-app" ||
                   row.kind === "viewed-images"
                 ? "pb-2"
                 : "pb-4",
         (row.kind === "message" && row.message.role === "assistant") ||
-          row.kind === "assistant-meta"
+          row.kind === "assistant-meta" ||
+          row.kind === "spoken-message"
           ? "group/assistant"
           : null,
       )}

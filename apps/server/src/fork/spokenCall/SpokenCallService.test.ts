@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { SpokenCallClientId, type SpokenCallStreamEvent } from "@t3tools/contracts/fork/spokenCall";
+import {
+  SpokenCallClientId,
+  SpokenCallError,
+  type SpokenCallStreamEvent,
+} from "@t3tools/contracts/fork/spokenCall";
 import { SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/threadSendOptions";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -12,7 +16,12 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { VoiceDuplexService } from "../voiceDuplex/VoiceDuplexService.ts";
 import * as SpokenCallService from "./SpokenCallService.ts";
+import * as SpokenCallTools from "./SpokenCallTools.ts";
 
 const THREAD_ID = ThreadId.make("thread-spoken-call-1");
 const CLIENT_ID = SpokenCallClientId.make("client-1");
@@ -572,5 +581,93 @@ describe("SpokenCallService SQLite lookup", () => {
       expect(Exit.isFailure(missingExit)).toBe(true);
       expect(String(missingExit)).toContain("Could not verify latest thread messages");
     }).pipe(Effect.provide(layerSqlBackedService)),
+  );
+});
+
+describe("SpokenCallTools", () => {
+  const runSpeakTool = (error: SpokenCallError) =>
+    Effect.gen(function* () {
+      const handlers = yield* SpokenCallTools.SpokenCallToolkit;
+      const results = yield* handlers
+        .handle("voice_speak", {
+          text: "Hold on.",
+          afterMessageId: MessageId.make("msg-1"),
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const outcome = results.at(-1);
+      expect(outcome).toBeDefined();
+      return outcome!;
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(SpokenCallTools.layerHandlers).pipe(
+          Layer.provideMerge(
+            Layer.succeed(VoiceDuplexService, {
+              speak: () => Effect.fail(error),
+            } as unknown as VoiceDuplexService["Service"]),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(McpInvocationContext.McpInvocationContext, {
+              environmentId: "env-1",
+              requestNamespace: "test",
+              thread: { threadId: THREAD_ID, providerInstanceId: "codex" },
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 0,
+            } as unknown as McpInvocationContext.McpInvocationContext["Service"]),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(ThreadManagementService.ThreadManagementService, {
+              getThreadShell: () =>
+                Effect.succeed({
+                  id: THREAD_ID,
+                  deletedAt: null,
+                  archivedAt: null,
+                  activeRunId: "run-1",
+                  providerInstanceId: "codex",
+                  pendingBackgroundTasks: [],
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  lineage: { parentThreadId: null },
+                }),
+              getThreadRecords: () =>
+                Effect.succeed({
+                  thread: { id: THREAD_ID, lineage: { parentThreadId: null } },
+                }),
+            } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+          ),
+        ),
+      ),
+    );
+
+  it.effect("returns a non-error blocked result for normal speech gates", () =>
+    Effect.gen(function* () {
+      const result = yield* runSpeakTool(
+        new SpokenCallError({
+          code: "user_speaking",
+          message: "Speech blocked: the user is currently speaking.",
+        }),
+      );
+      expect(result.isFailure).toBe(false);
+      expect(result.result).toEqual({
+        blocked: true,
+        reason: "user_speaking",
+        message: "Speech blocked: the user is currently speaking.",
+      });
+    }),
+  );
+
+  it.effect("still fails for actual playback errors", () =>
+    Effect.gen(function* () {
+      const result = yield* runSpeakTool(
+        new SpokenCallError({
+          code: "playback_error",
+          message: "Voice playback failed before audio started.",
+        }),
+      );
+      expect(result.isFailure).toBe(true);
+      expect((result.result as { readonly message?: string }).message).toBe(
+        "Voice playback failed before audio started.",
+      );
+    }),
   );
 });

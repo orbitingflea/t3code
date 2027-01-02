@@ -120,6 +120,23 @@ describe("compactDynamicToolOutput", () => {
         output: JSON.stringify({ spokenMessage, message: "Interrupted." }),
       }),
     ).toEqual(spokenMessage);
+
+    const blockedWire = compactT3McpToolOutput(
+      "mcp__t3-code__voice_speak",
+      JSON.stringify({
+        blocked: true,
+        reason: "user_speaking",
+        message: "Speech blocked: the user is currently speaking.",
+      }),
+    );
+    expect(blockedWire).toEqual({ blocked: true });
+    expect(
+      spokenMessageFromToolItem({
+        toolName: "mcp__t3-code__voice_speak",
+        status: "completed",
+        output: blockedWire,
+      }),
+    ).toBeUndefined();
   });
 
   it("keeps a saved widget's id through the server's compaction and the client's", () => {

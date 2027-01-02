@@ -234,4 +234,83 @@ describe("resolveCitationPhase", () => {
       rowId: "cited-row",
     });
   });
+
+  it("recognizes spoken replies in snapshots and resolves their citation phase", () => {
+    const spokenId = MessageId.make("item-spoken-1");
+    const spokenMessage = {
+      status: "completed" as const,
+      text: "Here is the answer.",
+      heardCount: 1,
+      totalSentences: 1,
+      cutoffCharIndex: 19,
+    };
+    const makeThread = (status: "running" | "completed") =>
+      ({
+        projection: {
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: "thread-1",
+              sourceItemId: spokenId,
+              item: {
+                id: spokenId,
+                type: "dynamic_tool",
+                toolName: "mcp__t3-code__voice_speak",
+                status,
+                input: { text: spokenMessage.text, afterMessageId: "msg-1" },
+                ...(status === "completed" ? { output: { spokenMessage } } : {}),
+              },
+            },
+          ],
+        },
+      }) as unknown as NonNullable<Parameters<typeof citedThreadSnapshot>[0]["thread"]>;
+
+    for (const status of ["running", "completed"] as const) {
+      expect(
+        citedThreadSnapshot({
+          thread: makeThread(status),
+          history: { loading: false, hasMoreHistory: false, gaps: [] } as never,
+          status: "live",
+          error: null,
+          catchingUp: false,
+          messageId: spokenId,
+        }),
+      ).toEqual({ message: "assistant", hasMoreHistory: false, deferredTurnFolds: 0 });
+    }
+
+    const spokenEntry: TimelineEntry = {
+      kind: "spoken-message",
+      id: spokenId,
+      createdAt: at,
+      updatedAt: at,
+      runId,
+      answersItemId: null,
+      projectedItem: {} as never,
+      spokenMessage,
+    };
+    const spokenRow = {
+      kind: "spoken-message",
+      id: spokenId,
+      createdAt: at,
+      updatedAt: at,
+      spokenMessage,
+    } as MessagesTimelineRow;
+    expect(
+      resolveCitationPhase({
+        history: { _tag: "found" },
+        messageId: spokenId,
+        entries: [spokenEntry],
+        rows: [],
+      }),
+    ).toEqual({ _tag: "expanding" });
+    expect(
+      resolveCitationPhase({
+        history: { _tag: "found" },
+        messageId: spokenId,
+        entries: [spokenEntry],
+        rows: [spokenRow],
+      }),
+    ).toEqual({ _tag: "ready", rowId: spokenId });
+  });
 });

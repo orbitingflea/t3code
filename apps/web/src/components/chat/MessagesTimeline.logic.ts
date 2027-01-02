@@ -788,6 +788,8 @@ type MessagesTimelineRowContent =
       kind: "spoken-message";
       id: string;
       createdAt: string;
+      updatedAt: string;
+      projectedItem?: OrchestrationV2ProjectedTurnItem;
       spokenMessage: SpokenCallMessageResult;
     }
   | {
@@ -1996,6 +1998,7 @@ export function liveAnswerPreview(
 ): string | null {
   const boundary = lastResponseBoundaryIndex(entries);
   let latestCompletedToolLabel: string | null = null;
+  let latestSpokenLine: string | null = null;
   for (let index = entries.length - 1; index > boundary; index -= 1) {
     const entry = entries[index]!;
     if (entry.kind === "work" && entry.entry.itemType !== "reasoning") {
@@ -2018,6 +2021,11 @@ export function liveAnswerPreview(
       }
       continue;
     }
+    if (entry.kind === "spoken-message") {
+      const line = liveThoughtLine(entry.spokenMessage.text);
+      if (line !== "") latestSpokenLine ??= line;
+      continue;
+    }
     const text =
       entry.kind === "message" && entry.message.role === "assistant"
         ? entry.message.text
@@ -2026,9 +2034,9 @@ export function liveAnswerPreview(
           : "";
     if (!text) continue;
     const line = liveThoughtLine(text);
-    if (line !== "") return line;
+    if (line !== "") return latestSpokenLine ?? line;
   }
-  return latestCompletedToolLabel;
+  return latestSpokenLine ?? latestCompletedToolLabel;
 }
 
 /** Reads entries before tool visibility filters them, so hidden newer parent work still counts. */
@@ -3344,6 +3352,8 @@ function spokenMessageRow(
     id: entry.id,
     historyEndOrdinal: entry.historyOrdinal,
     createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+    projectedItem: entry.projectedItem,
     spokenMessage: entry.spokenMessage,
   };
 }
@@ -3845,6 +3855,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       const bsp = b as typeof a;
       return (
         a.createdAt === bsp.createdAt &&
+        a.updatedAt === bsp.updatedAt &&
+        a.projectedItem === bsp.projectedItem &&
         a.spokenMessage.status === bsp.spokenMessage.status &&
         a.spokenMessage.text === bsp.spokenMessage.text &&
         a.spokenMessage.heardCount === bsp.spokenMessage.heardCount &&

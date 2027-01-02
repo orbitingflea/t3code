@@ -67,14 +67,15 @@ function resolveFinalAssistantTextForTurn(
   let finalAssistantText: string | null = null;
   for (let index = userRowIndex + 1; index < rows.length; index += 1) {
     const row = rows[index];
-    if (row?.kind !== "message") {
-      continue;
-    }
-    if (row.message.role === "user") {
-      break;
-    }
-    if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
-      finalAssistantText = row.message.text;
+    if (row?.kind === "message") {
+      if (row.message.role === "user") {
+        break;
+      }
+      if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
+        finalAssistantText = row.message.text;
+      }
+    } else if (row?.kind === "spoken-message" && /\S/.test(row.spokenMessage.text)) {
+      finalAssistantText = row.spokenMessage.text;
     }
   }
   return finalAssistantText;

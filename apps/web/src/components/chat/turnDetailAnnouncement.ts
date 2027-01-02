@@ -166,6 +166,13 @@ export function turnDetail(
             completedBeforeSuperseded(entry)),
         fresh,
       });
+    } else if (entry.kind === "spoken-message") {
+      messages.push({
+        id: entry.id,
+        text: entry.spokenMessage.text,
+        finished: entry.spokenMessage.status !== "speaking",
+        fresh,
+      });
     }
     markContinued(entry, runId);
   }

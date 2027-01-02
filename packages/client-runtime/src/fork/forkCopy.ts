@@ -7,6 +7,7 @@ export const AUTO_WINDOW_COMPACTION_TITLE = "Context automatically compacted";
 export const COMPACT_WHEN_IDLE_LABEL = "Compact when idle";
 
 export const SYSTEM_MONITOR_LABEL = "System";
+export const SPOKEN_REPLY_SPEAKING_LABEL = "Speaking";
 
 const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
