@@ -25,6 +25,7 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import { remapClaimedContext } from "../fork/voiceCompression/voiceCompression.ts";
 import { withoutVoiceDuplex } from "../fork/voiceDuplex/voiceDuplexContext.ts";
 import { withVoiceDuplex } from "../fork/voiceDuplex/voiceDuplexIntake.ts";
+import { VoiceDuplexService } from "../fork/voiceDuplex/VoiceDuplexService.ts";
 import { checkSealedBeforeAttachments } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 
 // These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
@@ -421,24 +422,32 @@ const launchWithVoice = Effect.fn("ThreadMessageIntake.launchWithVoice")(functio
   }
   const threadId = input.threadId ?? ThreadId.make(yield* randomUuidV4);
   const messageId = initialMessage.messageId ?? MessageId.make(yield* randomUuidV4);
-  return yield* withVoiceDuplex(
-    {
+  const duplex = yield* VoiceDuplexService;
+  const { context, accepted } = yield* duplex.prepare({
+    ...initialMessage,
+    threadId,
+    projectId: input.projectId,
+    messageId,
+    commandId: input.commandId,
+    context: initialMessage.context,
+    createdBy: input.createdBy,
+    creationSource: input.creationSource,
+  });
+  const result = yield* launches.launch({
+    ...input,
+    threadId,
+    initialMessage: {
       ...initialMessage,
-      threadId,
-      projectId: input.projectId,
       messageId,
-      commandId: input.commandId,
-      context: initialMessage.context,
-      createdBy: input.createdBy,
-      creationSource: input.creationSource,
+      ...(context === undefined ? {} : { context }),
     },
-    (prepared) =>
-      launches.launch({
-        ...input,
-        threadId,
-        initialMessage: { ...initialMessage, messageId, ...prepared },
-      }),
-  );
+  });
+  // Overlapping retries can both pass the pre-launch receipt check before one commits; only the
+  // non-resumed attempt committed this messageId and should relay it to the fast voice agent.
+  if (!result.resumed) {
+    yield* accepted;
+  }
+  return result;
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (

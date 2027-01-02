@@ -926,6 +926,7 @@ it.effect(
       const acceptedCalls: Array<{ readonly threadId: ThreadId; readonly messageId: MessageId }> =
         [];
       const launchedInputs: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      let nextLaunchResumed = false;
       const baseRuntime = ProviderReplayHarness.layerWithRegistry(
         { name: "thread-message-intake-voice-launch-ids" },
         ProviderAdapterRegistry.layerFromAdapters([]),
@@ -962,7 +963,11 @@ it.effect(
               const threadId = input.threadId ?? seedThreadId;
               return threads.getThreadProjection(seedThreadId).pipe(
                 Effect.orDie,
-                Effect.map((projection) => ({ threadId, projection, resumed: false })),
+                Effect.map((projection) => ({
+                  threadId,
+                  projection,
+                  resumed: nextLaunchResumed,
+                })),
               );
             },
             admitChild: () => Effect.undefined,
@@ -1063,6 +1068,17 @@ it.effect(
         );
         expect(preparedCalls).toHaveLength(3);
         expect(launchedInputs[4]?.threadId).toBeUndefined();
+
+        // 6. Overlapping retry that resumes an already-committed launch must not run voice accepted.
+        nextLaunchResumed = true;
+        yield* ThreadMessageIntake.launchThread(
+          makeInput({
+            commandId: CommandId.make("cmd-overlapping-retry"),
+            threadId: fixedThreadId,
+          }),
+        );
+        expect(preparedCalls).toHaveLength(4);
+        expect(acceptedCalls).toHaveLength(3);
       }).pipe(Effect.provide(Layer.mergeAll(baseRuntime, launchLayer, voiceLayer)));
     }).pipe(Effect.provide(layerIntakeTest)),
 );
