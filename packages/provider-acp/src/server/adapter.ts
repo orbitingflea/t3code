@@ -3921,8 +3921,31 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const unassignedEndedDetachedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         // Ended detached awaited command ids owned by the currently offered continuation wake.
         const activeContinuationEndedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        const isTurnDaemonTool = (
+          context: ActiveAcpTurn | null | undefined,
+          tool: AcpToolCallState,
+        ): boolean =>
+          context?.daemonToolCallIds.has(tool.toolCallId) === true ||
+          flavor.toolDaemonOutlivesPrompt?.(tool) === true;
+
+        const isAnyDaemonTool = (tool: AcpToolCallState): boolean => {
+          const active = Ref.getUnsafe(activeTurn);
+          if (active?.tools.has(tool.toolCallId) === true) return isTurnDaemonTool(active, tool);
+          return isTurnDaemonTool(Ref.getUnsafe(detachedUnawaitedTools).get(tool.toolCallId), tool);
+        };
+
+        const isTurnAwaitedOutlivingTool = (
+          context: ActiveAcpTurn | null | undefined,
+          tool: AcpToolCallState,
+        ): boolean =>
+          !isTurnDaemonTool(context, tool) && flavor.toolOutlivesPrompt?.(tool) === true;
+
+        const isAnyAwaitedOutlivingTool = (tool: AcpToolCallState): boolean =>
+          !isAnyDaemonTool(tool) && flavor.toolOutlivesPrompt?.(tool) === true;
+
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
+          !isAnyDaemonTool(tool) &&
           flavor.postSettleCommandHold?.isCommand(tool) === true;
         /** Progress of a command that runs on after the reply; it does not reopen the reply. */
         const isSilentCommandProgress = (
@@ -3940,25 +3963,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const tool = context.tools.get(update.toolCallId);
           return tool !== undefined && isDetachableOpenPromptCommand(tool);
         };
-        const isTurnDaemonTool = (
-          context: ActiveAcpTurn | null | undefined,
-          tool: AcpToolCallState,
-        ): boolean =>
-          context?.daemonToolCallIds.has(tool.toolCallId) === true ||
-          flavor.toolDaemonOutlivesPrompt?.(tool) === true;
-
-        const isAnyDaemonTool = (tool: AcpToolCallState): boolean =>
-          isTurnDaemonTool(Ref.getUnsafe(activeTurn), tool) ||
-          isTurnDaemonTool(Ref.getUnsafe(detachedUnawaitedTools).get(tool.toolCallId), tool);
-
-        const isTurnAwaitedOutlivingTool = (
-          context: ActiveAcpTurn | null | undefined,
-          tool: AcpToolCallState,
-        ): boolean =>
-          !isTurnDaemonTool(context, tool) && flavor.toolOutlivesPrompt?.(tool) === true;
-
-        const isAnyAwaitedOutlivingTool = (tool: AcpToolCallState): boolean =>
-          !isAnyDaemonTool(tool) && flavor.toolOutlivesPrompt?.(tool) === true;
 
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
           sessionId: string | null,
