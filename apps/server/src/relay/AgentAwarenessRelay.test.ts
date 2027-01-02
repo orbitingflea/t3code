@@ -925,7 +925,11 @@ describe("AgentAwarenessRelay", () => {
         ),
       );
       assert.equal(restarted.publications[0]?.state, null);
-      assert.isTrue(Option.isNone(yield* first.secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
+      const remaining = yield* first.secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET);
+      assert.equal(
+        Option.isSome(remaining) ? new TextDecoder().decode(remaining.value) : null,
+        "[]",
+      );
     }),
   );
 
