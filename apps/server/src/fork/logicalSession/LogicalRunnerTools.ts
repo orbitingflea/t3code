@@ -1,6 +1,10 @@
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   LogicalRunnerName,
+  MAX_SUBSCRIPTION_IDLE_MINUTES,
+  MAX_SUBSCRIPTION_TURNS,
+  MIN_SUBSCRIPTION_IDLE_MINUTES,
+  MIN_SUBSCRIPTION_TURNS,
   RUNNER_BOARD_TOOL_NAME,
   RUNNER_CREATE_TOOL_NAME,
   RUNNER_POST_TOOL_NAME,
@@ -79,10 +83,27 @@ const CreateRunnerTool = Tool.make(RUNNER_CREATE_TOOL_NAME, {
 
 const UpdateRunnerTool = Tool.make(RUNNER_UPDATE_TOOL_NAME, {
   description:
-    "Change a runner's model for upcoming turns (switching providers requires the runner to be idle). Omit `name` to update yourself.",
+    "Update a runner's model for upcoming turns (switching providers requires the runner to be idle) or its direct user-message subscription lease. Omit `name` to update yourself.",
   parameters: Schema.Struct({
     name: Schema.optional(LogicalRunnerName),
-    modelSelection: OrchestratorMcpModelSelection,
+    modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    subscribed: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Subscribe to direct user messages for a lease, or false to unsubscribe now.",
+      }),
+    ),
+    turns: Schema.optional(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(MIN_SUBSCRIPTION_TURNS),
+        Schema.isLessThanOrEqualTo(MAX_SUBSCRIPTION_TURNS),
+      ).annotate({ description: "Complete user turns for the lease (1-20, default 3)." }),
+    ),
+    idleMinutes: Schema.optional(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(MIN_SUBSCRIPTION_IDLE_MINUTES),
+        Schema.isLessThanOrEqualTo(MAX_SUBSCRIPTION_IDLE_MINUTES),
+      ).annotate({ description: "Idle timeout in minutes for the lease (1-120, default 25)." }),
+    ),
   }),
   success: Schema.Struct({ name: Schema.String, message: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -139,6 +160,8 @@ const BoardTool = Tool.make(RUNNER_BOARD_TOOL_NAME, {
         name: Schema.String,
         running: Schema.Boolean,
         receivesUserMessages: Schema.Boolean,
+        subscribedUntilTurn: Schema.optional(Schema.Number),
+        subscribedUntilAt: Schema.optional(Schema.String),
         canManageRunners: Schema.Boolean,
         model: Schema.optional(Schema.String),
         task: Schema.optional(Schema.String),
@@ -275,24 +298,29 @@ export const layerHandlers = McpToolAccess.toLayer(
       [RUNNER_UPDATE_TOOL_NAME]: McpToolAccess.actsAsCaller((params, _, limits) =>
         Effect.gen(function* () {
           const caller = yield* callerOf(RUNNER_UPDATE_TOOL_NAME);
-          const [providers, callerShell] = yield* Effect.all([
-            (yield* ProviderRegistry.ProviderRegistry).getProviders,
-            (yield* ThreadManagementService.ThreadManagementService)
-              .getThreadShell(caller.callerThreadId)
-              .pipe(Effect.orElseSucceed(() => null)),
-          ]);
-          const modelSelection = yield* validateRunnerModelSelection(
-            providers,
-            params.modelSelection,
-            limits.runtimeMode,
-            callerShell?.modelSelection,
-          );
+          let modelSelection = params.modelSelection;
+          if (modelSelection !== undefined) {
+            const [providers, callerShell] = yield* Effect.all([
+              (yield* ProviderRegistry.ProviderRegistry).getProviders,
+              (yield* ThreadManagementService.ThreadManagementService)
+                .getThreadShell(caller.callerThreadId)
+                .pipe(Effect.orElseSucceed(() => null)),
+            ]);
+            modelSelection = yield* validateRunnerModelSelection(
+              providers,
+              modelSelection,
+              limits.runtimeMode,
+              callerShell?.modelSelection,
+            );
+          }
           return yield* runners
             .update({
               ...caller,
-              ...params,
-              modelSelection,
               ...(params.name === undefined ? {} : { name: params.name.toLowerCase() }),
+              ...(modelSelection === undefined ? {} : { modelSelection }),
+              ...(params.subscribed === undefined ? {} : { subscribed: params.subscribed }),
+              ...(params.turns === undefined ? {} : { turns: params.turns }),
+              ...(params.idleMinutes === undefined ? {} : { idleMinutes: params.idleMinutes }),
             })
             .pipe(Effect.provideService(DispatchModeLimit, limits), Effect.mapError(toFailure));
         }),

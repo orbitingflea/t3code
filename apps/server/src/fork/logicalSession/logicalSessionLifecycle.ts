@@ -132,13 +132,24 @@ export const startLogicalSessionLifecycle: (
       const waiting = runs.filter(({ status }) => status === "queued");
       const live = runs.filter(({ status }) => status !== "queued");
       for (const { id: runId } of [...waiting, ...live]) {
+        const isQueued = waiting.some(({ id }) => id === runId);
         yield* threads
-          .dispatch({
-            type: waiting.some(({ id }) => id === runId) ? "queued-run.cancel" : "run.interrupt",
-            commandId: CommandId.make(`logical-cut:${yield* random.uuidV4()}`),
-            threadId,
-            runId,
-          })
+          .dispatch(
+            isQueued
+              ? {
+                  type: "queued-run.cancel",
+                  commandId: CommandId.make(`logical-cut:${yield* random.uuidV4()}`),
+                  threadId,
+                  runId,
+                }
+              : {
+                  type: "run.interrupt",
+                  commandId: CommandId.make(`logical-cut:${yield* random.uuidV4()}`),
+                  threadId,
+                  runId,
+                  discardPendingSteers: true,
+                },
+          )
           .pipe(Effect.ignore({ log: "Warn" }));
       }
       return live.map(({ id }) => id);

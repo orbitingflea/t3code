@@ -1,6 +1,9 @@
 import { CommandId, MessageId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  DEFAULT_SUBSCRIPTION_IDLE_MINUTES,
+  DEFAULT_SUBSCRIPTION_TURNS,
   FAST_VOICE_RUNNER_NAME,
+  isRunnerSubscribed,
   LogicalRunnerId,
   type LogicalSessionRunner,
   PRIMARY_RUNNER_ID,
@@ -14,6 +17,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import { formatRunnerPost } from "@t3tools/shared/fork/logicalTurnPrompt";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
@@ -63,13 +67,18 @@ interface CreateInput extends Caller {
 
 interface UpdateInput extends Caller {
   readonly name?: string | undefined;
-  readonly modelSelection: ModelSelection;
+  readonly modelSelection?: ModelSelection | undefined;
+  readonly subscribed?: boolean | undefined;
+  readonly turns?: number | undefined;
+  readonly idleMinutes?: number | undefined;
 }
 
 interface BoardRunner {
   readonly name: string;
   readonly running: boolean;
   readonly receivesUserMessages: boolean;
+  readonly subscribedUntilTurn?: number;
+  readonly subscribedUntilAt?: string;
   readonly canManageRunners: boolean;
   readonly model?: string;
   readonly task?: string;
@@ -382,12 +391,21 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
   });
 
   const update = Effect.fn("LogicalRunners.update")(function* (input: UpdateInput) {
+    if (input.modelSelection === undefined && input.subscribed === undefined) {
+      return yield* refuse("Provide at least one of `modelSelection` or `subscribed`.");
+    }
+    if (
+      (input.turns !== undefined || input.idleMinutes !== undefined) &&
+      input.subscribed !== true
+    ) {
+      return yield* refuse("`turns` and `idleMinutes` apply only when `subscribed` is true.");
+    }
     const initial = yield* requireRunner(input.callerThreadId);
     return yield* roster.withLock(
       initial.threadId,
       Effect.gen(function* () {
         const caller = yield* requireRunner(input.callerThreadId);
-        let target: Pick<LogicalSessionRunner, "name" | "physicalThreadId">;
+        let target: Pick<LogicalSessionRunner, "name" | "runnerId" | "physicalThreadId">;
         if (input.name === undefined) {
           target = caller;
         } else {
@@ -408,32 +426,75 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
           target = found;
         }
 
+        if (input.subscribed === false && target.runnerId === PRIMARY_RUNNER_ID) {
+          return yield* refuse("Cannot unsubscribe `main` while it is the chat's direct receiver.");
+        }
+
         const shell = yield* threads
           .getThreadShell(target.physicalThreadId)
           .pipe(Effect.mapError(unreadable));
         if (shell === null || shell.deletedAt !== null) {
           return yield* refuse(`Runner \`${target.name}\` no longer exists.`);
         }
-        yield* requireProviderEnabledForProject(shell.projectId, input.modelSelection.instanceId);
 
-        const type = modelSelectionCommandType(shell.providerInstanceId, input.modelSelection);
-        if (type === "provider.switch" && shell.activeRunId !== null) {
-          return yield* refuse(
-            `Cannot switch \`${target.name}\` to another provider while it is running. Wait until it is idle.`,
-          );
+        const modelChange = input.modelSelection;
+        let modelCommandType: ReturnType<typeof modelSelectionCommandType> | undefined;
+        if (modelChange !== undefined) {
+          yield* requireProviderEnabledForProject(shell.projectId, modelChange.instanceId);
+          modelCommandType = modelSelectionCommandType(shell.providerInstanceId, modelChange);
+          if (modelCommandType === "provider.switch" && shell.activeRunId !== null) {
+            return yield* refuse(
+              `Cannot switch \`${target.name}\` to another provider while it is running. Wait until it is idle.`,
+            );
+          }
         }
-        yield* threads
-          .dispatch({
-            type,
-            commandId: CommandId.make(`logical-runner-model:${yield* random.uuidV4()}`),
-            threadId: target.physicalThreadId,
-            modelSelection: input.modelSelection,
-          })
-          .pipe(Effect.mapError(failed(`Could not change the model for \`${target.name}\`.`)));
-        const timing = shell.activeRunId !== null ? " (takes effect on the next turn)" : "";
+
+        const changes: Array<string> = [];
+        if (modelChange !== undefined && modelCommandType !== undefined) {
+          yield* threads
+            .dispatch({
+              type: modelCommandType,
+              commandId: CommandId.make(`logical-runner-model:${yield* random.uuidV4()}`),
+              threadId: target.physicalThreadId,
+              modelSelection: modelChange,
+            })
+            .pipe(Effect.mapError(failed(`Could not change the model for \`${target.name}\`.`)));
+          const timing = shell.activeRunId !== null ? " (takes effect on the next turn)" : "";
+          changes.push(`model set to \`${modelChange.model}\`${timing}`);
+        }
+
+        if (input.subscribed !== undefined) {
+          if (target.runnerId === PRIMARY_RUNNER_ID) {
+            changes.push("already subscribed to direct user messages");
+          } else {
+            const lease = yield* store
+              .setWorkerSubscription({
+                threadId: caller.threadId,
+                runnerId: target.runnerId,
+                subscribed: input.subscribed,
+                turns: input.turns,
+                idleMinutes: input.idleMinutes,
+              })
+              .pipe(
+                Effect.mapError(
+                  failed(`Could not update the subscription for \`${target.name}\`.`),
+                ),
+              );
+            if (!lease.subscribed) {
+              changes.push("unsubscribed from direct user messages");
+            } else {
+              const turns = input.turns ?? DEFAULT_SUBSCRIPTION_TURNS;
+              const idleMinutes = input.idleMinutes ?? DEFAULT_SUBSCRIPTION_IDLE_MINUTES;
+              changes.push(
+                `subscribed to direct user messages for up to ${turns} complete user turn${turns === 1 ? "" : "s"} or ${idleMinutes} minute${idleMinutes === 1 ? "" : "s"} idle`,
+              );
+            }
+          }
+        }
+
         return {
           name: target.name,
-          message: `Updated \`${target.name}\`: model set to \`${input.modelSelection.model}\`${timing}.`,
+          message: `Updated \`${target.name}\`: ${changes.join("; ")}.`,
         };
       }),
     );
@@ -442,26 +503,41 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
   const board = Effect.fn("LogicalRunners.board")(function* ({ callerThreadId }: Caller) {
     const runner = yield* store.resolveRunnerByPhysicalThread(callerThreadId);
     if (runner === undefined || runner.status === "removed") return { runners: [], posts: [] };
+    const [workers, userTurnCount, nowDate] = yield* Effect.all([
+      store.listWorkers(runner.threadId),
+      store.getUserTurnCount(runner.threadId),
+      DateTime.now,
+    ]);
+    const nowMs = DateTime.toEpochMillis(nowDate);
     const main = {
       ...mainRunnerOf(runner.threadId),
+      role: "primary" as const,
+      status: "active" as const,
       receivesUserMessages: true,
+      subscribedUntilTurn: null,
+      subscribedUntilAt: null,
       canManageRunners: true,
       task: null,
     };
-    const runners = yield* Effect.forEach(
-      [main, ...(yield* store.listWorkers(runner.threadId))],
-      (entry) =>
-        Effect.map(threads.getThreadShell(entry.physicalThreadId), (thread): BoardRunner => ({
-          name: entry.name,
-          running: thread?.activeRunId != null,
-          receivesUserMessages: entry.receivesUserMessages,
-          canManageRunners: entry.canManageRunners,
-          ...(thread?.modelSelection.model === undefined
-            ? {}
-            : { model: thread.modelSelection.model }),
-          ...(entry.task === null ? {} : { task: entry.task }),
-        })),
-    );
+    const runners = yield* Effect.forEach([main, ...workers], (entry) => {
+      const subscribed = isRunnerSubscribed(entry, userTurnCount, nowMs);
+      return Effect.map(threads.getThreadShell(entry.physicalThreadId), (thread): BoardRunner => ({
+        name: entry.name,
+        running: thread?.activeRunId != null,
+        receivesUserMessages: subscribed,
+        ...(subscribed && entry.subscribedUntilTurn !== null
+          ? { subscribedUntilTurn: entry.subscribedUntilTurn }
+          : {}),
+        ...(subscribed && entry.subscribedUntilAt !== null
+          ? { subscribedUntilAt: entry.subscribedUntilAt }
+          : {}),
+        canManageRunners: entry.canManageRunners,
+        ...(thread?.modelSelection.model === undefined
+          ? {}
+          : { model: thread.modelSelection.model }),
+        ...(entry.task === null ? {} : { task: entry.task }),
+      }));
+    });
     const posts: ReadonlyArray<RunnerPost> = yield* store.recentPosts(runner.threadId, BOARD_POSTS);
     return { runners, posts };
   }, Effect.mapError(unreadable));
@@ -474,14 +550,21 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
     if (item.createdBy !== "user" || item.steerDropped === true || item.status === "cancelled") {
       return;
     }
-    const listeners = (yield* store.listWorkers(threadId)).filter(
-      ({ receivesUserMessages }) => receivesUserMessages,
-    );
-    if (listeners.length === 0 || isProviderCommand(item)) return;
+    if (isProviderCommand(item)) return;
+    const workers = yield* store.listWorkers(threadId);
+    if (workers.length === 0) return;
     const message = (yield* threads.getMessagesById(threadId, [item.messageId])).get(
       item.messageId,
     );
     if (message === undefined) return;
+    const isPreliminary = extractLiveVoiceContext(message.context)?.chunkRole === "preliminary";
+    const userTurnCount = isPreliminary
+      ? yield* store.getUserTurnCount(threadId)
+      : yield* store.recordUserTurn(threadId, item.ordinal);
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const listeners = workers.filter((worker) => isRunnerSubscribed(worker, userTurnCount, nowMs));
+    if (listeners.length === 0) return;
+    const expectedGeneration = yield* store.ensureGeneration(threadId);
     const sentAt = DateTime.formatIso(message.createdAt);
     const context = relayedVoiceContext(message.context);
     for (const runner of listeners) {
@@ -491,6 +574,9 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
       yield* relays.run(
         runner.physicalThreadId,
         Effect.gen(function* () {
+          if ((yield* store.ensureGeneration(threadId)) !== expectedGeneration) return;
+          const current = yield* store.getRunner(threadId, runner.runnerId);
+          if (current === undefined || current.status === "removed") return;
           if (yield* store.messageExists(messageId)) return;
           yield* threads.dispatch({
             type: "message.dispatch",

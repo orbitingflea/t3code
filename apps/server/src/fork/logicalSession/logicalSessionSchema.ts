@@ -2,6 +2,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+const ADDED_SESSION_COLUMNS = [
+  ["reset_generation", "INTEGER NOT NULL DEFAULT 1"],
+  ["user_turn_count", "INTEGER NOT NULL DEFAULT 0"],
+  ["last_turn_ordinal", "INTEGER NOT NULL DEFAULT 0"],
+] as const;
+
 const ADDED_RUNNER_COLUMNS = [
   ["name", "TEXT NOT NULL DEFAULT ''"],
   ["receives_user_messages", "INTEGER NOT NULL DEFAULT 0"],
@@ -9,6 +15,8 @@ const ADDED_RUNNER_COLUMNS = [
   ["task", "TEXT"],
   ["created_in_run_id", "TEXT"],
   ["caught_up_from", "TEXT NOT NULL DEFAULT ''"],
+  ["subscribed_until_turn", "INTEGER"],
+  ["subscribed_until_at", "TEXT"],
 ] as const;
 
 /** Creates logical session tables and migrates legacy voice duplex tables if present. */
@@ -20,16 +28,20 @@ export const ensureLogicalSessionSchema = Effect.fn("LogicalSessionStore.ensureS
       thread_id TEXT PRIMARY KEY,
       generation INTEGER NOT NULL DEFAULT 1,
       reset_generation INTEGER NOT NULL DEFAULT 1,
+      user_turn_count INTEGER NOT NULL DEFAULT 0,
+      last_turn_ordinal INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     )
   `;
-  const sessionColumns = yield* sql<{ readonly name: string }>`
-    PRAGMA table_info(fork_logical_sessions)
-  `;
-  if (!sessionColumns.some(({ name }) => name === "reset_generation")) {
+  const sessionColumns = new Set(
+    (yield* sql<{ readonly name: string }>`
+      PRAGMA table_info(fork_logical_sessions)
+    `).map(({ name }) => name),
+  );
+  for (const [column, definition] of ADDED_SESSION_COLUMNS) {
+    if (sessionColumns.has(column)) continue;
     yield* sql`
-      ALTER TABLE fork_logical_sessions
-      ADD COLUMN reset_generation INTEGER NOT NULL DEFAULT 1
+      ALTER TABLE fork_logical_sessions ADD COLUMN ${sql.literal(`${column} ${definition}`)}
     `.pipe(Effect.asVoid);
   }
   yield* sql`

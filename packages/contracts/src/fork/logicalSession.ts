@@ -20,6 +20,13 @@ export const LogicalSpeakingPolicy = Schema.Literals([
 ]);
 export type LogicalSpeakingPolicy = typeof LogicalSpeakingPolicy.Type;
 
+export const DEFAULT_SUBSCRIPTION_TURNS = 3;
+export const MIN_SUBSCRIPTION_TURNS = 1;
+export const MAX_SUBSCRIPTION_TURNS = 20;
+export const DEFAULT_SUBSCRIPTION_IDLE_MINUTES = 25;
+export const MIN_SUBSCRIPTION_IDLE_MINUTES = 1;
+export const MAX_SUBSCRIPTION_IDLE_MINUTES = 120;
+
 export const LogicalSessionRunner = Schema.Struct({
   threadId: ThreadId,
   runnerId: LogicalRunnerId,
@@ -33,6 +40,10 @@ export const LogicalSessionRunner = Schema.Struct({
   name: Schema.String,
   /** Whether each user message in the main thread also goes to this runner. */
   receivesUserMessages: Schema.Boolean,
+  /** Inclusive session user-turn count until which a temporary lease stays active. */
+  subscribedUntilTurn: Schema.NullOr(NonNegativeInt),
+  /** ISO wall-clock deadline until which a temporary lease stays active. */
+  subscribedUntilAt: Schema.NullOr(Schema.String),
   canManageRunners: Schema.Boolean,
   /** The work it was created for, sent again when it starts over. */
   task: Schema.NullOr(Schema.String),
@@ -42,6 +53,28 @@ export const LogicalSessionRunner = Schema.Struct({
   caughtUpFrom: Schema.String,
 });
 export type LogicalSessionRunner = typeof LogicalSessionRunner.Type;
+
+/** Whether a runner is currently subscribed to direct user messages (permanent or active lease). */
+export const isRunnerSubscribed = (
+  runner: Pick<
+    LogicalSessionRunner,
+    "role" | "status" | "receivesUserMessages" | "subscribedUntilTurn" | "subscribedUntilAt"
+  >,
+  userTurnCount: number,
+  nowMs: number,
+): boolean => {
+  if (runner.status === "removed") return false;
+  if (runner.role === "fast" || runner.receivesUserMessages) return true;
+  if (runner.subscribedUntilTurn === null && runner.subscribedUntilAt === null) return false;
+  if (runner.subscribedUntilTurn !== null && userTurnCount > runner.subscribedUntilTurn) {
+    return false;
+  }
+  if (runner.subscribedUntilAt !== null) {
+    const untilMs = Date.parse(runner.subscribedUntilAt);
+    if (Number.isFinite(untilMs) && nowMs > untilMs) return false;
+  }
+  return true;
+};
 
 export const LogicalSessionState = Schema.Struct({
   threadId: ThreadId,

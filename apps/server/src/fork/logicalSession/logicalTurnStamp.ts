@@ -91,6 +91,7 @@ export const makeLogicalTurnStamp = Effect.gen(function* () {
     if (runner === undefined || runner.role === "fast" || runner.status === "removed") {
       return plain();
     }
+    if (command.steerFollowUpOfRunId !== undefined) return command;
     yield* store.activateRunner(runner);
     const workers = yield* store.listWorkers(runner.threadId);
     if (workers.length === 0) return plain();

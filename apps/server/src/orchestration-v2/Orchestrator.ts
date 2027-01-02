@@ -20346,6 +20346,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           })
       ).pipe(
         Effect.andThen(
+          command.discardPendingSteers === true
+            ? Effect.gen(function* () {
+                const { turnItems: pendingSteers } = yield* loadProjectionForCommand(
+                  command,
+                  ["turnItems"],
+                  {
+                    turnItemRunIds: [run.id],
+                    turnItemTypes: ["user_message"],
+                    turnItemStatuses: ["pending"],
+                  },
+                );
+                const emitSteerCancel = emit(events, command);
+                for (const item of pendingSteers) {
+                  if (item.type !== "user_message" || item.status !== "pending") continue;
+                  const { steerDropped: _, ...unread } = item;
+                  yield* emitSteerCancel({
+                    type: "turn-item.updated",
+                    threadId: command.threadId,
+                    ...(item.runId === null ? {} : { runId: item.runId }),
+                    ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                    occurredAt: now,
+                    payload: {
+                      ...unread,
+                      status: "cancelled",
+                      completedAt: now,
+                      updatedAt: now,
+                    },
+                  });
+                }
+              })
+            : Effect.void,
+        ),
+        Effect.andThen(
           dismissPendingSecretRequests({
             command,
             events,
