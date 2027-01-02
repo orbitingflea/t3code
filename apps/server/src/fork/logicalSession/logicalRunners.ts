@@ -12,6 +12,8 @@ import {
   isDelegatedAppThread,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { formatRunnerPost } from "@t3tools/shared/fork/logicalTurnPrompt";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
@@ -23,6 +25,7 @@ import type * as SecureRandom from "effect/crypto/SecureRandom";
 import type { StartedModes } from "../../mcp/McpToolAccess.ts";
 import { isProviderCommand } from "../../orchestration-v2/runOutput.ts";
 import type * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import type * as ServerSettings from "../../serverSettings.ts";
 import { relayedVoiceContext } from "../voiceDuplex/voiceDuplexContext.ts";
 import { relayedMessageIdOf, RUNNER_POST_MESSAGE_ID_PREFIX } from "./logicalRunnerMessages.ts";
 import type { LogicalSessionStore, RunnerPost } from "./LogicalSessionStore.ts";
@@ -79,6 +82,7 @@ interface BoardRunner {
 export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
   store,
   threads,
+  settings,
   random,
 }: {
   readonly store: LogicalSessionStore;
@@ -86,6 +90,7 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
     ThreadManagementService.ThreadManagementService["Service"],
     "dispatch" | "getThreadShell" | "getMessagesById"
   >;
+  readonly settings: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
   readonly random: SecureRandom.SecureRandom["Service"];
 }) {
   /** One chat's runner list changes one call at a time, so two calls cannot take one name. */
@@ -159,6 +164,15 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
     });
   });
 
+  const requireProviderEnabledForProject = Effect.fn("LogicalRunners.requireProviderEnabled")(
+    function* (projectId: ProjectId, instanceId: ProviderInstanceId) {
+      const current = yield* settings.getSettings.pipe(Effect.mapError(unreadable));
+      if (!resolveProjectProviderInstanceEnabled(current, projectId, instanceId)) {
+        return yield* refuse(`Provider \`${instanceId}\` is disabled for this project.`);
+      }
+    },
+  );
+
   const create = Effect.fn("LogicalRunners.create")(function* (input: CreateInput) {
     const { name, task, modes } = input;
     return yield* asManager(input.callerThreadId, ({ threadId, generation }) =>
@@ -174,6 +188,10 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
         const main = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unreadable));
         if (main === null || main.deletedAt !== null) {
           return yield* refuse("This chat no longer exists.");
+        }
+        const projectId = input.projectId ?? main.projectId;
+        if (input.modelSelection !== undefined) {
+          yield* requireProviderEnabledForProject(projectId, input.modelSelection.instanceId);
         }
         const sharesWorkspace = input.projectId === undefined || input.projectId === main.projectId;
         const id = yield* random.uuidV4();
@@ -364,37 +382,61 @@ export const makeLogicalRunners = Effect.fn("LogicalRunners.make")(function* ({
   });
 
   const update = Effect.fn("LogicalRunners.update")(function* (input: UpdateInput) {
-    const caller = yield* requireRunner(input.callerThreadId);
-    const targetName = (input.name ?? caller.name).toLowerCase();
-    if (targetName !== caller.name && !caller.canManageRunners) {
-      return yield* refuse("Only a runner that may manage runners can update another runner.");
-    }
-    const workers = yield* store.listWorkers(caller.threadId).pipe(Effect.mapError(unreadable));
-    const target =
-      targetName === PRIMARY_RUNNER_NAME
-        ? mainRunnerOf(caller.threadId)
-        : workers.find((worker) => worker.name === targetName);
-    if (target === undefined) return yield* unknownRunners([targetName], workers);
+    const initial = yield* requireRunner(input.callerThreadId);
+    return yield* roster.withLock(
+      initial.threadId,
+      Effect.gen(function* () {
+        const caller = yield* requireRunner(input.callerThreadId);
+        let target: Pick<LogicalSessionRunner, "name" | "physicalThreadId">;
+        if (input.name === undefined) {
+          target = caller;
+        } else {
+          const targetName = input.name.toLowerCase();
+          if (targetName !== caller.name && !caller.canManageRunners) {
+            return yield* refuse(
+              "Only a runner that may manage runners can update another runner.",
+            );
+          }
+          const workers = yield* store
+            .listWorkers(caller.threadId)
+            .pipe(Effect.mapError(unreadable));
+          const found =
+            targetName === PRIMARY_RUNNER_NAME
+              ? mainRunnerOf(caller.threadId)
+              : workers.find((worker) => worker.name === targetName);
+          if (found === undefined) return yield* unknownRunners([targetName], workers);
+          target = found;
+        }
 
-    const shell = yield* threads
-      .getThreadShell(target.physicalThreadId)
-      .pipe(Effect.mapError(unreadable));
-    if (shell === null || shell.deletedAt !== null) {
-      return yield* refuse(`Runner \`${target.name}\` no longer exists.`);
-    }
-    const type = modelSelectionCommandType(shell.providerInstanceId, input.modelSelection);
-    yield* threads
-      .dispatch({
-        type,
-        commandId: CommandId.make(`logical-runner-model:${yield* random.uuidV4()}`),
-        threadId: target.physicalThreadId,
-        modelSelection: input.modelSelection,
-      })
-      .pipe(Effect.mapError(failed(`Could not change the model for \`${target.name}\`.`)));
-    return {
-      name: target.name,
-      message: `Updated \`${target.name}\`: model set to \`${input.modelSelection.model}\`.`,
-    };
+        const shell = yield* threads
+          .getThreadShell(target.physicalThreadId)
+          .pipe(Effect.mapError(unreadable));
+        if (shell === null || shell.deletedAt !== null) {
+          return yield* refuse(`Runner \`${target.name}\` no longer exists.`);
+        }
+        yield* requireProviderEnabledForProject(shell.projectId, input.modelSelection.instanceId);
+
+        const type = modelSelectionCommandType(shell.providerInstanceId, input.modelSelection);
+        if (type === "provider.switch" && shell.activeRunId !== null) {
+          return yield* refuse(
+            `Cannot switch \`${target.name}\` to another provider while it is running. Wait until it is idle.`,
+          );
+        }
+        yield* threads
+          .dispatch({
+            type,
+            commandId: CommandId.make(`logical-runner-model:${yield* random.uuidV4()}`),
+            threadId: target.physicalThreadId,
+            modelSelection: input.modelSelection,
+          })
+          .pipe(Effect.mapError(failed(`Could not change the model for \`${target.name}\`.`)));
+        const timing = shell.activeRunId !== null ? " (takes effect on the next turn)" : "";
+        return {
+          name: target.name,
+          message: `Updated \`${target.name}\`: model set to \`${input.modelSelection.model}\`${timing}.`,
+        };
+      }),
+    );
   });
 
   const board = Effect.fn("LogicalRunners.board")(function* ({ callerThreadId }: Caller) {

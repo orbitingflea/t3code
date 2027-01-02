@@ -33,6 +33,7 @@ import * as VoiceDuplexService from "../voiceDuplex/VoiceDuplexService.ts";
 import { voiceProvidersLayer } from "../voiceTranscription/testFixture.ts";
 
 export const CODEX = ProviderInstanceId.make("codex");
+export const DISABLED_FOR_PROJECT = ProviderInstanceId.make("claudeAgent");
 export const MAIN = ThreadId.make("thread-main");
 
 /** What an agent was given: a new turn, or a message for the turn it is in. */
@@ -103,12 +104,26 @@ export const makeChat = Effect.gen(function* () {
   // Made before the engine, so that it is removed after the engine has stopped.
   const workspace = yield* checkpointWorkspace("logical-runners");
   const layerDatabase = SqlitePersistence.layerMemory;
+  const testSettings = {
+    providerInstances: {
+      [CODEX]: { driver: "codex", enabled: true },
+      [ProviderInstanceId.make("codex-other")]: { driver: "codex", enabled: true },
+      [DISABLED_FOR_PROJECT]: { driver: "claudeAgent", enabled: true },
+    },
+    projectSettingsOverrides: {
+      [ProjectId.make("project-main")]: {
+        providerInstances: {
+          [DISABLED_FOR_PROJECT]: { enabled: false },
+        },
+      },
+    },
+  };
   const layerEngine = ProviderReplayHarness.layerWithRegistry(
     { name: "logical-runners" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     {
       databaseLayer: layerDatabase,
-      settings: { providerInstances: { [CODEX]: { driver: "codex", enabled: true } } },
+      settings: testSettings,
     },
   );
   const layerStores = Layer.mergeAll(
@@ -119,7 +134,7 @@ export const makeChat = Effect.gen(function* () {
   const runtime = yield* Layer.build(
     VoiceDuplexService.layer.pipe(
       Layer.provideMerge(SpokenCallService.layer),
-      Layer.provide(voiceProvidersLayer([])),
+      Layer.provide(voiceProvidersLayer([], testSettings)),
       Layer.provideMerge(layerEngine),
       Layer.provideMerge(layerStores),
       Layer.provideMerge(layerDatabase),
