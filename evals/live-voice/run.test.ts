@@ -8,6 +8,7 @@ import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { SPOKEN_CALL_SILENT_REPLY } from "@t3tools/shared/fork/liveVoicePrompt";
 import { describe, expect, it } from "vite-plus/test";
 
+import { models } from "./agents.ts";
 import { cases } from "./cases.ts";
 import { type Expectation, gradeTurn, type TurnResult } from "./grade.ts";
 import { projectChanges, serveTools, TurnTools } from "./tools.ts";
@@ -271,4 +272,47 @@ describe("live voice grader", () => {
       NodeFS.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(NodePath.sep === "\\")(
+    "marks spawned agent CLIs with AGENTKIT_AUTOMATED=1",
+    async () => {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "live-voice-agent-env-"));
+      const previousPath = process.env.PATH;
+      const previousAutomated = process.env.AGENTKIT_AUTOMATED;
+      const controller = new AbortController();
+      try {
+        const fakeClaude = NodePath.join(dir, "claude");
+        NodeFS.writeFileSync(
+          fakeClaude,
+          [
+            `#!${process.execPath}`,
+            'const readline = require("node:readline");',
+            "readline.createInterface({ input: process.stdin }).on('line', () => {",
+            '  const value = process.env.AGENTKIT_AUTOMATED ?? "";',
+            '  console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: value }] } }));',
+            '  console.log(JSON.stringify({ type: "result", total_cost_usd: 0 }));',
+            "});",
+            "",
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        process.env.PATH = dir;
+        process.env.AGENTKIT_AUTOMATED = "0";
+        const agent = await models["claude-opus-5-6"]!({
+          model: "claude-opus-5-6",
+          cwd: dir,
+          mcpUrl: "http://127.0.0.1:1/unused",
+          signal: controller.signal,
+        });
+        expect(await agent.prompt("ping")).toEqual(["1"]);
+      } finally {
+        controller.abort();
+        if (previousPath === undefined) delete process.env.PATH;
+        else process.env.PATH = previousPath;
+        if (previousAutomated === undefined) delete process.env.AGENTKIT_AUTOMATED;
+        else process.env.AGENTKIT_AUTOMATED = previousAutomated;
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
