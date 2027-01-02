@@ -404,6 +404,7 @@ import {
   holdsClaim,
   isCaptainHere,
   isRunBy,
+  markMovesTold,
   originalTaskId,
   readRunsForCaptain,
   readUntoldMoves,
@@ -5439,17 +5440,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A restart can lose the acknowledgement of a steer the provider read.
       if (run.status === "cancelled" && (yield* recordedAsRead(threadId, run, item, message.id))) {
         const now = yield* DateTime.now;
-        yield* writeSystemEvents([
-          {
-            type: "turn-item.updated",
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: { ...item, status: "completed" as const, completedAt: now, updatedAt: now },
-          },
-        ]);
+        const captainMoveIds =
+          item.type === "user_message" || item.type === "notification"
+            ? item.captainMoveIds
+            : undefined;
+        const payload =
+          item.type === "user_message" || item.type === "notification"
+            ? (() => {
+                const { steerDropped: _, captainMoveIds: _moves, ...baseItem } = item;
+                return {
+                  ...baseItem,
+                  status: "completed" as const,
+                  completedAt: now,
+                  updatedAt: now,
+                };
+              })()
+            : { ...item, status: "completed" as const, completedAt: now, updatedAt: now };
+        const toldEvents =
+          captainMoveIds !== undefined && captainMoveIds.length > 0
+            ? yield* markMovesTold(
+                projectionStore,
+                { id: message.id, threadId },
+                captainMoveIds,
+                now,
+              )
+            : [];
+        const completedSteerEvent = yield* makeSystemEvent({
+          type: "turn-item.updated",
+          threadId,
+          runId: run.id,
+          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload,
+        });
+        yield* eventSink.writeWithEffects({
+          events: [completedSteerEvent, ...toldEvents],
+          effects: [],
+        });
         continue;
       }
       const lastSteer = lastSteers.get(message.id)?.request;

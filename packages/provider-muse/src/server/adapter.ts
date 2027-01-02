@@ -776,6 +776,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             ...base,
             type: "compaction",
             driver: MUSE_PROVIDER,
+            ...(turn.compact ? {} : { automatic: true }),
             summary: text || item.reason,
           };
         } else {

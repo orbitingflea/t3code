@@ -2848,6 +2848,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               updatedAt: now,
               type: "compaction",
               driver: CursorAgentSdk.CURSOR_PROVIDER,
+              ...(isCompressCommand(context.input.message) ? {} : { automatic: true }),
               ...(context.contextTokens === undefined
                 ? {}
                 : { beforeTokenCount: context.contextTokens }),

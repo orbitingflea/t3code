@@ -986,7 +986,12 @@ export const layer: Layer.Layer<
                   type: "turn-item.updated",
                   threadId: item.threadId,
                   payload: droppedUnread
-                    ? { ...baseItem, steerDropped: true as const, updatedAt: occurredAt }
+                    ? {
+                        ...baseItem,
+                        ...(captainMoveIds !== undefined ? { captainMoveIds } : {}),
+                        steerDropped: true as const,
+                        updatedAt: occurredAt,
+                      }
                     : {
                         ...baseItem,
                         ...(status === "pending" && captainMoveIds !== undefined
