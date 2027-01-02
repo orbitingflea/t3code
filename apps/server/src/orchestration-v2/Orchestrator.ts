@@ -310,6 +310,7 @@ import {
   type ShellSnapshotOptions,
   isQuietRunForShell,
   isSilentRunForShell,
+  type ProjectionStoreV2Error,
 } from "./ProjectionStore.ts";
 import {
   ProviderAdapterRegistryLookupError,
@@ -768,6 +769,10 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: DispatchCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  /** Whether usage-limit recovery is armed for the thread's limited run, or its next sweep arms it. */
+  readonly resumesAfterUsageLimit: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -10341,9 +10346,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       limited.providerInstanceId ===
         (command.modelSelection ?? projection.thread.modelSelection).instanceId &&
       (projection.thread.settledOverride === "settled" ||
-        (yield* resumesAfterUsageLimit(command.threadId, limited.id).pipe(
-          mapDispatchError(command),
-        )))
+        (yield* resumesAfterUsageLimit(command.threadId).pipe(mapDispatchError(command))))
         ? limited
         : undefined;
     // Idle compaction gives the agent no turn in which to keep its thread open again.
@@ -20221,7 +20224,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : [],
         ),
       );
-      if (!queuedTasks.size || (yield* resumesAfterUsageLimit(threadId, latest.id)))
+      if (!queuedTasks.size || (yield* resumesAfterUsageLimit(threadId)))
         return { limitedRunIds, subagents };
       return {
         limitedRunIds,
@@ -20693,11 +20696,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     });
 
-  /** Whether usage-limit recovery is armed for the thread's limited run, or its next sweep arms it. */
-  const resumesAfterUsageLimit = Effect.fn("Orchestrator.resumesAfterUsageLimit")(function* (
-    threadId: ThreadId,
-    limitedRunId: RunId,
-  ) {
+  const resumesAfterUsageLimit: OrchestratorV2Shape["resumesAfterUsageLimit"] = Effect.fn(
+    "Orchestrator.resumesAfterUsageLimit",
+  )(function* (threadId) {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
     const now = yield* DateTime.now;
     const [candidate] = yield* projectionStore.getLimitRecoveryCandidates({
@@ -20731,7 +20732,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return (
       arm?.type === "thread.metadata.update" &&
       arm.limitRecovery?.autoResume === true &&
-      !(yield* projectionStore.hasRunInterruptRequest(threadId, limitedRunId))
+      !(yield* projectionStore.hasRunInterruptRequest(threadId, arm.limitRecovery.runId))
     );
   });
 
@@ -21444,9 +21445,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
           if (latestRootProviderFailure(latest, turnItems)?.class === "usage_limit") {
             // Arming and settlement share this lock, including commits at the snapshot's timestamp.
-            if (
-              yield* resumesAfterUsageLimit(thread.id, latest.id).pipe(mapDispatchError(command))
-            ) {
+            if (yield* resumesAfterUsageLimit(thread.id).pipe(mapDispatchError(command))) {
               return yield* new OrchestratorDispatchError({
                 commandId: command.commandId,
                 commandType: command.type,
@@ -23750,6 +23749,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    resumesAfterUsageLimit,
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,
