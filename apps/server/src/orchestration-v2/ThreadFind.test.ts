@@ -500,6 +500,94 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("finds spoken replies as SpokenMessageTimelineRow renders them", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const interruptedText = "First **quasar** sentence. Second quasar sentence.";
+      yield* putItems([
+        item("before", 1, "Ask about quasar"),
+        {
+          ...item("spoken-completed", 2, ""),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__voice_speak",
+          input: { text: "Completed quasar reply." },
+          output: {
+            spokenMessage: {
+              status: "completed",
+              text: "Completed quasar reply.",
+              heardCount: 1,
+              totalSentences: 1,
+              cutoffCharIndex: "Completed quasar reply.".length,
+            },
+          },
+        },
+        {
+          ...item("spoken-interrupted", 3, ""),
+          type: "dynamic_tool",
+          toolName: "t3-code.voice_release_draft",
+          input: {},
+          output: {
+            spokenMessage: {
+              status: "interrupted",
+              text: interruptedText,
+              heardCount: 1,
+              totalSentences: 2,
+              cutoffCharIndex: "First **quasar** sentence.".length,
+              interruptReason: "barge_in",
+            },
+          },
+        },
+        {
+          ...item("spoken-running", 4, ""),
+          type: "dynamic_tool",
+          status: "running",
+          completedAt: null,
+          toolName: "mcp__t3-code__voice_speak",
+          input: { text: "Live quasar speaking now." },
+          output: null,
+        },
+        {
+          ...item("spoken-execute", 5, ""),
+          type: "dynamic_tool",
+          toolName: "execute",
+          input: { code: "await voice_speak()" },
+          output: JSON.stringify({
+            spokenMessage: {
+              status: "completed",
+              text: "Nested quasar reply.",
+              heardCount: 1,
+              totalSentences: 1,
+              cutoffCharIndex: "Nested quasar reply.".length,
+            },
+          }),
+        },
+        {
+          ...item("spoken-failed", 6, ""),
+          type: "dynamic_tool",
+          status: "failed",
+          toolName: "mcp__t3-code__voice_speak",
+          input: { text: "Failed quasar." },
+          output: { isError: true },
+        },
+      ]);
+
+      const quasar = yield* projection.searchThread({ threadId, query: "quasar" });
+      assert.deepEqual(quasar.navigation, [
+        { entryId: "before", runId, count: 1, startIndex: 0 },
+        { entryId: "spoken-completed", runId, count: 1, startIndex: 1 },
+        { entryId: "spoken-interrupted", runId, count: 2, startIndex: 2 },
+        { entryId: "spoken-running", runId, count: 1, startIndex: 4 },
+        { entryId: "spoken-execute", runId, count: 1, startIndex: 5 },
+      ]);
+      const stopped = yield* projection.searchThread({ threadId, query: "[Stopped here]" });
+      assert.deepEqual(stopped.match, { entryId: "spoken-interrupted", runId, occurrence: 0 });
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "Failed quasar" })).totalMatches,
+        0,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds in a captain's chat what that chat shows", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

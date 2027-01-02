@@ -53,7 +53,7 @@ import * as Tool from "effect/ai/Tool";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
-import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import { assistantReplyTextFromTurnItem } from "@t3tools/shared/toolOutput";
 import { trimToCodeUnits } from "@t3tools/shared/String";
 
 import {
@@ -640,7 +640,7 @@ const make = Effect.gen(function* () {
 
   /** The conversation the thread shows: with what a fork inherits, without what was rewound. */
   const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
-    { id: threadId, captain, captainEndedAt }: OrchestrationV2AppThread,
+    { id: threadId, captain }: OrchestrationV2AppThread,
     destination: MoveDestination,
   ) {
     const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
@@ -649,19 +649,20 @@ const make = Effect.gen(function* () {
     let beforePosition = Number.POSITIVE_INFINITY;
     while (newestFirst.length < 2_000) {
       const page = yield* threads.getTimelinePage(threadId, {
-        // What a captain told the user sits in its tool calls.
-        view: captain == null && captainEndedAt == null ? "messages" : "activity",
+        // Sent and spoken replies sit in inline dynamic tool items.
+        view: "messages",
+        includeInlineTools: true,
         beforePosition,
         limit: 2_000,
       });
       for (const { item } of page.items.toReversed()) {
         const startedAt = item.startedAt ?? item.updatedAt;
-        if (item.type === "dynamic_tool" && item.status === "completed") {
-          const text = sentMessageFromToolItem(item);
-          if (text !== undefined)
+        if (item.type === "dynamic_tool") {
+          const text = assistantReplyTextFromTurnItem(item);
+          if (text !== undefined && text.trim() !== "")
             newestFirst.push({
               role: "assistant",
-              text,
+              text: text.slice(0, 200_000),
               createdAt: DateTime.formatIso(startedAt),
             });
           continue;

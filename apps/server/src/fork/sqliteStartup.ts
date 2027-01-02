@@ -207,6 +207,26 @@ const backfillSpokenInlineWorkOutput = Effect.fn(
   );
 });
 
+const ensureSpokenReplySearchIndex = Effect.fn("ForkSqliteStartup.ensureSpokenReplySearchIndex")(
+  function* (sql: SqlClient.SqlClient) {
+    const column = yield* sql`
+    SELECT 1 FROM pragma_table_info('orchestration_v2_projection_turn_items')
+    WHERE name = 'inline_work_output'
+  `;
+    if (column.length === 0) return;
+
+    yield* sql`
+    CREATE INDEX IF NOT EXISTS fork_projection_turn_items_spoken_reply_idx
+    ON orchestration_v2_projection_turn_items(updated_at DESC, thread_id, run_id)
+    WHERE type = 'dynamic_tool'
+      AND inline_work_output = 1
+      AND status NOT IN ('running', 'failed')
+      AND json_valid(payload_json)
+      AND instr(json_quote(json_extract(payload_json, '$.output')), 'spokenMessage') > 0
+  `;
+  },
+);
+
 const backfillVoiceMessageSearchText = Effect.fn(
   "ForkSqliteStartup.backfillVoiceMessageSearchText",
 )(function* (sql: SqlClient.SqlClient) {
@@ -480,6 +500,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* ensureNativeSessionIdIndexes(sql);
   yield* ensureThreadActivityIndexes(sql);
   yield* backfillSpokenInlineWorkOutput(sql);
+  yield* ensureSpokenReplySearchIndex(sql);
   yield* backfillVoiceMessageSearchText(sql);
   yield* syncMessageSearchTriggers(sql);
   yield* ensureSealedWorkerThreadsSchema(sql);

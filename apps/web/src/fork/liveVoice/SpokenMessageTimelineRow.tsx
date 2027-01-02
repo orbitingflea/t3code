@@ -28,18 +28,20 @@ export function SpokenMessageTimelineRow({
           <span>Speaking</span>
         </div>
       ) : null}
-      <ChatMarkdown
-        text={spokenCallMessageMarkdown(spokenMessage)}
-        assistantReply
-        previewMarkdownFences
-        cwd={ctx.markdownCwd}
-        threadRef={ctx.threadRef ?? undefined}
-        lineBreaks={shouldPreserveAssistantLineBreaks(spokenMessage.text)}
-        skills={ctx.skills}
-        headingLevelOffset={MESSAGE_HEADING_LEVEL}
-        onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-        onImageExpand={ctx.onImageExpand}
-      />
+      <div data-thread-find-text="true">
+        <ChatMarkdown
+          text={spokenCallMessageMarkdown(spokenMessage)}
+          assistantReply
+          previewMarkdownFences
+          cwd={ctx.markdownCwd}
+          threadRef={ctx.threadRef ?? undefined}
+          lineBreaks={shouldPreserveAssistantLineBreaks(spokenMessage.text)}
+          skills={ctx.skills}
+          headingLevelOffset={MESSAGE_HEADING_LEVEL}
+          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+          onImageExpand={ctx.onImageExpand}
+        />
+      </div>
     </div>
   );
 }

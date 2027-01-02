@@ -1033,6 +1033,80 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
 
       const reply = "assistant: laptop replied.";
       // A fork keeps showing a turn its source rewound later, so that turn moves too.
+      yield* a.sink.write({
+        events: [
+          {
+            type: "turn-item.updated",
+            id: EventId.make("event:fork-spoken-ok"),
+            threadId: forkId,
+            occurredAt: replied.updatedAt,
+            payload: {
+              ...replied,
+              id: TurnItemId.make("turn-item:fork-spoken-ok"),
+              ordinal: lastOrdinal + 2_000,
+              type: "dynamic_tool",
+              toolName: "mcp__t3-code__voice_speak",
+              input: { text: "SPOKEN_IN_FORK" },
+              output: {
+                spokenMessage: {
+                  status: "completed",
+                  text: "SPOKEN_IN_FORK",
+                  heardCount: 1,
+                  totalSentences: 1,
+                  cutoffCharIndex: "SPOKEN_IN_FORK".length,
+                },
+              },
+            },
+          },
+          {
+            type: "turn-item.updated",
+            id: EventId.make("event:fork-spoken-cut"),
+            threadId: forkId,
+            occurredAt: replied.updatedAt,
+            payload: {
+              ...replied,
+              id: TurnItemId.make("turn-item:fork-spoken-cut"),
+              ordinal: lastOrdinal + 2_001,
+              type: "dynamic_tool",
+              toolName: "t3-code.voice_release_draft",
+              input: {},
+              output: {
+                spokenMessage: {
+                  status: "interrupted",
+                  text: "HEARD_PART. UNHEARD_PART.",
+                  heardCount: 1,
+                  totalSentences: 2,
+                  cutoffCharIndex: "HEARD_PART.".length,
+                  interruptReason: "barge_in",
+                },
+              },
+            },
+          },
+          {
+            type: "turn-item.updated",
+            id: EventId.make("event:fork-spoken-unheard"),
+            threadId: forkId,
+            occurredAt: replied.updatedAt,
+            payload: {
+              ...replied,
+              id: TurnItemId.make("turn-item:fork-spoken-unheard"),
+              ordinal: lastOrdinal + 2_002,
+              type: "dynamic_tool",
+              toolName: "t3-code.voice_speak",
+              input: { text: "UNHEARD_ONLY" },
+              output: {
+                spokenMessage: {
+                  status: "interrupted",
+                  text: "UNHEARD_ONLY",
+                  heardCount: 0,
+                  totalSentences: 1,
+                  cutoffCharIndex: 0,
+                },
+              },
+            },
+          },
+        ],
+      });
       expect(yield* moved(forkId)).toEqual([
         "user: BEFORE_FORK",
         reply,
@@ -1040,6 +1114,8 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
         reply,
         "user: IN_FORK",
         reply,
+        "assistant: SPOKEN_IN_FORK",
+        "assistant: HEARD_PART.",
       ]);
       // A captain's own text stays hidden. What it sent the user moves.
       expect(yield* moved(threadId)).toEqual([

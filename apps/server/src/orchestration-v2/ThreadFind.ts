@@ -13,10 +13,14 @@ import {
 import { completedVoiceMessageText } from "@t3tools/shared/fork/voiceTranscription";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
+import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
+import { VOICE_RELEASE_DRAFT_TOOL_NAME } from "@t3tools/contracts/fork/voiceDuplex";
+import { spokenCallMessageMarkdown } from "@t3tools/shared/fork/spokenCallSentences";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
+  spokenMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
@@ -544,26 +548,38 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }
       const index = yield* readIndex(threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
-      // Only fetch output for likely visuals and sent messages. The full payload can include the
-      // entire HTML source.
+      // Only fetch output for likely visuals, sent messages, and spoken replies. The full payload
+      // can include the entire HTML source, so input is read only for a running voice_speak call.
       const renders = yield* sql<{
         thread_id: ThreadId;
         turn_item_id: TurnItemId;
         run_id: FindDocument["runId"];
+        status: string;
         toolName: string;
+        input: string | null;
         output: string | null;
         startedAt: string;
       }>`
-        SELECT thread_id, turn_item_id, run_id,
+        SELECT thread_id, turn_item_id, run_id, status,
           json_extract(payload_json, '$.toolName') AS toolName,
+          CASE WHEN status = 'running' AND instr(json_extract(payload_json, '$.toolName'), ${VOICE_SPEAK_TOOL_NAME}) > 0
+            THEN payload_json -> '$.input' END AS input,
           payload_json -> '$.output' AS output,
           COALESCE(json_extract(payload_json, '$.startedAt'), json_extract(payload_json, '$.updatedAt')) AS startedAt
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
-          AND type = 'dynamic_tool' AND status = 'completed'
-          AND inline_work_output = 1
-          AND (instr(toolName, 'html_render') > 0 OR instr(toolName, 'send_to_user') > 0
-            OR instr(toolName, 'message_user') > 0 OR toolName = 'execute')
+          AND type = 'dynamic_tool' AND status IN ('running', 'completed')
+          AND inline_work_output >= 0 AND inline_work_output = 1
+          AND (
+            (status = 'completed' AND (
+              instr(toolName, 'html_render') > 0
+              OR instr(toolName, 'send_to_user') > 0
+              OR instr(toolName, 'message_user') > 0
+              OR instr(toolName, ${VOICE_RELEASE_DRAFT_TOOL_NAME}) > 0
+              OR toolName = 'execute'
+            ))
+            OR instr(toolName, ${VOICE_SPEAK_TOOL_NAME}) > 0
+          )
       `;
       const byId = new Map(renders.map((render) => [render.turn_item_id, render]));
       const visuals = renders.length
@@ -719,7 +735,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           for (const visual of data.visuals) {
             const tool = {
               toolName: visual.toolName,
-              output: Option.getOrUndefined(decodeOutput(visual.output)),
+              status: visual.status,
+              input:
+                visual.input === null
+                  ? undefined
+                  : Option.getOrUndefined(decodeOutput(visual.input)),
+              output:
+                visual.output === null
+                  ? undefined
+                  : Option.getOrUndefined(decodeOutput(visual.output)),
             };
             const entry = {
               position: visual.position,
@@ -729,12 +753,19 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               entryId: visual.turn_item_id,
               runId: visual.run_id,
             };
-            const page = visual.hidden ? undefined : htmlRenderFromToolItem(tool);
+            const page =
+              visual.hidden || visual.status !== "completed"
+                ? undefined
+                : htmlRenderFromToolItem(tool);
+            const spoken = page ? undefined : spokenMessageFromToolItem(tool);
             const sent =
-              page || !input.findSentMessages ? undefined : sentMessageFromToolItem(tool);
-            if (sent !== undefined) {
+              page || spoken || visual.status !== "completed" || !input.findSentMessages
+                ? undefined
+                : sentMessageFromToolItem(tool);
+            const inlineText = spoken ? spokenCallMessageMarkdown(spoken) : sent;
+            if (inlineText !== undefined) {
               const key = new TextKey({
-                text: sent,
+                text: inlineText,
                 role: "sent",
                 streaming: false,
                 hasContext: false,

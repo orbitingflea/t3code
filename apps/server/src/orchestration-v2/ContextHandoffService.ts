@@ -41,6 +41,7 @@ import {
   formatComposerContextProviderPayload,
 } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import { assistantReplyTextFromTurnItem } from "@t3tools/shared/toolOutput";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
   HandoffHistoryItem,
@@ -277,6 +278,10 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
       return `- User: ${compactText(item.text)}`;
     case "assistant_message":
       return `- Assistant: ${compactText(item.text)}`;
+    case "dynamic_tool": {
+      const reply = assistantReplyTextFromTurnItem(item);
+      return reply === undefined ? null : `- Assistant: ${compactText(reply)}`;
+    }
     case "command_execution":
       return `- Command: ${compactText(item.input)}`;
     case "file_change":
@@ -319,6 +324,7 @@ const SIDE_CHAT_DIGEST_PAGE_SIZE = 32;
 const SIDE_CHAT_DIGEST_TYPES = [
   "user_message",
   "assistant_message",
+  "dynamic_tool",
   "command_execution",
   "file_change",
   "checkpoint",
@@ -386,7 +392,7 @@ export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.read
     let size = 0;
     const forkWake = summarizedForkRunId === undefined ? [] : [summarizedForkRunId];
     for (const selection of [
-      { runIds, types: SIDE_CHAT_DIGEST_TYPES },
+      { runIds, types: SIDE_CHAT_DIGEST_TYPES, inlineDynamicToolsOnly: true },
       { runIds: forkWake, types: ["notification"] as const },
     ]) {
       let before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
@@ -489,14 +495,10 @@ export const isSideChatContextHandoff = (handoff: OrchestrationV2ContextHandoff)
 
 function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>): string {
   const sections = items.flatMap((item) => {
-    switch (item.type) {
-      case "user_message":
-        return [{ label: "User", body: item.text }];
-      case "assistant_message":
-        return [{ label: "Assistant", body: item.text }];
-      default:
-        return [];
-    }
+    if (item.type === "user_message") return [{ label: "User", body: item.text }];
+    if (item.type === "assistant_message") return [{ label: "Assistant", body: item.text }];
+    const reply = assistantReplyTextFromTurnItem(item);
+    return reply === undefined ? [] : [{ label: "Assistant", body: reply }];
   });
   const header =
     "Imported conversation history from before this thread ran here. Use it as context; do not repeat it unless the user asks.";

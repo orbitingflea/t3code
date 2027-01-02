@@ -437,6 +437,62 @@ export function spokenMessageFromToolItem(item: {
   return output?.isError ? undefined : output?.spokenMessage;
 }
 
+/**
+ * Text the user heard from a finished spoken reply (`voice_speak`, `voice_release_draft`, or
+ * nested `execute`), or undefined while still speaking, failed, or unheard.
+ */
+export function spokenReplyTextFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly status?: string | undefined;
+  readonly input?: unknown;
+  readonly output?: unknown;
+}): string | undefined {
+  const spoken = spokenMessageFromToolItem(item);
+  if (spoken === undefined || spoken.status === "speaking" || spoken.heardCount === 0) {
+    return undefined;
+  }
+  const text = spoken.text.slice(0, spoken.cutoffCharIndex);
+  return text.trim() === "" ? undefined : text;
+}
+
+/**
+ * Assistant reply text carried by a turn item: a finished `assistant_message`, a completed
+ * `send_to_user` / `message_user` call, or what the user heard of a finished spoken reply.
+ */
+export function assistantReplyTextFromTurnItem(
+  item:
+    | {
+        readonly type: "assistant_message";
+        readonly text: string;
+        readonly streaming?: boolean | undefined;
+      }
+    | {
+        readonly type: "dynamic_tool";
+        readonly toolName: string | null | undefined;
+        readonly status?: string | undefined;
+        readonly input?: unknown;
+        readonly output?: unknown;
+      }
+    | { readonly type: string },
+): string | undefined {
+  if (item.type === "assistant_message") {
+    const message = item as { readonly text: string; readonly streaming?: boolean | undefined };
+    return message.streaming === true ? undefined : message.text;
+  }
+  if (item.type !== "dynamic_tool") return undefined;
+  const tool = item as {
+    readonly toolName: string | null | undefined;
+    readonly status?: string | undefined;
+    readonly input?: unknown;
+    readonly output?: unknown;
+  };
+  return (
+    (tool.status === undefined || tool.status === "completed"
+      ? sentMessageFromToolItem(tool)
+      : undefined) ?? spokenReplyTextFromToolItem(tool)
+  );
+}
+
 /** The thread-owned file `preview_recording_stop` stored for the agent. */
 export function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;

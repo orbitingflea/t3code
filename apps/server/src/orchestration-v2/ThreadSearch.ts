@@ -45,6 +45,7 @@ import {
   MESSAGE_USER_TOOL_NAME,
   SEND_TO_USER_TOOL_NAME,
   sentMessageFromToolItem,
+  spokenMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
@@ -137,6 +138,15 @@ const CaptainMessageRow = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
   call: Schema.fromJsonString(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown])),
+  sentAt: IsoDateTime,
+});
+const SpokenMessageRow = Schema.Struct({
+  itemId: Schema.String,
+  threadId: ThreadId,
+  projectId: ProjectId,
+  call: Schema.fromJsonString(
+    Schema.Tuple([Schema.NullOr(Schema.String), Schema.NullOr(Schema.String), Schema.Unknown]),
+  ),
   sentAt: IsoDateTime,
 });
 
@@ -743,6 +753,42 @@ const captainMessagesQuery = (
   LIMIT ${CAPTAIN_MESSAGE_LIMIT}
 `;
 
+// How many of the newest spoken replies a search reads. They sit in inline tool items, outside
+// the message indexes, served by the partial spoken-reply index.
+const SPOKEN_MESSAGE_LIMIT = 1000;
+
+/** Spoken replies across searchable threads. Matches the partial spoken-reply index predicate. */
+export const spokenMessagesQuery = (
+  sql: SqlClient.SqlClient,
+  { projectIds, excludedThreadIds }: typeof CaptainMessagesRequest.Encoded,
+) => sql`
+  SELECT
+    item.turn_item_id AS "itemId",
+    item.thread_id AS "threadId",
+    threads.project_id AS "projectId",
+    json_extract(item.payload_json, '$.toolName', '$.status', '$.output') AS call,
+    item.updated_at AS "sentAt"
+  FROM orchestration_v2_projection_turn_items AS item
+  INNER JOIN orchestration_v2_projection_threads AS threads
+    ON threads.thread_id = item.thread_id
+  INNER JOIN projection_projects AS projects
+    ON projects.project_id = threads.project_id
+  LEFT JOIN orchestration_v2_projection_runs AS runs
+    ON runs.run_id = item.run_id
+  WHERE item.type = 'dynamic_tool'
+    AND item.inline_work_output = 1
+    AND item.status NOT IN ('running', 'failed')
+    AND json_valid(item.payload_json)
+    AND instr(json_quote(json_extract(item.payload_json, '$.output')), 'spokenMessage') > 0
+    AND ${searchableThreadCondition(sql, "threads")}
+    AND projects.deleted_at IS NULL
+    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+    AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+    AND runs.status IS NOT 'rolled_back'
+  ORDER BY item.updated_at DESC
+  LIMIT ${SPOKEN_MESSAGE_LIMIT}
+`;
+
 const LatestUserMessageRow = Schema.Struct({
   threadId: ThreadId,
   latestUserMessageAt: Schema.NullOr(IsoDateTime),
@@ -960,6 +1006,12 @@ export const make = Effect.gen(function* () {
     execute: (request) => captainMessagesQuery(sql, request),
   });
 
+  const spokenMessages = SqlSchema.findAll({
+    Request: CaptainMessagesRequest,
+    Result: SpokenMessageRow,
+    execute: (request) => spokenMessagesQuery(sql, request),
+  });
+
   const threadOpens = SqlSchema.findAll({
     Request: Schema.Struct({ threadIds: TokenList }),
     Result: ThreadOpensRow,
@@ -1095,6 +1147,7 @@ export const make = Effect.gen(function* () {
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
         };
         const sent = yield* captainMessages(scope);
+        const spoken = yield* spokenMessages(scope);
         return [
           ...(yield* searchRows({ ...messageSearch, ...scope })),
           ...sent.flatMap((row): ReadonlyArray<typeof SearchRow.Type> => {
@@ -1113,6 +1166,26 @@ export const make = Effect.gen(function* () {
                     messageCreatedAt: row.sentAt,
                   },
                 ];
+          }),
+          ...spoken.flatMap((row): ReadonlyArray<typeof SearchRow.Type> => {
+            const [toolName, status, output] = row.call;
+            const spokenResult = spokenMessageFromToolItem({
+              toolName,
+              status: status ?? undefined,
+              output,
+            });
+            if (spokenResult === undefined || spokenResult.status === "speaking") return [];
+            return [
+              {
+                messageId: MessageId.make(row.itemId),
+                threadId: row.threadId,
+                projectId: row.projectId,
+                source: "assistant",
+                text: spokenResult.text,
+                hasSearchText: 0,
+                messageCreatedAt: row.sentAt,
+              },
+            ];
           }),
         ];
       }),

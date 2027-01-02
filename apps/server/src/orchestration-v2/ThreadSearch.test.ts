@@ -413,6 +413,208 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
+  it.effect("finds spoken replies across searchable threads using the partial spoken index", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:search-spoken");
+      const otherProject = ProjectId.make("project:search-spoken-other");
+      yield* createProject(project);
+      yield* createProject(otherProject);
+
+      const voiceThread = ThreadId.make("thread:spoken-voice");
+      const draftThread = ThreadId.make("thread:spoken-draft");
+      const executeThread = ThreadId.make("thread:spoken-execute");
+      const archivedThread = ThreadId.make("thread:spoken-archived");
+      const rolledBackThread = ThreadId.make("thread:spoken-rolled-back");
+      const rolledBackRunId = RunId.make("run:spoken-rolled-back");
+
+      const spokenItem = (
+        threadId: ThreadId,
+        id: string,
+        toolName: string,
+        text: string,
+        options: {
+          readonly status?: "completed" | "running" | "failed";
+          readonly spokenStatus?: "completed" | "interrupted";
+          readonly heardCount?: number;
+          readonly cutoffCharIndex?: number;
+          readonly isError?: boolean;
+          readonly runId?: RunId | null;
+          readonly minute?: number;
+        } = {},
+      ): OrchestrationV2DomainEvent => ({
+        id: EventId.make(`item:${threadId}:${id}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: at(options.minute ?? 2),
+        payload: {
+          id: TurnItemId.make(id),
+          threadId,
+          runId: options.runId ?? null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: options.status ?? "completed",
+          title: null,
+          startedAt: at(options.minute ?? 2),
+          completedAt: options.status === "running" ? null : at(options.minute ?? 2),
+          updatedAt: at(options.minute ?? 2),
+          type: "dynamic_tool",
+          toolName,
+          input: { text },
+          output:
+            options.status === "running"
+              ? null
+              : options.isError
+                ? {
+                    isError: true,
+                    spokenMessage: {
+                      status: "completed",
+                      text,
+                      heardCount: 1,
+                      totalSentences: 1,
+                      cutoffCharIndex: text.length,
+                    },
+                  }
+                : {
+                    spokenMessage: {
+                      status: options.spokenStatus ?? "completed",
+                      text,
+                      heardCount: options.heardCount ?? 1,
+                      totalSentences: 1,
+                      cutoffCharIndex: options.cutoffCharIndex ?? text.length,
+                    },
+                  },
+        },
+      });
+
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        thread(voiceThread, project),
+        spokenItem(
+          voiceThread,
+          "spoken-voice-ok",
+          "mcp__t3-code__voice_speak",
+          "Deploy zephyr service now.",
+          { minute: 4 },
+        ),
+        spokenItem(
+          voiceThread,
+          "spoken-voice-failed",
+          "mcp__t3-code__voice_speak",
+          "Rejected zephyr failed call.",
+          { status: "failed", minute: 5 },
+        ),
+        spokenItem(
+          voiceThread,
+          "spoken-voice-error",
+          "mcp__t3-code__voice_speak",
+          "Blocked zephyr error output.",
+          { isError: true, minute: 6 },
+        ),
+        spokenItem(
+          voiceThread,
+          "spoken-voice-running",
+          "mcp__t3-code__voice_speak",
+          "Still speaking zephyr live.",
+          { status: "running", minute: 7 },
+        ),
+        thread(draftThread, project),
+        spokenItem(
+          draftThread,
+          "spoken-draft-ok",
+          "t3-code.voice_release_draft",
+          "Released zephyr check complete. Unheard tail.",
+          {
+            spokenStatus: "interrupted",
+            heardCount: 1,
+            cutoffCharIndex: "Released zephyr check complete.".length,
+            minute: 3,
+          },
+        ),
+        thread(executeThread, otherProject),
+        spokenItem(executeThread, "spoken-exec-ok", "execute", "Nested zephyr reply.", {
+          minute: 2,
+        }),
+        thread(archivedThread, project, { archivedAt: at(1) }),
+        spokenItem(archivedThread, "spoken-archived", "t3-code.voice_speak", "Archived zephyr."),
+        thread(rolledBackThread, project),
+        {
+          id: EventId.make("run:spoken-rolled-back"),
+          type: "run.created",
+          threadId: rolledBackThread,
+          occurredAt: at(1),
+          payload: {
+            id: rolledBackRunId,
+            threadId: rolledBackThread,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:rolled-back"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "rolled_back",
+            requestedAt: at(1),
+            startedAt: at(1),
+            completedAt: at(2),
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        spokenItem(
+          rolledBackThread,
+          "spoken-rolled-back",
+          "t3-code.voice_speak",
+          "Rolled back zephyr.",
+          { runId: rolledBackRunId },
+        ),
+      ];
+      yield* Effect.forEach(events, projections.apply, { discard: true });
+
+      const plan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN ${ThreadSearch.spokenMessagesQuery(sql, {
+          projectIds: null,
+          excludedThreadIds: "[]",
+        })}
+      `;
+      assert.isTrue(
+        plan.some((row) => row.detail.includes("fork_projection_turn_items_spoken_reply_idx")),
+        `Expected spokenMessagesQuery to use fork_projection_turn_items_spoken_reply_idx, got: ${plan.map((r) => r.detail).join(" | ")}`,
+      );
+
+      const all = yield* search.search({ query: "zephyr", limit: 20 });
+      assert.deepEqual(
+        all.matches
+          .map((match) => [match.threadId, match.source, match.messageId])
+          .toSorted(([left], [right]) => String(left).localeCompare(String(right))),
+        [
+          [draftThread, "assistant", MessageId.make("spoken-draft-ok")],
+          [executeThread, "assistant", MessageId.make("spoken-exec-ok")],
+          [voiceThread, "assistant", MessageId.make("spoken-voice-ok")],
+        ],
+      );
+      const scoped = yield* search.searchThreads({ query: "zephyr", projectId: project });
+      assert.deepEqual(
+        scoped.matches
+          .map((match) => [match.threadId, match.source])
+          .toSorted(([left], [right]) => String(left).localeCompare(String(right))),
+        [
+          [draftThread, "assistant"],
+          [voiceThread, "assistant"],
+        ],
+      );
+      assert.deepEqual((yield* search.search({ query: "Still speaking zephyr" })).matches, []);
+      assert.deepEqual((yield* search.search({ query: "Rejected zephyr" })).matches, []);
+      assert.deepEqual((yield* search.search({ query: "Blocked zephyr" })).matches, []);
+      assert.deepEqual((yield* search.search({ query: "Rolled back zephyr" })).matches, []);
+    }),
+  );
+
   it.effect("finds an exact phrase at the widest formatting the matcher accepts", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

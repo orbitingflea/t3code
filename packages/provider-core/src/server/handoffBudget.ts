@@ -16,7 +16,7 @@ import {
   hasVoiceTranscripts,
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
-import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import { assistantReplyTextFromTurnItem } from "@t3tools/shared/toolOutput";
 
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
@@ -210,10 +210,7 @@ export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
   let text: string;
-  const sentMessage =
-    item.type === "dynamic_tool" && item.status === "completed"
-      ? sentMessageFromToolItem(item)
-      : undefined;
+  const toolReply = item.type === "dynamic_tool" ? assistantReplyTextFromTurnItem(item) : undefined;
   switch (item.type) {
     case "user_message": {
       const rendered = hasVoiceTranscripts(item.voiceTranscripts)
@@ -241,8 +238,7 @@ export function historicalMessage(
     case "dynamic_tool":
       // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
       text =
-        sentMessage ??
-        `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
+        toolReply ?? `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
       break;
     case "web_search": {
       const refs = new Set([
@@ -279,7 +275,7 @@ export function historicalMessage(
     providerThreadId: item.providerThreadId,
     status: item.status,
     // What the agent told the user is conversation, however it was sent.
-    kind: sentMessage === undefined ? item.type : "assistant_message",
+    kind: toolReply === undefined ? item.type : "assistant_message",
     ...(item.type === "user_message" &&
     (item.createdBy !== "user" || item.scheduledTaskId !== undefined)
       ? { automatedPrompt: true }

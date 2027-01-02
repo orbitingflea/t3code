@@ -9,6 +9,7 @@ import {
   completedVoiceMessageText,
   formatTreeChatNodeText,
 } from "@t3tools/shared/fork/voiceTranscription";
+import { assistantReplyTextFromTurnItem } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -50,16 +51,14 @@ function boundedTurns(
 }
 
 function timelineTurn(item: OrchestrationV2TurnItem): VoiceTranscriptionContextTurn | null {
-  switch (item.type) {
-    case "user_message":
-      return { role: "user", text: completedVoiceMessageText(item) };
-    case "assistant_message":
-      return item.streaming ? null : { role: "assistant", text: item.text };
-    case "proposed_plan":
-      return item.streaming ? null : { role: "assistant", text: item.markdown };
-    default:
-      return null;
+  if (item.type === "user_message") {
+    return { role: "user", text: completedVoiceMessageText(item) };
   }
+  if (item.type === "proposed_plan") {
+    return item.streaming ? null : { role: "assistant", text: item.markdown };
+  }
+  const reply = assistantReplyTextFromTurnItem(item);
+  return reply === undefined ? null : { role: "assistant", text: reply };
 }
 
 const isMessage = (item: OrchestrationV2TurnItem, messageId: MessageId) =>

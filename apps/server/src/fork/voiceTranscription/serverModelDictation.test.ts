@@ -278,3 +278,73 @@ it.effect("keeps private assistant output out of a long conversation's context",
     assert.notInclude(prompts[0], "Raw private notes.");
   }),
 );
+
+it.effect("includes heard spoken replies in chat transcription context", () =>
+  Effect.gen(function* () {
+    const prompts: Array<string> = [];
+    const spokenItem = (
+      toolName: string,
+      output: unknown,
+      status: "completed" | "running" | "failed" = "completed",
+    ) =>
+      ({
+        type: "dynamic_tool",
+        toolName,
+        status,
+        input: { text: "Still speaking live." },
+        output,
+      }) as unknown as OrchestrationV2TurnItem;
+    yield* transcribeServerModelDictation({
+      payload: encodeServerModelDictationRequest(
+        { s16le: pcm16Samples },
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        { threadId },
+      ),
+      projections: makeProjections([
+        userItem("msg-1", "Check the deploy status."),
+        spokenItem("mcp__t3-code__voice_speak", {
+          spokenMessage: {
+            status: "completed",
+            text: "Canary rollout is healthy.",
+            heardCount: 1,
+            totalSentences: 1,
+            cutoffCharIndex: "Canary rollout is healthy.".length,
+          },
+        }),
+        spokenItem("t3-code.voice_release_draft", {
+          spokenMessage: {
+            status: "interrupted",
+            text: "First spoken sentence. Second unheard sentence.",
+            heardCount: 1,
+            totalSentences: 2,
+            cutoffCharIndex: "First spoken sentence.".length,
+            interruptReason: "barge_in",
+          },
+        }),
+        spokenItem("t3-code.voice_speak", {
+          spokenMessage: {
+            status: "interrupted",
+            text: "Unheard interrupted sentence.",
+            heardCount: 0,
+            totalSentences: 1,
+            cutoffCharIndex: 0,
+          },
+        }),
+        spokenItem("t3-code.voice_speak", null, "running"),
+        spokenItem("t3-code.voice_speak", { isError: true }, "failed"),
+      ]),
+      trees: { getTree: () => Effect.die("Tree Chat is not part of this dictation.") },
+      transcriber: {
+        transcribeAudio: (request) => {
+          prompts.push(request.prompt);
+          return Effect.succeed({ status: "completed", transcript: "done" });
+        },
+      },
+    });
+    assert.include(prompts[0], "Canary rollout is healthy.");
+    assert.include(prompts[0], "First spoken sentence.");
+    assert.notInclude(prompts[0], "Second unheard sentence");
+    assert.notInclude(prompts[0], "Unheard interrupted sentence");
+    assert.notInclude(prompts[0], "Still speaking live");
+  }),
+);

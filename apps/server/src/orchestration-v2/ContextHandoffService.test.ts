@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   ContextTransferId,
   EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderThreadId,
@@ -22,8 +23,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
 const layerTest = ContextHandoffService.layer.pipe(
@@ -541,6 +544,171 @@ it.effect("caps the side chat context block without summarizing discarded parent
     });
     assert.include(multiFilePatch, "- File change: src/a.ts, src/b.ts, src/new.ts");
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("includes heard spoken replies in side chat digests and fork merge-back summaries", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+    const parentThreadId = ThreadId.make("thread:spoken-handoff");
+    const runId = RunId.make("run:spoken-handoff");
+    const now = DateTime.makeUnsafe("2026-06-01T00:00:00.000Z");
+
+    const parentThread = clearThread(parentThreadId, null);
+    const parentRun = clearRun(runId, parentThreadId, 1);
+    yield* store.apply({
+      id: EventId.make("ev:spoken-thread"),
+      type: "thread.created",
+      threadId: parentThreadId,
+      occurredAt: now,
+      payload: parentThread,
+    });
+    yield* store.apply({
+      id: EventId.make("ev:spoken-run"),
+      type: "run.created",
+      threadId: parentThreadId,
+      occurredAt: now,
+      payload: parentRun,
+    });
+
+    const makeTool = (
+      id: string,
+      ordinal: number,
+      toolName: string,
+      output: unknown,
+      status: "completed" | "running" | "failed" = "completed",
+    ): Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }> => ({
+      id: TurnItemId.make(id),
+      threadId: parentThreadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status,
+      title: null,
+      startedAt: now,
+      completedAt: status === "running" ? null : now,
+      updatedAt: now,
+      type: "dynamic_tool",
+      toolName,
+      input: { text: "Live spoken input" },
+      output,
+    });
+
+    const completedSpoken = makeTool("item:spoken-ok", 2, "mcp__t3-code__voice_speak", {
+      spokenMessage: {
+        status: "completed",
+        text: "Build is green.",
+        heardCount: 1,
+        totalSentences: 1,
+        cutoffCharIndex: "Build is green.".length,
+      },
+    });
+    const interruptedSpoken = makeTool("item:spoken-cut", 3, "t3-code.voice_release_draft", {
+      spokenMessage: {
+        status: "interrupted",
+        text: "First heard sentence. Second unheard sentence.",
+        heardCount: 1,
+        totalSentences: 2,
+        cutoffCharIndex: "First heard sentence.".length,
+        interruptReason: "barge_in",
+      },
+    });
+    const unheardSpoken = makeTool("item:spoken-unheard", 4, "t3-code.voice_speak", {
+      spokenMessage: {
+        status: "interrupted",
+        text: "Never heard.",
+        heardCount: 0,
+        totalSentences: 1,
+        cutoffCharIndex: 0,
+      },
+    });
+    const failedSpoken = makeTool(
+      "item:spoken-failed",
+      5,
+      "t3-code.voice_speak",
+      { isError: true },
+      "failed",
+    );
+    const runningSpoken = makeTool(
+      "item:spoken-running",
+      6,
+      "t3-code.voice_speak",
+      null,
+      "running",
+    );
+    const ordinaryTool = makeTool("item:ordinary-bash", 7, "bash", { stdout: "ok" });
+
+    const allItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      clearUserItem("ask", parentThreadId, runId, "Did the build pass?", 1),
+      completedSpoken,
+      interruptedSpoken,
+      unheardSpoken,
+      failedSpoken,
+      runningSpoken,
+      ordinaryTool,
+    ];
+    for (const [index, item] of allItems.entries()) {
+      yield* store.apply({
+        id: EventId.make(`ev:spoken-item:${index}`),
+        type: "turn-item.updated",
+        threadId: parentThreadId,
+        occurredAt: now,
+        payload: item,
+      });
+    }
+
+    const digest = yield* ContextHandoffService.readSideChatDigest(
+      store,
+      { thread: parentThread, runs: [parentRun], attempts: [] },
+      [runId],
+    );
+    assert.deepEqual(
+      digest.map((entry) => entry.line),
+      [
+        "- User: Did the build pass?",
+        "- Assistant: Build is green.",
+        "- Assistant: First heard sentence.",
+      ],
+    );
+
+    const mergeBack = yield* service.prepareForkDelta({
+      sourceThreadId: parentThreadId,
+      targetThreadId: ThreadId.make("thread:parent"),
+      targetRunId: RunId.make("run:merge-back-spoken"),
+      transferId: null,
+      fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+      toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+      fromProviderInstanceId: ProviderInstanceId.make("codex"),
+      toProviderInstanceId: ProviderInstanceId.make("codex"),
+      coveredRunOrdinals: { from: 1, to: 1 },
+      deltaItems: allItems,
+      createdAt: now,
+    });
+    assert.include(mergeBack.summaryText, "- Assistant: Build is green.");
+    assert.include(mergeBack.summaryText, "- Assistant: First heard sentence.");
+    assert.notInclude(mergeBack.summaryText, "Second unheard sentence");
+    assert.notInclude(mergeBack.summaryText, "Never heard");
+    assert.deepEqual(
+      mergeBack.history?.messages
+        .filter((message) => message.kind === "assistant_message")
+        .map((message) => message.text),
+      ["Build is green.", "First heard sentence."],
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        layerTest,
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(SqlitePersistence.layerMemory),
+        ),
+      ),
+    ),
+  ),
 );
 
 it.effect("inherited history stops at a missing fork ancestor", () =>

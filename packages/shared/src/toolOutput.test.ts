@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  assistantReplyTextFromTurnItem,
   commandIndicatesFailure,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
@@ -9,6 +10,7 @@ import {
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
   spokenMessageFromToolItem,
+  spokenReplyTextFromToolItem,
   toolOutputImages,
   toolOutputIndicatesFailure,
 } from "./toolOutput.ts";
@@ -120,6 +122,74 @@ describe("compactDynamicToolOutput", () => {
         output: JSON.stringify({ spokenMessage, message: "Interrupted." }),
       }),
     ).toEqual(spokenMessage);
+    expect(
+      spokenReplyTextFromToolItem({
+        toolName: "t3-code.voice_speak",
+        status: "completed",
+        output: wire,
+      }),
+    ).toBe("第一句。");
+    expect(
+      spokenReplyTextFromToolItem({
+        toolName: "t3-code.voice_speak",
+        status: "completed",
+        output: {
+          spokenMessage: {
+            status: "interrupted",
+            text,
+            heardCount: 0,
+            totalSentences: 2,
+            cutoffCharIndex: 0,
+          },
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      spokenReplyTextFromToolItem({
+        toolName: "mcp__t3-code__voice_speak",
+        status: "running",
+        input: { text, afterMessageId: "msg-1" },
+      }),
+    ).toBeUndefined();
+    expect(
+      assistantReplyTextFromTurnItem({
+        type: "assistant_message",
+        text: "Written answer",
+        streaming: false,
+      }),
+    ).toBe("Written answer");
+    expect(
+      assistantReplyTextFromTurnItem({
+        type: "assistant_message",
+        text: "Partial",
+        streaming: true,
+      }),
+    ).toBeUndefined();
+    expect(
+      assistantReplyTextFromTurnItem({
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__voice_speak",
+        status: "completed",
+        output: wire,
+      }),
+    ).toBe("第一句。");
+    expect(
+      assistantReplyTextFromTurnItem({
+        type: "dynamic_tool",
+        toolName: "t3-code.send_to_user",
+        status: "completed",
+        output: { sentMessage: "Sent directly" },
+      }),
+    ).toBe("Sent directly");
+    expect(
+      assistantReplyTextFromTurnItem({
+        type: "dynamic_tool",
+        toolName: "t3-code.send_to_user",
+        status: "running",
+        output: { sentMessage: "Not finished" },
+      }),
+    ).toBeUndefined();
+    expect(assistantReplyTextFromTurnItem({ type: "user_message" })).toBeUndefined();
   });
 
   it("keeps a saved widget's id through the server's compaction and the client's", () => {
