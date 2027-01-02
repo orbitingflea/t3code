@@ -2,6 +2,7 @@ import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import {
@@ -13,6 +14,7 @@ import {
   type ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -114,11 +116,14 @@ export interface ThreadLaunchInitialMessage {
   readonly sender?: OrchestrationV2MessageSender;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?:
-    | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
-    | undefined;
+  readonly context?: OrchestrationMessageContext | undefined;
   /** Ask the first run for a result as data matching this JSON Schema. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>> | undefined;
+}
+
+export interface ThreadLaunchPreparedInitialMessage {
+  readonly context: OrchestrationMessageContext | undefined;
+  readonly accepted: Effect.Effect<void>;
 }
 
 export interface ThreadLaunchInput {
@@ -138,6 +143,10 @@ export interface ThreadLaunchInput {
   readonly chat?: boolean;
   readonly hidden?: boolean;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly prepareInitialMessage?: (resolved: {
+    readonly threadId: ThreadId;
+    readonly messageId: MessageId;
+  }) => Effect.Effect<ThreadLaunchPreparedInitialMessage>;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
   /** Starts a new thread as a captain. */
@@ -471,6 +480,7 @@ const make = Effect.gen(function* () {
   );
   const preparationScope = yield* Scope.make("sequential");
   const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
+  const launchLocks = yield* KeyedLock.make<CommandId>();
   let shuttingDown = false;
   yield* Effect.addFinalizer(() => {
     shuttingDown = true;
@@ -1845,6 +1855,29 @@ const make = Effect.gen(function* () {
                 : { outputSchema: input.initialMessage.outputSchema }),
               ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
             };
+      const withPreparedContext = <T extends { readonly context?: OrchestrationMessageContext }>(
+        message: T,
+        context: OrchestrationMessageContext | undefined,
+      ): Omit<T, "context"> & { readonly context?: OrchestrationMessageContext } => {
+        const { context: _previous, ...rest } = message;
+        return context === undefined ? rest : { ...rest, context };
+      };
+      const preparedForCreate =
+        input.prepareInitialMessage !== undefined &&
+        initialMessage !== undefined &&
+        input.reuseExistingThread !== true &&
+        Option.isNone(launchReceipt)
+          ? yield* input.prepareInitialMessage({
+              threadId: candidateThreadId,
+              messageId: initialMessage.messageId,
+            })
+          : undefined;
+      const createInitialMessage =
+        initialMessage === undefined
+          ? undefined
+          : preparedForCreate === undefined
+            ? initialMessage
+            : withPreparedContext(initialMessage, preparedForCreate.context);
       const claimDispatch =
         input.reuseExistingThread === true
           ? threads.dispatch({
@@ -1882,9 +1915,9 @@ const make = Effect.gen(function* () {
               ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
-              ...(initialMessage === undefined
+              ...(createInitialMessage === undefined
                 ? {}
-                : { initialMessage: { ...initialMessage, workspaceStrategy } }),
+                : { initialMessage: { ...createInitialMessage, workspaceStrategy } }),
             });
       const claimed = yield* claimDispatch.pipe(
         Effect.mapError(
@@ -1901,6 +1934,10 @@ const make = Effect.gen(function* () {
       const claimIncludesMessage = claimed.storedEvents.some(
         (stored) => stored.event.type === "run.created",
       );
+      let onMessageAccepted =
+        preparedForCreate !== undefined && claimIncludesMessage && !claimed.replayed
+          ? preparedForCreate.accepted
+          : undefined;
       // Only a fresh claim carrying the message owns this attempt's attachment copies.
       const verificationError = mapError(
         input,
@@ -1925,9 +1962,20 @@ const make = Effect.gen(function* () {
           const messageCommandId = initialMessageCommandId(input.commandId);
           const messageReceipt = yield* readReceipt(input, messageCommandId);
           messageWasAlreadyAccepted = Option.isSome(messageReceipt);
+          const preparedForDispatch =
+            !messageWasAlreadyAccepted && input.prepareInitialMessage !== undefined
+              ? yield* input.prepareInitialMessage({
+                  threadId,
+                  messageId: initialMessage.messageId,
+                })
+              : undefined;
+          const dispatchInitialMessage =
+            preparedForDispatch === undefined
+              ? initialMessage
+              : withPreparedContext(initialMessage, preparedForDispatch.context);
           accepted = yield* threads
             .dispatch({
-              ...initialMessage,
+              ...dispatchInitialMessage,
               type: "message.dispatch",
               commandId: messageCommandId,
               threadId,
@@ -1949,6 +1997,9 @@ const make = Effect.gen(function* () {
                 : (effect) => effect,
               Effect.mapError(mapError(input, "dispatch-message", threadId)),
             );
+          if (preparedForDispatch !== undefined && !accepted.replayed) {
+            onMessageAccepted = preparedForDispatch.accepted;
+          }
         }
         // A concurrent retry can read no receipt and still replay the dispatch.
         messageWasAlreadyAccepted ||= accepted.replayed === true;
@@ -1973,6 +2024,9 @@ const make = Effect.gen(function* () {
             threadId,
           )("Initial message was accepted without a durable run.");
         }
+      }
+      if (onMessageAccepted !== undefined && !messageWasAlreadyAccepted) {
+        yield* onMessageAccepted;
       }
 
       // Fork preparation before the full projection read; it is only part of the reply.
@@ -2031,7 +2085,11 @@ const make = Effect.gen(function* () {
                 : retryStrategy;
           // The thread's link decides, as it does when preparation is retried: a request
           // that reuses a thread names none.
-          const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
+          const {
+            linkOrigin: _requestLinkOrigin,
+            prepareInitialMessage: _prepareInitialMessage,
+            ...preparation
+          } = input;
           // The accepted run's message says who asked, as it does when preparation is
           // retried: a request that repeats the launch may name someone else.
           const acceptedRun = current?.runs.find((run) => run.id === runId);
@@ -2093,7 +2151,7 @@ const make = Effect.gen(function* () {
     },
     // The message commits a preparing run that only this call schedules, so a
     // caller that goes away must not stop the launch between the two.
-    Effect.uninterruptible,
+    (effect, request) => launchLocks.withLock(request.commandId, Effect.uninterruptible(effect)),
   );
 
   const prepareRun: ThreadLaunchService["Service"]["prepareRun"] = Effect.fn(

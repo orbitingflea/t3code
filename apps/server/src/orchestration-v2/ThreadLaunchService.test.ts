@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
+import { createLiveVoiceContextRecord } from "@t3tools/shared/fork/liveVoicePrompt";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
@@ -8,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1474,6 +1476,140 @@ it.live(
             assert.equal(gitBranch.stdout.trim(), scenario.generatedBranch);
           }).pipe(Effect.provide(fixture.layer));
         }
+      }),
+    ),
+);
+
+it.live(
+  "prepareInitialMessage skips failed pre-creation launches, prepares empty-thread retries, and serializes concurrent launches without threadId",
+  () =>
+    withGitRepo("launch-prepare-initial-message-", ({ repo }) =>
+      Effect.gen(function* () {
+        const fixture = makeLaunchFixture({ workspaceRoot: repo });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const preparedCalls: Array<{
+            readonly threadId: ThreadId;
+            readonly messageId: MessageId;
+          }> = [];
+          const acceptedCalls: Array<{
+            readonly threadId: ThreadId;
+            readonly messageId: MessageId;
+          }> = [];
+          const preparedContext = {
+            version: 1 as const,
+            records: [
+              {
+                ...createLiveVoiceContextRecord(),
+                payload: { replyMode: "spoken" as const },
+              },
+            ],
+          };
+          const prepareInitialMessage: NonNullable<
+            ThreadLaunch.ThreadLaunchInput["prepareInitialMessage"]
+          > = ({ threadId, messageId }) => {
+            preparedCalls.push({ threadId, messageId });
+            return Effect.succeed({
+              context: preparedContext,
+              accepted: Effect.sync(() => {
+                acceptedCalls.push({ threadId, messageId });
+              }),
+            });
+          };
+
+          // 1. Pre-creation validation failure (missing project) must not call prepareInitialMessage.
+          const failedValidation = yield* launches
+            .launch({
+              ...launchInput({
+                command: "launch:prepare:missing-project",
+                message: "hello",
+                workspace: { type: "root" },
+              }),
+              projectId: ProjectId.make("project-does-not-exist"),
+              prepareInitialMessage,
+            })
+            .pipe(Effect.result);
+          assert.equal(failedValidation._tag, "Failure");
+          assert.equal(preparedCalls.length, 0);
+          assert.equal(acceptedCalls.length, 0);
+
+          // 2. Empty thread.create receipt retried with an initial message still prepares and relays it.
+          const emptyLaunch = yield* launches.launch(
+            launchInput({
+              command: "launch:prepare:empty-then-message",
+              workspace: { type: "root" },
+            }),
+          );
+          assert.equal(preparedCalls.length, 0);
+          const messageRetry = yield* launches.launch({
+            ...launchInput({
+              command: "launch:prepare:empty-then-message",
+              message: "first voice message",
+              workspace: { type: "root" },
+            }),
+            prepareInitialMessage,
+          });
+          assert.equal(messageRetry.threadId, emptyLaunch.threadId);
+          assert.equal(messageRetry.resumed, false);
+          assert.equal(preparedCalls.length, 1);
+          assert.equal(preparedCalls[0]?.threadId, emptyLaunch.threadId);
+          assert.deepEqual(acceptedCalls, preparedCalls);
+          assert.deepEqual(messageRetry.projection.messages[0]?.context, preparedContext);
+
+          // Replaying after the initial message was accepted skips preparation and accepted relay.
+          const replayedRetry = yield* launches.launch({
+            ...launchInput({
+              command: "launch:prepare:empty-then-message",
+              message: "first voice message",
+              workspace: { type: "root" },
+            }),
+            prepareInitialMessage,
+          });
+          assert.equal(replayedRetry.threadId, emptyLaunch.threadId);
+          assert.equal(replayedRetry.resumed, true);
+          assert.equal(preparedCalls.length, 1);
+          assert.equal(acceptedCalls.length, 1);
+
+          // 3. Concurrent launches omitting threadId serialize and replay the same threadId cleanly.
+          const enteredFirstPrepare = yield* Deferred.make<void>();
+          const releaseFirstPrepare = yield* Deferred.make<void>();
+          let concurrentPrepareCount = 0;
+          let concurrentAcceptedCount = 0;
+          const concurrentInput: ThreadLaunch.ThreadLaunchInput = {
+            ...launchInput({
+              command: "launch:prepare:concurrent-no-id",
+              message: "hello concurrent",
+              workspace: { type: "root" },
+            }),
+            prepareInitialMessage: ({ threadId, messageId }) =>
+              Effect.gen(function* () {
+                concurrentPrepareCount += 1;
+                yield* Deferred.succeed(enteredFirstPrepare, undefined);
+                yield* Deferred.await(releaseFirstPrepare);
+                return {
+                  context: preparedContext,
+                  accepted: Effect.sync(() => {
+                    concurrentAcceptedCount += 1;
+                    void threadId;
+                    void messageId;
+                  }),
+                };
+              }),
+          };
+          const firstFiber = yield* launches.launch(concurrentInput).pipe(Effect.forkChild);
+          yield* Deferred.await(enteredFirstPrepare);
+          const secondFiber = yield* launches.launch(concurrentInput).pipe(Effect.forkChild);
+          yield* Deferred.succeed(releaseFirstPrepare, undefined);
+          const [firstResult, secondResult] = yield* Effect.all([
+            Fiber.join(firstFiber),
+            Fiber.join(secondFiber),
+          ]);
+          assert.equal(firstResult.threadId, secondResult.threadId);
+          assert.equal(firstResult.resumed, false);
+          assert.equal(secondResult.resumed, true);
+          assert.equal(concurrentPrepareCount, 1);
+          assert.equal(concurrentAcceptedCount, 1);
+        }).pipe(Effect.provide(fixture.layer));
       }),
     ),
 );
