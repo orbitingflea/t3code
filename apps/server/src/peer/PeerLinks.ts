@@ -45,6 +45,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { isDefaultOutboundFetch } from "../outboundHttp.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
@@ -345,8 +346,7 @@ const make = Effect.gen(function* () {
   const buildContext = yield* Effect.context<never>();
   const buildInit = Context.getOrUndefined(buildContext, FetchHttpClient.RequestInit);
   const buildFetch = Context.getOrUndefined(buildContext, FetchHttpClient.Fetch);
-  const customBuildFetch =
-    buildFetch !== undefined && buildFetch !== globalThis.fetch ? buildFetch : undefined;
+  const customBuildFetch = isDefaultOutboundFetch(buildFetch) ? undefined : buildFetch;
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
     Effect.flatMap(Effect.context<never>(), (context) => {
       const callInit = Context.getOrUndefined(context, FetchHttpClient.RequestInit);
@@ -356,7 +356,7 @@ const make = Effect.gen(function* () {
         ...callInit,
         redirect: "manual",
       });
-      if (callFetch !== undefined && callFetch !== globalThis.fetch) return withRedirect;
+      if (!isDefaultOutboundFetch(callFetch)) return withRedirect;
       return Effect.provideService(
         withRedirect,
         FetchHttpClient.Fetch,

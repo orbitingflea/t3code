@@ -22,7 +22,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { loadUndici } from "../outboundHttp.ts";
+import { createOutboundFetch, loadUndici } from "../outboundHttp.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -417,7 +417,10 @@ it.effect("resolves MCP call hostnames through PeerNameLookup", () =>
       expect((yield* probe(a)).caller).toContain("Laptop");
       expect(lookedUp).toContain("box-mcp.tailnet.ts.net");
     }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  ).pipe(
+    Effect.provideService(FetchHttpClient.Fetch, createOutboundFetch()),
+    Effect.provide(NodeHttpServer.layerTest),
+  ),
 );
 
 /** One more link, listed under `label`, to an environment whose only address is `url`. */
