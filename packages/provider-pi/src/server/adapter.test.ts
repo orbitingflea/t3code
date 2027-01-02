@@ -2939,6 +2939,89 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "declines a waiting steer instead of sending it after Stop interrupts the turn",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.setStreaming(true);
+      fake.deferNextLifecycle("prompt");
+      const first = yield* turn
+        .steer("First steer")
+        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+      const firstRequest = yield* fake.takeRequest("prompt");
+      assert.isUndefined(first.pollUnsafe());
+
+      const second = yield* turn
+        .steer("Second steer")
+        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+      assert.equal(
+        fake.requestsOf("prompt").filter((req) => req["message"] === "Second steer").length,
+        0,
+      );
+
+      yield* turn.interrupt();
+      yield* fake.emit({
+        type: "response",
+        command: "prompt",
+        id: firstRequest["id"],
+        success: true,
+        data: { disposition: "queued" },
+      });
+
+      const firstOutcome = yield* Fiber.join(first);
+      assert.equal(firstOutcome._tag, "Success");
+      const secondOutcome = yield* Fiber.join(second);
+      assert.equal(secondOutcome._tag, "Failure");
+      if (secondOutcome._tag === "Failure") {
+        assert.equal(secondOutcome.failure._tag, "ProviderAdapterSteerDeclinedError");
+      }
+      assert.equal(
+        fake.requestsOf("prompt").filter((req) => req["message"] === "Second steer").length,
+        0,
+      );
+    }),
+  );
+
+  piTest(
+    "fails a steer promptly and lets later steers and settlement continue when its prompt response is dropped",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.setStreaming(true);
+      fake.deferNextLifecycle("prompt");
+      const first = yield* turn
+        .steer("First steer")
+        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+      const firstRequest = yield* fake.takeRequest("prompt");
+
+      const second = yield* turn
+        .steer("Second steer")
+        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+
+      yield* fake.emit({
+        type: "t3.dropped_response",
+        id: firstRequest["id"],
+        error: "response is larger than the limit",
+      });
+
+      const firstOutcome = yield* Fiber.join(first);
+      assert.equal(firstOutcome._tag, "Failure");
+      if (firstOutcome._tag === "Failure") {
+        assert.equal(firstOutcome.failure._tag, "ProviderAdapterSteerRunError");
+      }
+
+      const secondRequest = yield* fake.takeRequest("prompt");
+      assert.equal(secondRequest["message"], "Second steer");
+      const secondOutcome = yield* Fiber.join(second);
+      assert.equal(secondOutcome._tag, "Success");
+
+      fake.setStreaming(false);
+      yield* fake.emitAll(pi.agentEnd(), pi.settled());
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  piTest(
     "shows displayable extension custom messages in-turn and late notifications after settlement",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
@@ -4438,6 +4521,51 @@ describe("PiRpc framing", () => {
       const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
       assert.notInstanceOf(error, PiRpcTimeoutError);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "emits t3.dropped_response when an oversized response matches a sent request without a pending waiter",
+    () =>
+      Effect.gen(function* () {
+        const stdout = yield* Queue.unbounded<Uint8Array>();
+        const sent = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            makeFakeChildHandle({
+              stdin: Sink.forEach(() => Deferred.succeed(sent, undefined)),
+              stdout: Stream.fromQueue(stdout),
+            }),
+          ),
+        );
+        const connection = yield* makePiRpcConnection({
+          command: "pi",
+          args: ["--mode", "rpc"],
+          cwd: undefined,
+          env: {},
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+        yield* connection.send({
+          id: "t3-prompt-7",
+          type: "prompt",
+          message: "Steer",
+          streamingBehavior: "steer",
+        });
+        yield* Deferred.await(sent);
+        const push = (text: string) =>
+          Queue.offer(stdout, new TextEncoder().encode(text)).pipe(Effect.asVoid);
+        yield* push(
+          '{"id":"t3-prompt-7","type":"response","command":"prompt","success":false,"error":"',
+        );
+        const chunk = new TextEncoder().encode("x".repeat(8 * 1024 * 1024));
+        for (let i = 0; i < 32; i++) yield* Queue.offer(stdout, chunk);
+        yield* push('"}\n{"type":"after_oversized"}\n');
+
+        const dropped = yield* Queue.take(connection.events);
+        assert.equal(dropped["type"], "t3.dropped_response");
+        assert.equal(dropped["id"], "t3-prompt-7");
+        assert.isString(dropped["error"]);
+        assert.equal((yield* Queue.take(connection.events))["type"], "after_oversized");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 

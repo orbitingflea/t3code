@@ -3256,6 +3256,56 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             return;
           }
+          case "t3.dropped_response": {
+            const responseId = recordString(event, "id");
+            if (responseId === undefined) return;
+            const promptIndex = pendingPromptResponses.findIndex(
+              (pending) => pending.id === responseId,
+            );
+            if (promptIndex < 0) return;
+            const pendingPrompt = pendingPromptResponses.splice(promptIndex, 1)[0]!;
+            if (pendingPromptResponses.length === 0 && pendingPromptResponsesDrained !== null) {
+              yield* Deferred.succeed(pendingPromptResponsesDrained, undefined);
+              pendingPromptResponsesDrained = null;
+            }
+            const responseTurn =
+              pendingPrompt.providerTurnId === turn?.providerTurn.id ? turn : null;
+            const detail =
+              recordString(event, "error") ?? "Pi prompt response was dropped by the transport";
+            const consumedInputIsIdleCandidate =
+              responseTurn !== null &&
+              (responseTurn.settleWhenIdle ||
+                (responseTurn.promptMayBeCommandOnly && !responseTurn.sawAgentActivity)) &&
+              !pendingPromptResponses.some(
+                (pending) => pending.providerTurnId === responseTurn.providerTurn.id,
+              );
+            if (pendingPrompt.kind === "steer") {
+              const failedViaAck =
+                pendingPrompt.steerAck !== undefined
+                  ? yield* Deferred.fail(pendingPrompt.steerAck.deferred, protocolError(detail))
+                  : false;
+              if (!failedViaAck && pendingPrompt.steer !== undefined && responseTurn !== null)
+                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "cancelled");
+              if (consumedInputIsIdleCandidate && responseTurn !== null)
+                yield* scheduleSettleProbe(responseTurn, responseTurn.settleWhenIdle);
+              return;
+            }
+            if (responseTurn !== null) {
+              const failure = makeProviderFailure({
+                message: `Pi RPC prompt failed: ${detail}.`,
+                class: "provider_error",
+              });
+              if (responseTurn.adoptedWake) {
+                responseTurn.rejectedPromptFailure = failure;
+                responseTurn.settleWhenIdle = true;
+                yield* scheduleSettleProbe(responseTurn, true);
+              } else {
+                responseTurn.failure = failure;
+                if (state !== null) yield* finalizeTurn(state);
+              }
+            }
+            return;
+          }
           case "t3.ui_request_expired": {
             const requestId = recordString(event, "requestId");
             if (requestId === undefined) return;
@@ -4824,12 +4874,30 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (turn === null || turn.providerTurn.id !== steerInput.providerTurnId) {
               return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
             }
+            const declineInterruptedSteer = () =>
+              new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: PI_PROVIDER,
+                providerThreadId: steerInput.providerThread.id,
+                providerTurnId: steerInput.providerTurnId,
+              });
+            if (turn.interrupted || stopRequested) {
+              return yield* declineInterruptedSteer();
+            }
             const compactCommand = parsePiCompactCommand(steerInput.message.text);
             // Serialize steers and await Pi's prompt response outside sessionEventPermit so
             // extension dialogs never deadlock and a rejected steer declines before the next sends.
             // /compact uses its RPC, which aborts the agent first.
             yield* steerSendPermit.withPermits(1)(
               Effect.gen(function* () {
+                if (closed) {
+                  return yield* protocolError("Pi session is closed");
+                }
+                if (threadState?.activeTurn !== turn) {
+                  return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
+                }
+                if (turn.interrupted || stopRequested) {
+                  return yield* declineInterruptedSteer();
+                }
                 const payload =
                   compactCommand === null
                     ? yield* resolvePromptPayload(
@@ -4857,6 +4925,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       return yield* protocolError(
                         `Pi turn ${steerInput.providerTurnId} is not active`,
                       );
+                    }
+                    if (turn.interrupted || stopRequested) {
+                      return yield* declineInterruptedSteer();
                     }
                     if (compactCommand !== null) {
                       turn.manualCompactInFlight = true;
