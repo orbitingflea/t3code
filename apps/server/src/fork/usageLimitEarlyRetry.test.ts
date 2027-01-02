@@ -1246,6 +1246,6 @@ it("does not restart timed early retries after a refill retry is refused with th
     earlyLimitRecoveryCommand(thread, true, DateTime.toEpochMillis(failedAt) + 2 * 60_000),
   );
   const atReset = earlyLimitRecoveryCommand(thread, true, Date.parse(resetAt));
-  assert.strictEqual(atReset?.type, "message.dispatch");
+  assert(atReset?.type === "message.dispatch");
   assert.include(atReset.messageId, "limit-resume:thread:");
 });
