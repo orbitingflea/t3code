@@ -44,12 +44,15 @@ export function windowTimelineEnvironmentId(view: Window): EnvironmentId | null 
 interface DisplayedRegion {
   readonly band: Band;
   readonly occluders: ReadonlyArray<Band>;
-  readonly probeClientRects: (rects: DOMRectList, band: Band) => void;
+  readonly probeRect: (rect: Band, band: Band) => void;
+  readonly probeRects: (rects: Iterable<Band>, band: Band) => void;
 }
 
 const PROBE_X = [0.2, 0.5, 0.8] as const;
 const PROBE_Y = [0.1, 0.3, 0.5, 0.7, 0.9] as const;
-const LINE_PROBE_STEP_PX = 16;
+const PROBE_CELL_X = 48;
+const PROBE_CELL_Y = 16;
+const SINGLE_LINE_MAX_HEIGHT = 22;
 
 function sampleAxis(start: number, end: number, fractions: ReadonlyArray<number>): number[] {
   const span = end - start;
@@ -129,11 +132,16 @@ function displayedRegion(scrollNode: HTMLElement): DisplayedRegion | null {
     if (hit === null || scrollNode.contains(hit)) return null;
     return recordCover(hit, x, y);
   };
-  for (const x of sampleAxis(left, right, PROBE_X)) {
-    for (const y of sampleAxis(top, bottom, PROBE_Y)) {
+  const xs = sampleAxis(left, right, PROBE_X);
+  const ys = sampleAxis(top, bottom, PROBE_Y);
+  for (let xi = 0; xi < xs.length; xi += 1) {
+    const x = xs[xi]!;
+    const interiorX = xi > 0 && xi < xs.length - 1;
+    for (let yi = 0; yi < ys.length; yi += 1) {
+      const y = ys[yi]!;
       const hit = doc.elementFromPoint(x, y);
       if (scrollNode.contains(hit)) {
-        uncoveredCount += 1;
+        if (interiorX && yi > 0 && yi < ys.length - 1) uncoveredCount += 1;
       } else if (hit !== null) {
         recordCover(hit, x, y);
       }
@@ -176,43 +184,52 @@ function displayedRegion(scrollNode: HTMLElement): DisplayedRegion | null {
 
   const band = currentBand();
   const activeOccluders = occluders.filter((occ) => overlaps(occ, band));
-  const probeClientRects = (rects: DOMRectList, clipBand: Band) => {
-    for (const raw of rects) {
-      if (raw.width <= 0 || raw.height <= 0 || !overlaps(raw, clipBand)) continue;
-      const lineTop = Math.max(raw.top, clipBand.top);
-      const lineBottom = Math.min(raw.bottom, clipBand.bottom);
-      const lineLeft = Math.max(raw.left, clipBand.left);
-      const lineRight = Math.min(raw.right, clipBand.right);
-      if (lineRight - lineLeft <= 1 || lineBottom - lineTop <= 1) continue;
-      const y = (lineTop + lineBottom) / 2;
-      let intervals: Array<readonly [number, number]> = [[lineLeft, lineRight]];
-      for (const occ of activeOccluders) {
-        if (occ.bottom > y && occ.top < y) {
-          intervals = subtractHorizontal(intervals, occ.left, occ.right);
-        }
+  const probedCells = new Set<number>();
+  const probeRect = (raw: Band, clipBand: Band) => {
+    if (raw.right <= raw.left || raw.bottom <= raw.top || !overlaps(raw, clipBand)) return;
+    const lineTop = Math.max(raw.top, clipBand.top);
+    const lineBottom = Math.min(raw.bottom, clipBand.bottom);
+    const lineLeft = Math.max(raw.left, clipBand.left);
+    const lineRight = Math.min(raw.right, clipBand.right);
+    if (lineRight - lineLeft <= 1 || lineBottom - lineTop <= 1) return;
+    const y = (lineTop + lineBottom) / 2;
+    let intervals: Array<readonly [number, number]> = [[lineLeft, lineRight]];
+    for (const occ of activeOccluders) {
+      if (occ.bottom > y && occ.top < y) {
+        intervals = subtractHorizontal(intervals, occ.left, occ.right);
       }
-      for (const [segLeft, segRight] of intervals) {
-        if (segRight - segLeft <= 1) continue;
-        const maxX = segRight - 1;
-        let x = Math.min(segLeft + 1, maxX);
-        while (x <= maxX) {
-          const hitOcc = probePoint(x, y);
-          if (hitOcc !== null) {
-            if (overlaps(hitOcc, band) && !activeOccluders.includes(hitOcc)) {
-              activeOccluders.push(hitOcc);
-            }
-            if (hitOcc.right > x) {
-              x = hitOcc.right + 1;
-              continue;
-            }
-          }
-          if (x === maxX) break;
-          x = Math.min(x + LINE_PROBE_STEP_PX, maxX);
+    }
+    const row = Math.floor(y / PROBE_CELL_Y);
+    for (const [segLeft, segRight] of intervals) {
+      if (segRight - segLeft <= 1) continue;
+      const firstCol = Math.floor(segLeft / PROBE_CELL_X);
+      const lastCol = Math.floor(segRight / PROBE_CELL_X);
+      for (let col = firstCol; col <= lastCol; col += 1) {
+        const key = row * 4096 + col;
+        if (probedCells.has(key)) continue;
+        const x = Math.min(
+          Math.max(col * PROBE_CELL_X + PROBE_CELL_X / 2, segLeft + 1),
+          segRight - 1,
+        );
+        if (
+          activeOccluders.some(
+            (occ) => occ.bottom > y && occ.top < y && occ.left <= x && occ.right >= x,
+          )
+        ) {
+          continue;
+        }
+        probedCells.add(key);
+        const hitOcc = probePoint(x, y);
+        if (hitOcc !== null && overlaps(hitOcc, band) && !activeOccluders.includes(hitOcc)) {
+          activeOccluders.push(hitOcc);
         }
       }
     }
   };
-  return { band, occluders: activeOccluders, probeClientRects };
+  const probeRects = (rects: Iterable<Band>, clipBand: Band) => {
+    for (const raw of rects) probeRect(raw, clipBand);
+  };
+  return { band, occluders: activeOccluders, probeRect, probeRects };
 }
 
 const overlaps = (a: Band, b: Band) =>
@@ -322,16 +339,24 @@ function textInBand(
     collectHorizontal(mid, to, intervals, spans);
   };
 
+  const clippedVertically = rect.top < band.top || rect.bottom > band.bottom;
   const start = rect.top < band.top ? firstBelow(band.top, 0) : 0;
   const end = rect.bottom > band.bottom ? firstBelow(band.bottom, start) : text.length;
   if (start >= end) return null;
 
-  range.setStart(node, start);
-  range.setEnd(node, end);
-  const clippedRect = range.getBoundingClientRect();
-  if (clippedRect.width === 0 || !overlaps(clippedRect, band)) return null;
+  let clippedRect = rect;
+  if (clippedVertically) {
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    clippedRect = range.getBoundingClientRect();
+    if (clippedRect.width === 0 || !overlaps(clippedRect, band)) return null;
+  }
 
-  region.probeClientRects(range.getClientRects(), band);
+  if (clippedRect.height <= SINGLE_LINE_MAX_HEIGHT && !text.slice(start, end).includes("\n")) {
+    region.probeRect(clippedRect, band);
+  } else {
+    region.probeRects(range.getClientRects(), band);
+  }
   const lineOccluders = region.occluders.filter((occ) => overlaps(clippedRect, occ));
   if (
     clippedRect.left >= band.left &&
