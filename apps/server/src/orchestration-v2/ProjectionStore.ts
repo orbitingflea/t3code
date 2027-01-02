@@ -577,12 +577,27 @@ function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
     }
     case "dynamic_tool": {
       const { output: _output, ...tool } = item;
-      // A sent message is the agent's own words, all that a captain's user sees of it.
+      // A sent or spoken message is the agent's own words, which handoff summaries keep.
       const sentMessage = sentMessageFromToolItem(item);
+      const spokenMessage =
+        item.status === "completed" ? spokenMessageFromToolItem(item) : undefined;
+      const heardSpokenMessage =
+        spokenMessage !== undefined &&
+        spokenMessage.status !== "speaking" &&
+        spokenMessage.heardCount > 0
+          ? spokenMessage
+          : undefined;
       return {
         ...tool,
         input: null,
-        ...(sentMessage === undefined ? {} : { output: { sentMessage } }),
+        ...(sentMessage === undefined && heardSpokenMessage === undefined
+          ? {}
+          : {
+              output: {
+                ...(sentMessage === undefined ? {} : { sentMessage }),
+                ...(heardSpokenMessage === undefined ? {} : { spokenMessage: heardSpokenMessage }),
+              },
+            }),
       };
     }
     case "web_search":
@@ -888,6 +903,8 @@ export interface ProjectionTimelinePageOptions {
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
   readonly view?: "messages" | "session_messages" | "trace" | "activity";
+  /** In `"messages"` view, also include completed `dynamic_tool` rows marked `inline_work_output = 1`. */
+  readonly includeInlineDynamicTools?: boolean | undefined;
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {
@@ -1360,6 +1377,8 @@ export interface ProjectionStoreV2Shape {
     input: {
       readonly runIds: ReadonlyArray<RunId | null>;
       readonly types: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+      /** When true, `dynamic_tool` rows match only when completed with `inline_work_output = 1`. */
+      readonly inlineDynamicToolsOnly?: boolean | undefined;
       readonly limit: number;
       readonly before?: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
     },
@@ -9700,6 +9719,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread_id = ${threadId}
             AND inline_work_output >= 0
             AND type IN (SELECT value FROM json_each(${encodeIdList(input.types)}))
+            ${
+              input.inlineDynamicToolsOnly
+                ? sql`AND (type <> 'dynamic_tool' OR (status = 'completed' AND inline_work_output = 1))`
+                : sql``
+            }
             AND ${runIdsMatchOnIndex(input.runIds)}
             ${input.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${input.before.ordinal}, ${input.before.id})`}
             ${
@@ -13778,15 +13802,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ? allItems
         : trace
           ? sql`${allItems} AND type NOT IN ('reasoning', 'checkpoint', 'todo_list')`
-          : options.runId === undefined
+          : options.includeInlineDynamicTools
             ? sql`FROM orchestration_v2_projection_turn_items
-                INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
-                WHERE thread_id = ${threadId} ${visible}
+                INDEXED BY ${
+                  options.runId === undefined
+                    ? sql.literal("orchestration_v2_projection_turn_items_window_ordinal_idx")
+                    : sql.literal("orchestration_v2_projection_turn_items_fold_run_idx")
+                }
+                WHERE thread_id = ${threadId} ${runFilter} AND inline_work_output >= 0 ${visible}
+                  AND (
+                    type IN ('user_message', 'assistant_message', 'proposed_plan')
+                    OR (type = 'dynamic_tool' AND status = 'completed' AND inline_work_output = 1)
+                  )`
+            : options.runId === undefined
+              ? sql`FROM orchestration_v2_projection_turn_items
+                  INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                  WHERE thread_id = ${threadId} ${visible}
+                    AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                    AND type IN ('user_message', 'assistant_message', 'proposed_plan')`
+              : sql`${allItems}
                   AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
-                  AND type IN ('user_message', 'assistant_message', 'proposed_plan')`
-            : sql`${allItems}
-                AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
-                AND type IN ('user_message', 'assistant_message', 'proposed_plan')`;
+                  AND type IN ('user_message', 'assistant_message', 'proposed_plan')`;
 
       // The cursor is a visible position. Find its key from the nearer end, skipping the
       // lookup entirely for the first page in either direction.
@@ -13919,6 +13955,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 options.runId === undefined
                   ? index.visible
                   : index.visible.filter((row) => row.item.runId === options.runId);
+              const sourceThreadIds = [...new Set(scopedVisible.map((row) => row.sourceThreadId))];
+              const inlineToolKeys =
+                options.itemId === undefined &&
+                options.view !== "activity" &&
+                options.view !== "trace" &&
+                options.includeInlineDynamicTools &&
+                sourceThreadIds.length > 0
+                  ? new Set(
+                      (yield* sql<{ readonly thread_id: string; readonly turn_item_id: string }>`
+                        SELECT thread_id, turn_item_id
+                        FROM orchestration_v2_projection_turn_items
+                          INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+                        WHERE thread_id IN ${sql.in(sourceThreadIds)}
+                          AND inline_work_output >= 0
+                          AND type = 'dynamic_tool'
+                          AND status = 'completed'
+                          AND inline_work_output = 1
+                      `).map((row) => `${row.thread_id}:${row.turn_item_id}`),
+                    )
+                  : undefined;
               const inView = scopedVisible
                 .map((row, position) => ({ ...row, position }))
                 .filter((row) =>
@@ -13928,7 +13984,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         ? !["reasoning", "checkpoint", "todo_list"].includes(row.item.type)
                         : ["user_message", "assistant_message", "proposed_plan"].includes(
                             row.item.type,
-                          ))
+                          ) ||
+                          (inlineToolKeys?.has(`${row.sourceThreadId}:${row.sourceItemId}`) ??
+                            false))
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(
