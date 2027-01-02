@@ -125,6 +125,8 @@ import {
   applyLaunchHookClaudeEnvironment,
   applyLaunchHookCommand,
   claudeHostEnvironment,
+  readLaunchHookHostConfigDir,
+  readLaunchHookHostConfigDirByNativeId,
 } from "../../fork/launchHook/launchHook.ts";
 import { SPOKEN_CALL_DIRECT_TOOLS } from "@t3tools/provider-core/server/fork/directTools";
 import { CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS } from "../../fork/treeChat/TreeChatMcpAccess.ts";
@@ -7545,6 +7547,7 @@ export interface ClaudeAdapterOptions {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
   readonly attachmentsDir: string;
+  readonly stateDir?: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly random: SecureRandom.SecureRandom["Service"];
@@ -7595,6 +7598,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       encodeClaudeJson([program, options.cwd, name, options.mcpServers?.[name]]),
     );
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const stateDir = adapterOptions.stateDir ?? Option.getOrUndefined(serverConfig)?.stateDir;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
@@ -8066,13 +8071,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
       if (nativeThreadId == null) return [];
       const launchHookSession = yield* LaunchHookSessionContext;
-      const recorded = new Set(
-        yield* recordedSteers(
-          cwd,
-          nativeThreadId,
-          claudeHostEnvironment(adapterOptions.environment, launchHookSession),
-        ),
-      );
+      let environment = claudeHostEnvironment(adapterOptions.environment, launchHookSession);
+      if (launchHookSession === undefined && stateDir !== undefined) {
+        const hostConfigDir =
+          (providerThread.providerSessionId != null
+            ? yield* readLaunchHookHostConfigDir({
+                stateDir,
+                provider: "claude",
+                providerSessionId: String(providerThread.providerSessionId),
+              }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
+            : undefined) ??
+          (yield* readLaunchHookHostConfigDirByNativeId({
+            stateDir,
+            provider: "claude",
+            nativeSessionId: nativeThreadId,
+          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)));
+        if (hostConfigDir !== undefined) {
+          environment = { ...environment, CLAUDE_CONFIG_DIR: hostConfigDir };
+        }
+      }
+      const recorded = new Set(yield* recordedSteers(cwd, nativeThreadId, environment));
       return steers.flatMap((steer) =>
         recorded.has(claudeSteerUuid(steer)) ? [steer.messageId] : [],
       );
@@ -21343,6 +21361,7 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       settings: { ...config, enabled, binaryPath },
       environment: { ...claudeEnvironment, [AGENT_BASE_DIR_ENV]: serverConfig.baseDir },
       attachmentsDir: serverConfig.attachmentsDir,
+      stateDir: serverConfig.stateDir,
       fileSystem,
       path,
       random,

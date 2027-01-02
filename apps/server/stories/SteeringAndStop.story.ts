@@ -97,6 +97,37 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect(
+    "awaits background command notices from a provider that reports only launch-notice reads",
+    () => {
+      const noticeReads = Story.make({
+        name: "command-notice-reads",
+        providers: { codex: { driver: "codex", reportsLaunchNoticeReads: true } },
+      });
+      return noticeReads(
+        Story.runningTurn(caller, "coordinate"),
+        Story.when(
+          Thread.queue(caller, "command completed", {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "command" },
+              outcome: "completed",
+              summary: "Background command completed",
+            },
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: caller, text: "command completed" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(caller)),
+        // Unread background command notice is requeued and sent as the next turn.
+        Story.turnStarts(caller, "command completed"),
+        Story.emit(Provider.turnCompleted(caller)),
+        Story.runs(caller, ["completed", "completed"]),
+      );
+    },
+  );
+
   it.effect("sends a launch notice the provider refused as the next turn, once", () =>
     receipts(
       Story.runningTurn(caller, "coordinate"),

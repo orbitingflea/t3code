@@ -124,6 +124,7 @@ import {
 import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeSkills.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
+import { persistLaunchHookHostConfigDir } from "../../fork/launchHook/launchHook.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
@@ -206,6 +207,7 @@ const wakeResult = F.result({ result: WAKE_ASSISTANT_TEXT, origin: { kind: "task
 interface ClaudeHarnessOptions {
   readonly settings?: ClaudeSettings;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly stateDir?: string;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly routeModelCatalog?: ClaudeAdapter.ClaudeAdapterOptions["routeModelCatalog"];
   readonly onSessionInit?: ClaudeAdapter.ClaudeAdapterOptions["onSessionInit"];
@@ -279,6 +281,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     settings: options.settings ?? DEFAULT_CLAUDE_SETTINGS,
     environment: options.environment ?? {},
     attachmentsDir,
+    ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
     fileSystem,
     path,
     random,
@@ -5146,6 +5149,71 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         );
         assert.equal(statuses.get(recorded), atBoundary ? "completed" : "cancelled");
         assert.equal(statuses.get(queued), "cancelled");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "readSteers finds persisted launch-hook transcripts after restart when no hook session is open",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const defaultHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-default-" });
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-state-" });
+        const hookEnv = yield* savedClaudeHome(NATIVE_SESSION);
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: defaultHome },
+          stateDir,
+        });
+        const turn = yield* h.startTurn("Review the change");
+        const recorded = MessageId.make("recorded-hook");
+        const queued = MessageId.make("queued-hook");
+        yield* h.steerTurn(turn, "Include the tests", { messageId: recorded });
+        yield* h.steerTurn(turn, "Check the docs", { messageId: queued });
+
+        const receipt = encodeJsonString({
+          type: "queue-operation",
+          operation: "remove",
+          commandUuid: h.claude.promptUuid(1),
+          deliveryId: "delivery-hook-1",
+          reason: "absorbed_mid_turn",
+        });
+        yield* fs.writeFileString(
+          NodePath.join(
+            hookEnv.CLAUDE_CONFIG_DIR,
+            "projects",
+            "-workspace",
+            `${NATIVE_SESSION}.jsonl`,
+          ),
+          `${receipt}\n`,
+        );
+
+        yield* persistLaunchHookHostConfigDir({
+          stateDir,
+          provider: "claude",
+          providerSessionId: String(h.providerThread.providerSessionId),
+          hostConfigDir: hookEnv.CLAUDE_CONFIG_DIR,
+          nativeSessionId: NATIVE_SESSION,
+        });
+
+        const providerTurnId = h.lastProviderTurn().id;
+        // Lookup by persisted providerSessionId without LaunchHookSessionContext
+        assert.deepEqual(
+          yield* h.adapter.readSteers!({
+            cwd: null,
+            providerThread: h.providerThread,
+            steers: [recorded, queued].map((messageId) => ({ providerTurnId, messageId })),
+          }),
+          [recorded],
+        );
+        // Lookup fallback by nativeSessionId when providerSessionId is absent
+        assert.deepEqual(
+          yield* h.adapter.readSteers!({
+            cwd: null,
+            providerThread: { ...h.providerThread, providerSessionId: null },
+            steers: [recorded, queued].map((messageId) => ({ providerTurnId, messageId })),
+          }),
+          [recorded],
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

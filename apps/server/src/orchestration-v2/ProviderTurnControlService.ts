@@ -54,7 +54,7 @@ import {
   withCaptainNote,
   withUntoldMoves,
 } from "./captain.ts";
-import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
+import { isRequeuedNotice, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { isProviderCommand } from "./runOutput.ts";
@@ -519,7 +519,7 @@ export const layer: Layer.Layer<
         });
       }
       const message = withMessageReferences(deliveryMessage, loaded.session.value, false);
-      const requeuedIfUnread = isLaunchCompletion(deliveryMessage);
+      const requeuedIfUnread = isRequeuedNotice(deliveryMessage);
       const appContext = yield* McpAppModelContext.forProvider(mcpAppModelContext, input.threadId);
       const projected = projectComposerContextForProvider({
         text: message.text,
