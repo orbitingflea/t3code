@@ -957,6 +957,34 @@ describe("buildThreadFeed", () => {
     expect(
       textsFor(voiceContext({ replyMode: "text", duplex: { track: "fast" } }), "Quick update"),
     ).toEqual(["Quick update"]);
+
+    const runnerRun = RunId.make("run-runner-create");
+    const typedPrompt: OrchestrationV2TurnItem = {
+      ...userMessage("2026-06-20T00:00:01.000Z"),
+      runId: runnerRun,
+    };
+    const runnerCreate: OrchestrationV2TurnItem = {
+      ...base("item-runner-create", "2026-06-20T00:00:02.000Z", 1),
+      runId: runnerRun,
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__runner_create",
+      input: { name: "docs" },
+      output: { message: "End the turn with only `[SILENT]`." },
+    };
+    const silentEnd: OrchestrationV2TurnItem = {
+      ...assistantMessage(),
+      ...base("item-runner-silent", "2026-06-20T00:00:03.000Z", 2),
+      runId: runnerRun,
+      text: "[SILENT]",
+    };
+    const afterCreate = buildThreadFeed([
+      projected(typedPrompt, 0),
+      projected(runnerCreate, 1),
+      projected(silentEnd, 2),
+    ]).flatMap((entry) =>
+      entry.type === "message" && entry.message.role === "assistant" ? [entry.message.text] : [],
+    );
+    expect(afterCreate).toEqual([]);
   });
 
   it("hides plain assistant replies on tool-only voice duplex segments while keeping typed steers in the same run visible", () => {

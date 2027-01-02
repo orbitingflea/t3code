@@ -1,4 +1,7 @@
-import type { LogicalSpeakingPolicy } from "@t3tools/contracts/fork/logicalSession";
+import {
+  type LogicalSpeakingPolicy,
+  RUNNER_CREATE_TOOL_NAME,
+} from "@t3tools/contracts/fork/logicalSession";
 import { VOICE_SHARE_NOTES_TOOL_NAME } from "@t3tools/contracts/fork/voiceDuplex";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
@@ -12,6 +15,7 @@ import {
 } from "@t3tools/shared/fork/liveVoicePrompt";
 import { speakingPolicyOfContext } from "@t3tools/shared/fork/logicalTurnPrompt";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 
@@ -30,7 +34,7 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
 
 interface RunReplyVisibility {
   readonly policy: LogicalSpeakingPolicy;
-  readonly spokenCall: boolean;
+  readonly allowsSilent: boolean;
 }
 
 function isSilentAssistantReply(
@@ -53,25 +57,38 @@ export function toolOnlyHiddenItemIds(
     if (item.runId === null) continue;
     if (item.type === "user_message") {
       if (item.steerDropped === true || item.status === "pending") continue;
+      const policy = speakingPolicyOfContext(item.context);
       const liveVoice = extractLiveVoiceContext(item.context);
       visibilityByRun.set(item.runId, {
-        policy: speakingPolicyOfContext(item.context),
-        spokenCall:
-          liveVoice !== null && liveVoice.surface !== "typed" && liveVoice.replyMode === "spoken",
+        policy,
+        allowsSilent:
+          policy !== "direct" ||
+          (liveVoice !== null && liveVoice.surface !== "typed" && liveVoice.replyMode === "spoken"),
       });
     } else if (item.type === "notification") {
       if (item.steerDropped === true || item.status === "pending") continue;
+      const policy = item.speakingPolicy ?? "direct";
       const previous = visibilityByRun.get(item.runId);
       visibilityByRun.set(item.runId, {
-        policy: item.speakingPolicy ?? "direct",
-        spokenCall: previous?.spokenCall === true,
+        policy,
+        allowsSilent: policy !== "direct" || previous?.allowsSilent === true,
+      });
+    } else if (
+      item.type === "dynamic_tool" &&
+      item.status === "completed" &&
+      resolveT3McpToolId(item.toolName) === RUNNER_CREATE_TOOL_NAME &&
+      !compactDynamicToolOutput(item.output)?.isError
+    ) {
+      const previous = visibilityByRun.get(item.runId);
+      visibilityByRun.set(item.runId, {
+        policy: previous?.policy ?? "direct",
+        allowsSilent: true,
       });
     } else if (item.type === "assistant_message" && !item.attachments?.length) {
       const visibility = visibilityByRun.get(item.runId);
       if (
         visibility?.policy === "tool_only" ||
-        ((visibility?.policy === "prefix_speak_silent" || visibility?.spokenCall === true) &&
-          isSilentAssistantReply(item))
+        (visibility?.allowsSilent === true && isSilentAssistantReply(item))
       ) {
         hiddenIds.add(item.id);
       }
