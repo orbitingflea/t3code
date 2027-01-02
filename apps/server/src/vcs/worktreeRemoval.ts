@@ -11,6 +11,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
+import { IN_PROCESS_INDEX_MAX_BYTES, inspectIndex } from "./gitIndexStat.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
@@ -330,18 +331,26 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   // A registered worktree of this repository: its `.git` file names an admin
   // directory under the common `worktrees/`, whose `gitdir` points back.
   const notAWorktree = refuse(`'${worktreePath}' is not a working tree`);
-  const adminDir = path.resolve(
-    worktreePath,
-    (yield* gitOutput(worktreePath, ["rev-parse", "--absolute-git-dir"]).pipe(
-      Effect.mapError(() => notAWorktree),
-    )).replace(/\n$/, ""),
-  );
+  const revParseDirs = (yield* gitOutput(worktreePath, [
+    "rev-parse",
+    "--absolute-git-dir",
+    "--git-common-dir",
+  ]).pipe(Effect.mapError(() => notAWorktree)))
+    .replace(/\n$/, "")
+    .split("\n");
+  const [rawAdminDir, rawCommonDir] =
+    revParseDirs.length === 2 && revParseDirs[0] !== "" && revParseDirs[1] !== ""
+      ? [revParseDirs[0]!, revParseDirs[1]!]
+      : [
+          (yield* gitOutput(worktreePath, ["rev-parse", "--absolute-git-dir"]).pipe(
+            Effect.mapError(() => notAWorktree),
+          )).replace(/\n$/, ""),
+          (yield* gitOutput(worktreePath, ["rev-parse", "--git-common-dir"])).replace(/\n$/, ""),
+        ];
+  const adminDir = path.resolve(worktreePath, rawAdminDir);
   // `safe.bareRepository=explicit` refuses to discover a bare repository from its own folder,
   // so the common directory comes from the worktree, and `cwd` only has to be or discover it.
-  const commonDir = path.resolve(
-    worktreePath,
-    (yield* gitOutput(worktreePath, ["rev-parse", "--git-common-dir"])).replace(/\n$/, ""),
-  );
+  const commonDir = path.resolve(worktreePath, rawCommonDir);
   if (!(yield* samePath(input.cwd, commonDir))) {
     const cwdCommonDir = path.resolve(
       input.cwd,
@@ -404,11 +413,22 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     const present = (target: string) =>
       fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
     if (yield* present(path.join(adminDir, "modules"))) return yield* submodules;
-    const index = yield* gitOutput(worktreePath, ["ls-files", "--stage", "-z"], boundEnv);
-    for (const entry of index.split("\0")) {
-      if (!entry.startsWith("160000 ")) continue;
-      const submodule = entry.slice(entry.indexOf("\t") + 1);
-      if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
+    const indexPath = path.join(adminDir, "index");
+    const indexMetadata = yield* fileSystem.lstat(indexPath).pipe(
+      Effect.flatMap((info) =>
+        info.type === "File" && info.size <= IN_PROCESS_INDEX_MAX_BYTES
+          ? fileSystem.readFile(indexPath).pipe(Effect.map(inspectIndex))
+          : Effect.succeed(null),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    if (indexMetadata === null || indexMetadata.hasGitlinks) {
+      const index = yield* gitOutput(worktreePath, ["ls-files", "--stage", "-z"], boundEnv);
+      for (const entry of index.split("\0")) {
+        if (!entry.startsWith("160000 ")) continue;
+        const submodule = entry.slice(entry.indexOf("\t") + 1);
+        if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
+      }
     }
     const status = yield* input.execute({
       operation: input.operation,
