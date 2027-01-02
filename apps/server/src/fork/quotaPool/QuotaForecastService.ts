@@ -248,9 +248,11 @@ const makeInternal = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const nowSeconds = nowMs / 1000;
     const poolSources = yield* readEnabledPoolSources(input.skipSourceIds);
-    if (poolSources.length === 0) return { now: nowSeconds, sources: [] };
-
     const rolling = rollingQueryShape(input, nowSeconds);
+    if (poolSources.length === 0) {
+      if (rolling !== null) recentRollingQueries.delete(rolling.shapeKey);
+      return { now: nowSeconds, sources: [] };
+    }
     if (rolling === null) {
       const entries = yield* Effect.forEach(poolSources, (source) => fetchSource(source, input), {
         concurrency: "unbounded",

@@ -212,12 +212,17 @@ export function createQuotaForecastQueries<R, ER>(
     presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
     environmentId: EnvironmentId,
     input: QuotaForecastHistoryQueryKey,
+    skipCovered = true,
   ): HistoryQueryAtomInput => {
-    const isSelected = limitSourceFilter(presentations);
-    const skipSourceIds = (presentations.get(environmentId)?.serverConfig?.usageLimitSources ?? [])
-      .filter((source) => source.kind === "pool" && !isSelected(source))
-      .map((source) => source.id)
-      .sort();
+    const skipSourceIds = skipCovered
+      ? (() => {
+          const isSelected = limitSourceFilter(presentations);
+          return (presentations.get(environmentId)?.serverConfig?.usageLimitSources ?? [])
+            .filter((source) => source.kind === "pool" && !isSelected(source))
+            .map((source) => source.id)
+            .sort();
+        })()
+      : [];
     const poolSources = Object.entries(
       presentations.get(environmentId)?.serverConfig?.settings?.usageLimitSources ?? {},
     )
@@ -235,19 +240,21 @@ export function createQuotaForecastQueries<R, ER>(
     presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
     environmentId: EnvironmentId,
     input: QuotaForecastHistoryQueryKey,
+    skipCovered = true,
   ) =>
     historyQueryAtom({
       environmentId,
-      input: historyQueryInput(presentations, environmentId, input),
+      input: historyQueryInput(presentations, environmentId, input, skipCovered),
     });
 
   const historyAtom = (
     presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
     environmentId: EnvironmentId,
     input: QuotaForecastHistoryQueryKey,
+    skipCovered = true,
   ) => {
     trackedHistoryInputs.set(`${input.lookbackSeconds}:${input.stepSeconds}`, input);
-    return historyAtomFor(presentations, environmentId, input);
+    return historyAtomFor(presentations, environmentId, input, skipCovered);
   };
 
   const historyResultsForKeyAtom = Atom.family((key: string) => {
@@ -259,6 +266,7 @@ export function createQuotaForecastQueries<R, ER>(
       readonly coverageEnvironmentIds?: ReadonlyArray<EnvironmentId> | undefined;
     };
     return Atom.make((get): ReadonlyArray<QuotaForecastHistoryResultEntry> => {
+      const skipCovered = parsed.coverageEnvironmentIds !== undefined;
       const asked = new Set([
         ...parsed.environmentIds,
         ...parsed.fallbackEnvironmentIds,
@@ -269,7 +277,7 @@ export function createQuotaForecastQueries<R, ER>(
       );
       const primary = parsed.environmentIds.map((environmentId) => ({
         environmentId,
-        result: get(historyAtom(presentations, environmentId, parsed.input)),
+        result: get(historyAtom(presentations, environmentId, parsed.input, skipCovered)),
       }));
       if (parsed.fallbackEnvironmentIds.length === 0) return primary;
 
@@ -334,7 +342,7 @@ export function createQuotaForecastQueries<R, ER>(
         ) {
           continue;
         }
-        const result = get(historyAtom(presentations, environmentId, parsed.input));
+        const result = get(historyAtom(presentations, environmentId, parsed.input, skipCovered));
         entries.push({ environmentId, result });
         if (result._tag === "Initial") {
           for (const hub of fallbackHubs) missingHubs.delete(hub);

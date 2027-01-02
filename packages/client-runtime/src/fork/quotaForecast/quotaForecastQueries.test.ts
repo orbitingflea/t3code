@@ -1010,6 +1010,38 @@ describe("quotaForecastQueries", () => {
           );
           yield* Queue.take(online.saved);
           expect(seenInputs.at(-1)?.skipSourceIds).toBeUndefined();
+
+          const sameEnvDual = {
+            ...mixed,
+            serverConfig: {
+              ...mixed.serverConfig!,
+              usageLimitSources: [
+                ...mixed.serverConfig!.usageLimitSources!,
+                {
+                  id: UsageLimitSourceId.make("pool-full-local"),
+                  kind: "pool" as const,
+                  label: "Full Local",
+                  endpoint: "http://full-local.test",
+                  poolId: "shared-pool",
+                  coversWholePool: true,
+                  checkedAt: "2030-06-15T12:00:00.000Z",
+                  accounts: [],
+                },
+              ],
+            },
+          } as unknown as EnvironmentPresentationWithProviders;
+          registry.set(online.presentationsAtom, new Map([[ENV_ID, sameEnvDual]]));
+          const unscopedAtom = online.queries.historyResultsAtom([ENV_ID], {
+            lookbackSeconds: 18_000,
+            stepSeconds: 60,
+          });
+          const unmountUnscoped = registry.mount(unscopedAtom);
+          try {
+            yield* Queue.take(online.saved);
+            expect(seenInputs.at(-1)?.skipSourceIds).toBeUndefined();
+          } finally {
+            unmountUnscoped();
+          }
         } finally {
           registry.dispose();
         }

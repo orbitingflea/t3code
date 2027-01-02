@@ -1287,10 +1287,20 @@ describe("quotaPoolApi", () => {
           yield* forecast.getGlobalResets({});
           expect(trackerCalls).toBe(3);
 
+          const allSkipped = yield* forecast.getHistory({
+            since: NOW_S + 120 - 689,
+            until: NOW_S + 120 - 60,
+            stepSeconds: 60,
+            skipSourceIds: [coveredId, separateId],
+          });
+          expect(allSkipped.sources).toEqual([]);
+
           yield* TestClock.adjust("14 minutes");
           yield* Effect.yieldNow;
           yield* Effect.yieldNow;
           expect(trackerCalls).toBe(3);
+          expect(coveredCalls).toBe(1);
+          expect(separateCalls).toBe(2);
         }).pipe(Effect.provide(layer));
 
         const standaloneEnv = Layer.mergeAll(
