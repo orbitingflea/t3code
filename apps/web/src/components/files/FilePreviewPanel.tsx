@@ -128,7 +128,7 @@ import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import {
   consumeDeferredCodeRestore,
   deferCodeRestore,
-  readCodeScrollForRequest,
+  hasPendingCodeRestore,
   restoreCodeScroll,
   saveCodeScroll,
   saveCodeScrollBeforeClose,
@@ -840,14 +840,14 @@ function useFileLineReveal(
 
     const stateKey = positionKey ?? relativePath;
     const existingState = revealStatesByPath.get(stateKey);
-    const saved =
+    const restored =
       existingState?.latestRequestId === revealRequestId
         ? undefined
-        : readCodeScrollForRequest(positionKey, revealLine, revealRequestId);
+        : restoreCodeScroll(positionKey, revealLine, revealRequestId);
     const state: FileRevealState = existingState ?? {
       frameId: null,
       cancelGuard: null,
-      ...restoreCodeScroll(positionKey, revealLine, revealRequestId),
+      ...restored!,
       scrollContainer: null,
       cancelRestore: null,
       revealedScrollTop: null,
@@ -925,6 +925,10 @@ function useFileLineReveal(
 
     if (savePosition && scrollContainer) {
       savePosition.current = () => {
+        if (hasPendingCodeRestore(state, scrollContainer.scrollTop)) {
+          state.savedBeforeClose = true;
+          return;
+        }
         if (state.cancelRestore || state.revealedScrollTop === scrollContainer.scrollTop) return;
         if (revealLine !== null && state.handledRequestId !== revealRequestId) return;
         state.savedBeforeClose = true;
@@ -942,9 +946,9 @@ function useFileLineReveal(
       state.latestRequestId = revealRequestId;
       state.handledRequestId = null;
       // A panel already showing the file must also take the dialog's reading position.
-      if (saved?.handledRequestId === revealRequestId && scrollContainer) {
+      if (restored?.handledRequestId === revealRequestId && scrollContainer) {
         state.handledRequestId = revealRequestId;
-        state.position = saved.position;
+        state.position = restored.position;
         state.revealedScrollTop = null;
         state.scrollContainer = null;
         scrollContainer.scrollTop = 0;
@@ -962,6 +966,7 @@ function useFileLineReveal(
       if (position && (revealLine === null || state.handledRequestId === revealRequestId)) {
         const { offset } = position;
         let { line } = position;
+        const initialScrollTop = scrollContainer.scrollTop;
         let frameId = 0;
         let scrollsLeft = REVEAL_MAX_ATTEMPTS;
         const readerInput = new AbortController();
@@ -1007,8 +1012,27 @@ function useFileLineReveal(
               return;
             }
             // A wider panel or wrapping turned off makes the row shorter than the saved offset.
-            if (rowRect)
-              scrollContainer.scrollTop += distance + Math.min(offset, rowRect.height - 1);
+            if (rowRect) {
+              const targetDelta = distance + Math.min(offset, rowRect.height - 1);
+              const maxScrollTop = Math.max(
+                0,
+                scrollContainer.scrollHeight - scrollContainer.clientHeight,
+              );
+              if (
+                complete === false &&
+                scrollContainer.scrollTop + targetDelta > maxScrollTop + 1
+              ) {
+                scrollContainer.scrollTop = maxScrollTop;
+                finishRestore();
+                deferCodeRestore(state, position, scrollContainer.scrollTop);
+                return;
+              }
+              scrollContainer.scrollTop += targetDelta;
+            } else if (complete === false) {
+              finishRestore();
+              deferCodeRestore(state, position, scrollContainer.scrollTop);
+              return;
+            }
             finishRestore();
           });
         };
@@ -1019,7 +1043,10 @@ function useFileLineReveal(
         };
         const restoreScroll = (attempt: number) => {
           frameId = requestAnimationFrame(() => {
-            if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) {
+            if (
+              !scrollContainer.isConnected ||
+              Math.abs(scrollContainer.scrollTop - initialScrollTop) > 1
+            ) {
               finishRestore();
               return;
             }
@@ -1034,7 +1061,7 @@ function useFileLineReveal(
               restoreScroll(attempt + 1);
             } else if (!fits && complete === false) {
               finishRestore();
-              deferCodeRestore(state, position);
+              deferCodeRestore(state, position, scrollContainer.scrollTop);
             } else if (line === null) {
               scrollContainer.scrollTop = offset;
               finishRestore();

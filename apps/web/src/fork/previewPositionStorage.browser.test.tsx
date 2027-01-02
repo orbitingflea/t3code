@@ -2,7 +2,7 @@ import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import appCss from "~/index.css?inline";
@@ -92,7 +92,10 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (original) =>
 
 import FilePreviewPanel from "~/components/files/FilePreviewPanel";
 import { previewPositionKey } from "~/components/files/previewPosition";
-import { flushAllPersistedPreviewPositions } from "./previewPositionStorage";
+import {
+  flushAllPersistedPreviewPositions,
+  saveCodeScrollBeforeClose,
+} from "./previewPositionStorage";
 
 const environmentId = EnvironmentId.make("preview-position-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread-reveal-reload") };
@@ -158,7 +161,11 @@ async function prepareCodeFile(relativePath: string, prefix: string) {
   state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
 }
 
-function renderPanel(relativePath: string, reveal: { line: number; requestId: number } | null) {
+function renderPanel(
+  relativePath: string,
+  reveal: { line: number; requestId: number } | null,
+  savePosition?: RefObject<(() => void) | null>,
+) {
   return (
     <div style={{ height: 400, width: 600, display: "flex", flexDirection: "column" }}>
       <FilePreviewPanel
@@ -179,6 +186,7 @@ function renderPanel(relativePath: string, reveal: { line: number; requestId: nu
         onPendingChange={vi.fn()}
         selectedFilePending={false}
         workspaceMutationId={null}
+        {...(savePosition ? { savePosition } : {})}
       />
     </div>
   );
@@ -387,5 +395,121 @@ describe("code preview persisted line-link reveal behavior", () => {
         timeout: 5000,
       },
     );
+  });
+
+  it("retries restoring a streamed file when the saved line arrives with too few trailing lines to avoid scroll clamping", async () => {
+    using _env = setup();
+    const relativePath = "logs/streamed-clamped.log";
+    const lines = Array.from({ length: 500 }, (_, i) => `log line ${i + 1}`);
+    const fullText = lines.join("\n");
+    const encoder = new TextEncoder();
+    const savedLine = 210;
+    const partialLineCount = savedLine + 2;
+    const prefix = `${lines.slice(0, partialLineCount).join("\n")}\n`;
+
+    saveCodeScrollBeforeClose(
+      previewPositionKey(environmentId, threadRef.threadId, "/workspace", relativePath),
+      { line: savedLine, offset: 4 },
+      null,
+      0,
+    );
+
+    const streamUrl = "http://stream.test/streamed-clamped.log";
+    state.file = { relativePath, contents: prefix, byteLength: fullText.length, truncated: true };
+    state.assetUrl = {
+      _tag: "Success",
+      url: streamUrl,
+      expiresAt: 1_800_000_000_000,
+      waiting: false,
+    };
+
+    let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const origFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!url.startsWith(streamUrl)) return origFetch(input, init);
+      const stream = new ReadableStream<Uint8Array>({
+        start: (c) => ((controller = c), c.enqueue(encoder.encode(prefix))),
+      });
+      return Promise.resolve(new Response(stream, { status: 200 }));
+    });
+
+    await using _screen = await render(renderPanel(relativePath, null));
+    await vi.waitFor(() => {
+      expect(controller).not.toBeNull();
+      expect(scroller()?.scrollTop).toBeGreaterThan(0);
+      expect(scroller()?.style.opacity).toBe("");
+      const row = revealedRow(savedLine);
+      expect(row).not.toBeNull();
+      const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
+      expect(distance).toBeGreaterThan(100);
+    });
+
+    controller!.enqueue(encoder.encode(lines.slice(partialLineCount).join("\n")));
+    controller!.close();
+    await vi.waitFor(
+      () => {
+        const row = revealedRow(savedLine);
+        expect(row).not.toBeNull();
+        const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
+        expect(Math.abs(distance + 4)).toBeLessThanOrEqual(24);
+      },
+      {
+        timeout: 5000,
+      },
+    );
+  });
+
+  it("preserves the saved position when a dialog closes and resets scrollTop while a clamped restore is deferred", async () => {
+    using _env = setup();
+    const relativePath = "logs/streamed-dialog-close.log";
+    const lines = Array.from({ length: 500 }, (_, i) => `log line ${i + 1}`);
+    const fullText = lines.join("\n");
+    const encoder = new TextEncoder();
+    const savedLine = 210;
+    const partialLineCount = savedLine + 2;
+    const prefix = `${lines.slice(0, partialLineCount).join("\n")}\n`;
+
+    saveCodeScrollBeforeClose(
+      previewPositionKey(environmentId, threadRef.threadId, "/workspace", relativePath),
+      { line: savedLine, offset: 17 },
+      null,
+      0,
+    );
+
+    const streamUrl = "http://stream.test/streamed-dialog-close.log";
+    state.file = { relativePath, contents: prefix, byteLength: fullText.length, truncated: true };
+    state.assetUrl = {
+      _tag: "Success",
+      url: streamUrl,
+      expiresAt: 1_800_000_000_000,
+      waiting: false,
+    };
+
+    const origFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!url.startsWith(streamUrl)) return origFetch(input, init);
+      const stream = new ReadableStream<Uint8Array>({
+        start: (c) => c.enqueue(encoder.encode(prefix)),
+      });
+      return Promise.resolve(new Response(stream, { status: 200 }));
+    });
+
+    const savePosition: RefObject<(() => void) | null> = { current: null };
+    {
+      await using _screen = await render(renderPanel(relativePath, null, savePosition));
+      await vi.waitFor(() => {
+        expect(savePosition.current).not.toBeNull();
+        expect(scroller()?.scrollTop).toBeGreaterThan(0);
+        expect(scroller()?.style.opacity).toBe("");
+        expect(revealedRow(savedLine)).not.toBeNull();
+      });
+      savePosition.current?.();
+      scroller()!.scrollTop = 0;
+    }
+
+    flushAllPersistedPreviewPositions();
+    expect(readSavedCodeEntry(relativePath).position).toEqual({ line: savedLine, offset: 17 });
   });
 });
