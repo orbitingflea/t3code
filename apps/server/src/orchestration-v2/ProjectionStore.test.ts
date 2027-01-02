@@ -462,6 +462,132 @@ it.effect("rejects side chat digest rows of excluded runs without reading the ta
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "reads spoken replies in side chat digest and handoff items while skipping non-inline tool rows on the index",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = yield* addRolledBackRecoveryCandidate("side-spoken");
+      const runId = RunId.make("run:side-spoken:visible");
+      const source = yield* addSideChatCommands(threadId, [
+        { id: "item:side-spoken:cmd", runId, ordinal: 100, input: "echo start" },
+      ]);
+      const template = source.turnItems[0]!;
+      const spokenText = "Tests are green. Ready to ship.";
+      const interruptedText = "Heard first part. Unheard tail.";
+      const baseDynamic = {
+        threadId,
+        runId,
+        nodeId: template.nodeId,
+        providerThreadId: template.providerThreadId ?? null,
+        providerTurnId: template.providerTurnId ?? null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        startedAt: template.startedAt,
+        completedAt: template.completedAt,
+        updatedAt: template.updatedAt,
+        type: "dynamic_tool" as const,
+        input: null as unknown,
+      };
+      const items: ReadonlyArray<OrchestrationV2TurnItem> = [
+        {
+          ...baseDynamic,
+          id: TurnItemId.make("item:side-spoken:voice-speak"),
+          ordinal: 101,
+          status: "completed",
+          toolName: "mcp__t3-code__voice_speak",
+          output: {
+            spokenMessage: {
+              status: "completed",
+              text: spokenText,
+              heardCount: 2,
+              totalSentences: 2,
+              cutoffCharIndex: spokenText.length,
+            },
+          },
+        },
+        {
+          ...baseDynamic,
+          id: TurnItemId.make("item:side-spoken:interrupted"),
+          ordinal: 102,
+          status: "completed",
+          toolName: "t3-code.voice_speak",
+          output: {
+            spokenMessage: {
+              status: "interrupted",
+              text: interruptedText,
+              heardCount: 1,
+              totalSentences: 2,
+              cutoffCharIndex: "Heard first part.".length,
+              interruptReason: "barge_in",
+            },
+          },
+        },
+        {
+          ...baseDynamic,
+          id: TurnItemId.make("item:side-spoken:running"),
+          ordinal: 103,
+          status: "running",
+          completedAt: null,
+          toolName: "mcp__t3-code__voice_speak",
+          input: { text: "STILL_SPEAKING" },
+        },
+        {
+          ...baseDynamic,
+          id: TurnItemId.make("item:side-spoken:unheard"),
+          ordinal: 104,
+          status: "completed",
+          toolName: "mcp__t3-code__voice_speak",
+          output: {
+            spokenMessage: {
+              status: "interrupted",
+              text: "NEVER_HEARD",
+              heardCount: 0,
+              totalSentences: 1,
+              cutoffCharIndex: 0,
+              interruptReason: "barge_in",
+            },
+          },
+        },
+      ];
+      for (const item of items) {
+        yield* store.apply(turnItemUpdatedEvent(`event:${item.id}`, item, template.updatedAt));
+      }
+      // Non-inline dynamic_tool rows have invalid payloads so the query fails if it reads them.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+          parent_item_id, ordinal, type, status, inline_work_output, updated_at, payload_json
+        )
+        SELECT 'item:side-spoken:plain-tool:' || i, ${threadId}, ${runId}, NULL, NULL, NULL,
+          NULL, 200 + i, 'dynamic_tool', 'completed', 0, updated_at, '{}'
+        FROM n, orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:side-spoken:cmd'`;
+
+      const digest = yield* ContextHandoffService.readSideChatDigest(store, source, [runId]);
+      assert.deepEqual(
+        digest.map(({ line }) => line),
+        ["- Command: echo start", `- Assistant: ${spokenText}`, "- Assistant: Heard first part."],
+      );
+
+      // Compact handoff items (used by fork merge-back) preserve heard spokenMessage payloads.
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id LIKE 'item:side-spoken:plain-tool:%'`;
+      const handoffItems = yield* store.getHandoffItems(threadId, [runId]);
+      const sideChatFromHandoff = ContextHandoffService.makeSideChatContext({
+        parentThreadId: threadId,
+        digest: handoffItems,
+      });
+      assert.include(sideChatFromHandoff, `- Assistant: ${spokenText}`);
+      assert.include(sideChatFromHandoff, "- Assistant: Heard first part.");
+      assert.notInclude(sideChatFromHandoff, "Unheard tail.");
+      assert.notInclude(sideChatFromHandoff, "STILL_SPEAKING");
+      assert.notInclude(sideChatFromHandoff, "NEVER_HEARD");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("loads a shell snapshot while the writer connection is occupied", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

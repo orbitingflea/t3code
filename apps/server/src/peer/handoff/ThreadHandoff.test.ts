@@ -1052,6 +1052,256 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live(
+  "a moved thread and a moved fork carry heard spoken replies while skipping unheard or running speech",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const a = yield* makeLaptop(laptopRepo, laptopTurns);
+        yield* linkTo(a.links, b, "full-access");
+        const forkId = ThreadId.make("thread:laptop-spoken-fork");
+
+        const send = Effect.fnUntraced(function* (id: ThreadId, text: string) {
+          yield* a.orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:send:spoken:${id}:${text}`),
+            threadId: id,
+            messageId: MessageId.make(`message:spoken:${id}:${text}`),
+            text,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          return (yield* idle(a.orchestrator, id)).runs.at(-1)!;
+        });
+
+        const moved = Effect.fnUntraced(function* (id: ThreadId) {
+          const handoff = yield* a.handoff.start({
+            threadId: id,
+            environmentId: box.environmentId,
+          });
+          if (handoff.state !== "departed") return yield* Effect.die("the thread did not move");
+          const { messages } = yield* idle(b.orchestrator, handoff.threadId);
+          return messages.flatMap((message) =>
+            message.runId === null ? [`${message.role}: ${message.text}`] : [],
+          );
+        });
+
+        yield* createThread(a, laptopRepo);
+        const firstRun = yield* send(threadId, "ASK_PARENT");
+        const parentProjection = yield* a.orchestrator.getThreadProjection(threadId);
+        const parentAssistant = parentProjection.turnItems.findLast(
+          (item) => item.type === "assistant_message",
+        )!;
+        const parentSpokenText = "Parent spoken answer.";
+        const interruptedText = "Heard sentence. Unheard second sentence.";
+        const draftText = "Released draft spoken reply.";
+        const executeText = "Code mode spoken reply.";
+        yield* a.sink.write({
+          events: [
+            {
+              type: "turn-item.updated" as const,
+              id: EventId.make("event:spoken:parent"),
+              threadId,
+              occurredAt: parentAssistant.updatedAt,
+              payload: {
+                ...parentAssistant,
+                id: TurnItemId.make("turn-item:spoken:parent"),
+                ordinal: parentAssistant.ordinal + 1,
+                type: "dynamic_tool" as const,
+                status: "completed" as const,
+                toolName: "mcp__t3-code__voice_speak",
+                input: { text: parentSpokenText },
+                output: {
+                  spokenMessage: {
+                    status: "completed" as const,
+                    text: parentSpokenText,
+                    heardCount: 1,
+                    totalSentences: 1,
+                    cutoffCharIndex: parentSpokenText.length,
+                  },
+                },
+              },
+            },
+            {
+              type: "turn-item.updated" as const,
+              id: EventId.make("event:spoken:interrupted"),
+              threadId,
+              occurredAt: parentAssistant.updatedAt,
+              payload: {
+                ...parentAssistant,
+                id: TurnItemId.make("turn-item:spoken:interrupted"),
+                ordinal: parentAssistant.ordinal + 2,
+                type: "dynamic_tool" as const,
+                status: "completed" as const,
+                toolName: "t3-code.voice_speak",
+                input: null,
+                output: {
+                  spokenMessage: {
+                    status: "interrupted" as const,
+                    text: interruptedText,
+                    heardCount: 1,
+                    totalSentences: 2,
+                    cutoffCharIndex: "Heard sentence.".length,
+                    interruptReason: "barge_in" as const,
+                  },
+                },
+              },
+            },
+            {
+              type: "turn-item.updated" as const,
+              id: EventId.make("event:spoken:unheard"),
+              threadId,
+              occurredAt: parentAssistant.updatedAt,
+              payload: {
+                ...parentAssistant,
+                id: TurnItemId.make("turn-item:spoken:unheard"),
+                ordinal: parentAssistant.ordinal + 3,
+                type: "dynamic_tool" as const,
+                status: "completed" as const,
+                toolName: "mcp__t3-code__voice_speak",
+                input: null,
+                output: {
+                  spokenMessage: {
+                    status: "interrupted" as const,
+                    text: "UNHEARD_SHOULD_SKIP",
+                    heardCount: 0,
+                    totalSentences: 1,
+                    cutoffCharIndex: 0,
+                    interruptReason: "barge_in" as const,
+                  },
+                },
+              },
+            },
+            {
+              type: "turn-item.updated" as const,
+              id: EventId.make("event:spoken:running"),
+              threadId,
+              occurredAt: parentAssistant.updatedAt,
+              payload: {
+                ...parentAssistant,
+                id: TurnItemId.make("turn-item:spoken:running"),
+                ordinal: parentAssistant.ordinal + 4,
+                type: "dynamic_tool" as const,
+                status: "running" as const,
+                completedAt: null,
+                toolName: "mcp__t3-code__voice_speak",
+                input: { text: "RUNNING_SHOULD_SKIP" },
+              },
+            },
+            {
+              type: "turn-item.updated" as const,
+              id: EventId.make("event:spoken:other-tool"),
+              threadId,
+              occurredAt: parentAssistant.updatedAt,
+              payload: {
+                ...parentAssistant,
+                id: TurnItemId.make("turn-item:spoken:other-tool"),
+                ordinal: parentAssistant.ordinal + 5,
+                type: "dynamic_tool" as const,
+                status: "completed" as const,
+                toolName: "bash",
+                input: { command: "echo skip" },
+                output: "BASH_OUTPUT_SHOULD_SKIP",
+              },
+            },
+          ],
+        });
+
+        yield* a.orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("command:fork:spoken"),
+          sourceThreadId: threadId,
+          targetThreadId: forkId,
+          sourcePoint: { type: "run", runId: firstRun.id },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* send(forkId, "ASK_FORK");
+        const forkProjection = yield* a.orchestrator.getThreadProjection(forkId);
+        const forkAssistant = forkProjection.turnItems.findLast(
+          (item) => item.type === "assistant_message",
+        )!;
+        yield* a.sink.write({
+          events: [
+            {
+              type: "turn-item.updated" as const,
+              id: EventId.make("event:spoken:draft"),
+              threadId: forkId,
+              occurredAt: forkAssistant.updatedAt,
+              payload: {
+                ...forkAssistant,
+                id: TurnItemId.make("turn-item:spoken:draft"),
+                ordinal: forkAssistant.ordinal + 1,
+                type: "dynamic_tool" as const,
+                status: "completed" as const,
+                toolName: "t3-code.voice_release_draft",
+                input: null,
+                output: {
+                  spokenMessage: {
+                    status: "completed" as const,
+                    text: draftText,
+                    heardCount: 1,
+                    totalSentences: 1,
+                    cutoffCharIndex: draftText.length,
+                  },
+                },
+              },
+            },
+            {
+              type: "turn-item.updated" as const,
+              id: EventId.make("event:spoken:execute"),
+              threadId: forkId,
+              occurredAt: forkAssistant.updatedAt,
+              payload: {
+                ...forkAssistant,
+                id: TurnItemId.make("turn-item:spoken:execute"),
+                ordinal: forkAssistant.ordinal + 2,
+                type: "dynamic_tool" as const,
+                status: "completed" as const,
+                toolName: "execute",
+                input: null,
+                output: JSON.stringify({
+                  spokenMessage: {
+                    status: "completed" as const,
+                    text: executeText,
+                    heardCount: 1,
+                    totalSentences: 1,
+                    cutoffCharIndex: executeText.length,
+                  },
+                }),
+              },
+            },
+          ],
+        });
+
+        const reply = "assistant: laptop replied.";
+        expect(yield* moved(forkId)).toEqual([
+          "user: ASK_PARENT",
+          reply,
+          `assistant: ${parentSpokenText}`,
+          "assistant: Heard sentence.",
+          "user: ASK_FORK",
+          reply,
+          `assistant: ${draftText}`,
+          `assistant: ${executeText}`,
+        ]);
+        expect(yield* moved(threadId)).toEqual([
+          "user: ASK_PARENT",
+          reply,
+          `assistant: ${parentSpokenText}`,
+          "assistant: Heard sentence.",
+        ]);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live.each([
   // More than the history handed to a new session holds.
   { limit: "session history", count: 40, length: 3_000 },
