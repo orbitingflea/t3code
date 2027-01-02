@@ -395,27 +395,16 @@ describe("code preview persisted line-link reveal behavior", () => {
     const lines = Array.from({ length: 500 }, (_, i) => `log line ${i + 1}`);
     const fullText = lines.join("\n");
     const encoder = new TextEncoder();
-
-    state.file = {
-      relativePath,
-      contents: fullText,
-      byteLength: fullText.length,
-      truncated: false,
-    };
-    {
-      await using _first = await render(renderPanel(relativePath, null));
-      await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(5000));
-      scroller()!.scrollTop = 4200;
-      await vi.waitFor(() => {
-        flushAllPersistedPreviewPositions();
-        expect(readSavedCodeEntry(relativePath).position?.line).toBeGreaterThan(100);
-      });
-    }
-    flushAllPersistedPreviewPositions();
-    const savedPosition = readSavedCodeEntry(relativePath).position!;
-    const savedLine = savedPosition.line!;
+    const savedLine = 210;
     const partialLineCount = savedLine + 2;
     const prefix = `${lines.slice(0, partialLineCount).join("\n")}\n`;
+
+    const clock = 1_700_000_200_000;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    localStorage.setItem(
+      codeEntryKey(relativePath),
+      JSON.stringify({ v: { line: savedLine, offset: 4 }, t: clock }),
+    );
 
     const streamUrl = "http://stream.test/streamed-clamped.log";
     state.file = { relativePath, contents: prefix, byteLength: fullText.length, truncated: true };
@@ -447,13 +436,21 @@ describe("code preview persisted line-link reveal behavior", () => {
     await vi.waitFor(() => {
       expect(controller).not.toBeNull();
       expect(frames).toBeGreaterThanOrEqual(31);
-      expect(scroller()?.scrollTop ?? 0).toBeLessThan(4000);
+      const row = revealedRow(savedLine);
+      expect(row).not.toBeNull();
+      const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
+      expect(distance).toBeGreaterThan(100);
     });
 
     controller!.enqueue(encoder.encode(lines.slice(partialLineCount).join("\n")));
     controller!.close();
     await vi.waitFor(
-      () => expect(Math.abs((scroller()?.scrollTop ?? 0) - 4200)).toBeLessThanOrEqual(24),
+      () => {
+        const row = revealedRow(savedLine);
+        expect(row).not.toBeNull();
+        const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
+        expect(Math.abs(distance + 4)).toBeLessThanOrEqual(24);
+      },
       {
         timeout: 5000,
       },
