@@ -1,0 +1,295 @@
+//! Usage-limit recovery arming, early-retry scheduling, and resume dispatch rules.
+//!
+//! `proofs/Safety.antt` proves that already-expired resets never start a retry loop, overdue
+//! unarmed failures past 24 hours never arm, workflow steps never auto-resume or take early
+//! retries, refused-continuation backoffs wait for the full reset window, snoozes block early
+//! and reset dispatches until they expire, and eligible armed threads always progress to
+//! `LimitResume` once the reset and snooze windows pass.
+//! `proofs/Lifecycle.antt` proves across multi-step traces that early retries are strictly
+//! bounded to two attempts before reaching `LimitResume`, that an unarmed eligible thread arms
+//! and progresses to resume at the reset, and that a snooze-only arm never dispatches.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub const MAX_OVERDUE_ARM_MS: u64 = 86_400_000;
+pub const EARLY_RETRY_0_DELAY_MS: u64 = 120_000;
+pub const EARLY_RETRY_1_DELAY_MS: u64 = 1_680_000;
+pub const NO_TIME: u64 = u64::MAX;
+
+#[derive(Clone, Copy, Drop)]
+pub enum EarlyAttempt {
+    /// Not a `limit-retry:*` run (fresh user run or `limit-resume`). Next early retry is #0 (+2m).
+    NoEarlyAttempt,
+    /// `limit-retry:0:*` failed. Next early retry is #1 (+28m).
+    AfterZero,
+    /// `limit-retry:1:*` (or later) failed. Early retries are exhausted; wait for `reset_ms`.
+    Exhausted,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum RetryKind {
+    EarlyRetryZero,
+    EarlyRetryOne,
+    LimitResume,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct NextRetry {
+    pub has_retry: bool,
+    pub at_ms: u64,
+    pub kind: RetryKind,
+}
+
+/// Computes the next retry time and kind for a single usage-limited run before snooze adjustment.
+pub fn next_run_retry(
+    failed_at_ms: u64,
+    reset_ms: u64,
+    refused_continuation: bool,
+    attempt: EarlyAttempt,
+) -> NextRetry
+    ensures { result ≡ specs.next_run_retry failed_at_ms reset_ms refused_continuation attempt }
+{
+    if refused_continuation {
+        return NextRetry {
+            has_retry: true,
+            at_ms: reset_ms,
+            kind: RetryKind::LimitResume,
+        };
+    }
+    match attempt {
+        EarlyAttempt::NoEarlyAttempt => {
+            if failed_at_ms <= u64::MAX - EARLY_RETRY_0_DELAY_MS
+                && failed_at_ms + EARLY_RETRY_0_DELAY_MS < reset_ms
+            {
+                NextRetry {
+                    has_retry: true,
+                    at_ms: failed_at_ms + EARLY_RETRY_0_DELAY_MS,
+                    kind: RetryKind::EarlyRetryZero,
+                }
+            } else {
+                NextRetry {
+                    has_retry: true,
+                    at_ms: reset_ms,
+                    kind: RetryKind::LimitResume,
+                }
+            }
+        }
+        EarlyAttempt::AfterZero => {
+            if failed_at_ms <= u64::MAX - EARLY_RETRY_1_DELAY_MS
+                && failed_at_ms + EARLY_RETRY_1_DELAY_MS < reset_ms
+            {
+                NextRetry {
+                    has_retry: true,
+                    at_ms: failed_at_ms + EARLY_RETRY_1_DELAY_MS,
+                    kind: RetryKind::EarlyRetryOne,
+                }
+            } else {
+                NextRetry {
+                    has_retry: true,
+                    at_ms: reset_ms,
+                    kind: RetryKind::LimitResume,
+                }
+            }
+        }
+        EarlyAttempt::Exhausted => NextRetry {
+            has_retry: true,
+            at_ms: reset_ms,
+            kind: RetryKind::LimitResume,
+        },
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct NextThreadRetryInput {
+    pub armed: bool,
+    pub recovery_auto_resume: bool,
+    pub explicit_resume_known: bool,
+    pub workflow_step: bool,
+    pub reset_valid: bool,
+    pub refused_continuation_backoff: bool,
+    pub failed_at_ms: u64,
+    pub reset_ms: u64,
+    pub has_snooze: bool,
+    pub snoozed_until_ms: u64,
+    pub attempt: EarlyAttempt,
+}
+
+/// Computes the next wake time and retry kind for an armed usage-limited thread.
+pub fn next_thread_retry(input: NextThreadRetryInput) -> NextRetry
+    ensures { result ≡ specs.next_thread_retry input }
+{
+    if !input.armed
+        || !input.recovery_auto_resume
+        || !input.reset_valid
+        || (!input.explicit_resume_known && input.workflow_step)
+    {
+        return NextRetry {
+            has_retry: false,
+            at_ms: NO_TIME,
+            kind: RetryKind::LimitResume,
+        };
+    }
+    let base = next_run_retry(
+        input.failed_at_ms,
+        input.reset_ms,
+        input.refused_continuation_backoff || input.workflow_step,
+        input.attempt,
+    );
+    let at_ms = if input.has_snooze && input.snoozed_until_ms > base.at_ms {
+        input.snoozed_until_ms
+    } else {
+        base.at_ms
+    };
+    let kind = if at_ms < input.reset_ms {
+        base.kind
+    } else {
+        RetryKind::LimitResume
+    };
+    NextRetry {
+        has_retry: true,
+        at_ms,
+        kind,
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum ActionKind {
+    Skip,
+    Arm,
+    RearmLegacyWorkflow,
+    Dispatch,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct RecoveryDecision {
+    pub action: ActionKind,
+    pub arm_auto_resume: bool,
+    pub arm_snooze: bool,
+    pub dispatch_kind: RetryKind,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct RecoveryTiming {
+    pub reset_valid: bool,
+    pub failed_at_ms: u64,
+    pub reset_ms: u64,
+    pub now_ms: u64,
+    pub has_snooze: bool,
+    pub snoozed_until_ms: u64,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct RecoveryState {
+    pub eligible: bool,
+    pub same_run: bool,
+    pub same_reset: bool,
+    pub recovery_auto_resume: bool,
+    pub explicit_resume_known: bool,
+    pub recovery_matches_refused_source: bool,
+    pub refused_continuation_backoff: bool,
+    pub workflow_step: bool,
+    pub auto_resume_pref: bool,
+    pub snooze_pref: bool,
+    pub attempt: EarlyAttempt,
+    pub allow_early_retry: bool,
+}
+
+/// Decides whether a usage-limited thread should skip, arm recovery metadata, re-arm a legacy
+/// workflow step, or dispatch a resume/early-retry continuation.
+pub fn decide_limit_recovery(timing: RecoveryTiming, state: RecoveryState) -> RecoveryDecision
+    ensures { result ≡ specs.decide_limit_recovery timing state }
+{
+    let skip = RecoveryDecision {
+        action: ActionKind::Skip,
+        arm_auto_resume: false,
+        arm_snooze: false,
+        dispatch_kind: RetryKind::LimitResume,
+    };
+
+    if !state.eligible || !timing.reset_valid || timing.reset_ms <= timing.failed_at_ms {
+        return skip;
+    }
+
+    let armed = state.same_run && state.same_reset;
+    if !armed {
+        if timing.now_ms > timing.reset_ms && timing.now_ms - timing.reset_ms > MAX_OVERDUE_ARM_MS {
+            return skip;
+        }
+        let from_early_retry = match state.attempt {
+            EarlyAttempt::NoEarlyAttempt => false,
+            _ => true,
+        };
+        let carry_auto_resume =
+            state.allow_early_retry && state.recovery_auto_resume && (state.same_run || from_early_retry);
+        let effective_auto_resume = state.auto_resume_pref || carry_auto_resume;
+        let resumes = (effective_auto_resume && !state.workflow_step)
+            || (state.recovery_auto_resume && state.recovery_matches_refused_source);
+        let arm_snooze = state.snooze_pref && timing.reset_ms > timing.now_ms;
+        if !resumes && !arm_snooze {
+            return skip;
+        }
+        return RecoveryDecision {
+            action: ActionKind::Arm,
+            arm_auto_resume: resumes,
+            arm_snooze,
+            dispatch_kind: RetryKind::LimitResume,
+        };
+    }
+
+    if state.recovery_auto_resume && !state.explicit_resume_known && state.workflow_step {
+        return RecoveryDecision {
+            action: ActionKind::RearmLegacyWorkflow,
+            arm_auto_resume: true,
+            arm_snooze: false,
+            dispatch_kind: RetryKind::LimitResume,
+        };
+    }
+
+    if !state.recovery_auto_resume {
+        return skip;
+    }
+    if timing.has_snooze && timing.snoozed_until_ms > timing.now_ms {
+        return skip;
+    }
+
+    if state.allow_early_retry {
+        let retry = next_thread_retry(NextThreadRetryInput {
+            armed: true,
+            recovery_auto_resume: true,
+            explicit_resume_known: state.explicit_resume_known,
+            workflow_step: state.workflow_step,
+            reset_valid: true,
+            refused_continuation_backoff: state.refused_continuation_backoff,
+            failed_at_ms: timing.failed_at_ms,
+            reset_ms: timing.reset_ms,
+            has_snooze: timing.has_snooze,
+            snoozed_until_ms: timing.snoozed_until_ms,
+            attempt: state.attempt,
+        });
+        if !retry.has_retry || retry.at_ms > timing.now_ms {
+            return skip;
+        }
+        let dispatch_kind = if timing.now_ms < timing.reset_ms {
+            retry.kind
+        } else {
+            RetryKind::LimitResume
+        };
+        return RecoveryDecision {
+            action: ActionKind::Dispatch,
+            arm_auto_resume: false,
+            arm_snooze: false,
+            dispatch_kind,
+        };
+    }
+
+    if timing.reset_ms > timing.now_ms {
+        return skip;
+    }
+    RecoveryDecision {
+        action: ActionKind::Dispatch,
+        arm_auto_resume: false,
+        arm_snooze: false,
+        dispatch_kind: RetryKind::LimitResume,
+    }
+}

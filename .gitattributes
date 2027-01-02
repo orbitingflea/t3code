@@ -9,6 +9,7 @@ packages/issue-tracker-linear/schema/** linguist-generated
 apps/server/schema/** linguist-generated
 **/*.graphql.ts linguist-generated
 packages/shared/src/htmlRender/assets.generated.ts linguist-generated
+packages/limit-recovery/src/limitRecoveryWasm.generated.ts linguist-generated -diff
 packages/message-line/src/lineWasm.generated.ts linguist-generated -diff
 packages/settle-script/src/settleScriptWasm.generated.ts linguist-generated -diff
 packages/transcript-order/src/transcriptWasm.generated.ts linguist-generated -diff

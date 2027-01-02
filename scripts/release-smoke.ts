@@ -72,6 +72,7 @@ const workspaceFiles = [
   "packages/source-control-testing/package.json",
   "packages/effect-acp/package.json",
   "packages/extension-state/package.json",
+  "packages/limit-recovery/package.json",
   "packages/message-line/package.json",
   "packages/settle-script/package.json",
   "packages/transcript-order/package.json",

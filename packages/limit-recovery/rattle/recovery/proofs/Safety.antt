@@ -1,0 +1,123 @@
+-- Direct safety, eligibility, workflow, snooze, refused-continuation, and progress invariants.
+from Rattle.recovery.specs use
+    EarlyRetry0DelayMs, EarlyRetry1DelayMs, MaxOverdueArmMs, decide_limit_recovery, next_run_retry,
+    next_thread_retry, skip_decision
+from Rattle.recovery.types use
+    ActionKind, AfterZero, Arm, Dispatch, EarlyAttempt, EarlyRetryOne, EarlyRetryZero, Exhausted, LimitResume,
+    NextThreadRetryInput, NoEarlyAttempt, RearmLegacyWorkflow, RecoveryState, RecoveryTiming, RetryKind, Skip
+from RattleGenerated.Prelude use Bool, false, ltb, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+
+-- 1. An ineligible thread, invalid reset timestamp, or already-expired reset window
+-- (`reset_ms <= failed_at_ms`) never arms or dispatches (prevents infinite retry loops).
+pub expired_or_ineligible_skips : (t : RecoveryTiming) (s : RecoveryState)
+    → (s.eligible ≡ false → decide_limit_recovery t s ≡ skip_decision)
+      × (t.reset_valid ≡ false → decide_limit_recovery t s ≡ skip_decision)
+      × (t.reset_ms ≤ t.failed_at_ms → decide_limit_recovery t s ≡ skip_decision)
+expired_or_ineligible_skips t s = (grind, grind, grind)
+
+-- 2. An unarmed failure whose reset passed more than 24 hours ago never freshly arms or dispatches.
+pub overdue_unarmed_never_arms : (t : RecoveryTiming) (s : RecoveryState)
+    → (s.same_run ≡ false → t.reset_ms + MaxOverdueArmMs < t.now_ms → decide_limit_recovery t s ≡ skip_decision)
+      × (s.same_reset ≡ false → t.reset_ms + MaxOverdueArmMs < t.now_ms → decide_limit_recovery t s ≡ skip_decision)
+overdue_unarmed_never_arms t s = (grind, grind)
+
+-- 3. Workflow steps never auto-arm `auto_resume` without a refused-continuation carry-over,
+-- legacy armed workflow steps re-arm instead of dispatching, and workflow steps never take early retries.
+pub workflow_step_never_auto_arms : (t : RecoveryTiming) (s : RecoveryState)
+    → s.workflow_step ≡ true
+    → s.recovery_matches_refused_source ≡ false
+    → (decide_limit_recovery t s).action ≡ Arm
+    → (decide_limit_recovery t s).arm_auto_resume ≡ false
+workflow_step_never_auto_arms t s wf no_refused armed_ = grind
+
+pub legacy_workflow_step_rearms_not_dispatches : (t : RecoveryTiming) (s : RecoveryState)
+    → s.eligible ≡ true → t.reset_valid ≡ true → t.failed_at_ms < t.reset_ms
+    → s.same_run ≡ true → s.same_reset ≡ true
+    → s.recovery_auto_resume ≡ true → s.explicit_resume_known ≡ false → s.workflow_step ≡ true
+    → (decide_limit_recovery t s).action ≡ RearmLegacyWorkflow
+legacy_workflow_step_rearms_not_dispatches t s elig ok fresh sr sres ar unk wf = grind
+
+pub workflow_step_never_early_retries : (t : RecoveryTiming) (s : RecoveryState)
+    → s.workflow_step ≡ true
+    → (decide_limit_recovery t s).action ≡ Dispatch
+    → (decide_limit_recovery t s).dispatch_kind ≡ LimitResume
+workflow_step_never_early_retries t s wf disp = grind
+
+-- 4. Refused-continuation backoff always waits for the full reset window and never takes early retries.
+pub refused_continuation_waits_for_reset : (failed_at_ms reset_ms : ℕ) (attempt : EarlyAttempt)
+    → (next_run_retry failed_at_ms reset_ms true attempt).at_ms ≡ reset_ms
+      × ((next_run_retry failed_at_ms reset_ms true attempt).kind ≡ LimitResume)
+refused_continuation_waits_for_reset failed_at_ms reset_ms attempt = (grind, grind)
+
+pub refused_continuation_never_early_retries : (t : RecoveryTiming) (s : RecoveryState)
+    → s.refused_continuation_backoff ≡ true
+    → (decide_limit_recovery t s).action ≡ Dispatch
+    → (decide_limit_recovery t s).dispatch_kind ≡ LimitResume
+refused_continuation_never_early_retries t s ref disp = grind
+
+-- 5. Active snooze blocks every armed dispatch and bounds the scheduled next retry time.
+pub active_snooze_blocks_dispatch : (t : RecoveryTiming) (s : RecoveryState)
+    → t.has_snooze ≡ true → t.now_ms < t.snoozed_until_ms
+    → (decide_limit_recovery t s).action ≢ Dispatch
+active_snooze_blocks_dispatch t s snoozed active = grind
+
+pub next_thread_retry_respects_snooze : (i : NextThreadRetryInput)
+    → (next_thread_retry i).has_retry ≡ true
+    → i.has_snooze ≡ true
+    → i.snoozed_until_ms ≤ (next_thread_retry i).at_ms
+next_thread_retry_respects_snooze i has snoozed = grind
+
+-- 6. An early retry never fires at or after `reset_ms`, and exhausted early attempts always wait for reset.
+pub early_retry_strictly_before_reset : (i : NextThreadRetryInput)
+    → (next_thread_retry i).has_retry ≡ true
+    → (next_thread_retry i).kind ≢ LimitResume
+    → (next_thread_retry i).at_ms < i.reset_ms
+early_retry_strictly_before_reset i has early = grind
+
+pub no_early_retry_at_or_after_reset : (t : RecoveryTiming) (s : RecoveryState)
+    → t.reset_ms ≤ t.now_ms
+    → (decide_limit_recovery t s).action ≡ Dispatch
+    → (decide_limit_recovery t s).dispatch_kind ≡ LimitResume
+no_early_retry_at_or_after_reset t s due disp = grind
+
+pub exhausted_attempt_waits_for_reset : (failed_at_ms reset_ms : ℕ) (ref : Bool)
+    → (next_run_retry failed_at_ms reset_ms ref Exhausted).at_ms ≡ reset_ms
+      × ((next_run_retry failed_at_ms reset_ms ref Exhausted).kind ≡ LimitResume)
+exhausted_attempt_waits_for_reset failed_at_ms reset_ms ref = (grind, grind)
+
+-- 7. Disabled `auto_resume` on an armed thread never dispatches and schedules no retry.
+pub disabled_auto_resume_never_dispatches : (t : RecoveryTiming) (s : RecoveryState)
+    → s.same_run ≡ true → s.same_reset ≡ true → s.recovery_auto_resume ≡ false
+    → decide_limit_recovery t s ≡ skip_decision
+disabled_auto_resume_never_dispatches t s sr sres off = grind
+
+pub disabled_auto_resume_schedules_nothing : (i : NextThreadRetryInput)
+    → i.recovery_auto_resume ≡ false
+    → (next_thread_retry i).has_retry ≡ false
+disabled_auto_resume_schedules_nothing i off = grind
+
+-- 8. Arm snooze flag is set only when the reset is still in the future.
+pub arm_snooze_requires_future_reset : (t : RecoveryTiming) (s : RecoveryState)
+    → (decide_limit_recovery t s).action ≡ Arm
+    → (decide_limit_recovery t s).arm_snooze ≡ true
+    → (s.snooze_pref ≡ true) × (t.now_ms < t.reset_ms)
+arm_snooze_requires_future_reset t s armed_ snoozed = (grind, grind)
+
+-- 9. Progress (liveness): an eligible armed thread with `auto_resume = true`, resolved workflow status,
+-- and no active snooze always dispatches `LimitResume` once `reset_ms <= now_ms`.
+pub eligible_armed_dispatches_at_reset : (t : RecoveryTiming) (s : RecoveryState)
+    → s.eligible ≡ true → t.reset_valid ≡ true → t.failed_at_ms < t.reset_ms
+    → s.same_run ≡ true → s.same_reset ≡ true
+    → s.recovery_auto_resume ≡ true
+    → (s.workflow_step ≡ false → t.reset_ms ≤ t.now_ms
+       → (t.has_snooze ≡ false → (decide_limit_recovery t s).action ≡ Dispatch × ((decide_limit_recovery t s).dispatch_kind ≡ LimitResume))
+         × (t.snoozed_until_ms ≤ t.now_ms → (decide_limit_recovery t s).action ≡ Dispatch × ((decide_limit_recovery t s).dispatch_kind ≡ LimitResume)))
+eligible_armed_dispatches_at_reset t s elig ok fresh sr sres ar = (λ nw due. ((λ ns. (grind, grind)), (λ exp. (grind, grind))))
+
+pub explicit_workflow_dispatches_at_reset : (t : RecoveryTiming) (s : RecoveryState)
+    → s.eligible ≡ true → t.reset_valid ≡ true → t.failed_at_ms < t.reset_ms
+    → s.same_run ≡ true → s.same_reset ≡ true
+    → s.recovery_auto_resume ≡ true → s.explicit_resume_known ≡ true
+    → t.reset_ms ≤ t.now_ms → t.has_snooze ≡ false
+    → ((decide_limit_recovery t s).action ≡ Dispatch) × ((decide_limit_recovery t s).dispatch_kind ≡ LimitResume)
+explicit_workflow_dispatches_at_reset t s elig ok fresh sr sres ar known due unsnoozed = (grind, grind)

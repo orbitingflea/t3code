@@ -1,0 +1,203 @@
+-- Multi-step lifecycle proofs: early-retry attempt progression and cap, arm-then-resume progress,
+-- and snooze-only arm non-dispatch.
+from Rattle.recovery.specs use
+    EarlyRetry0DelayMs, EarlyRetry1DelayMs, MaxOverdueArmMs, decide_limit_recovery, next_run_retry
+from Rattle.recovery.types use
+    ActionKind, AfterZero, Arm, Dispatch, EarlyAttempt, EarlyRetryOne, EarlyRetryZero, Exhausted, LimitResume,
+    NoEarlyAttempt, RearmLegacyWorkflow, RecoveryDecision, RecoveryState, RecoveryTiming, RetryKind, Skip
+from RattleGenerated.Prelude use Bool, false, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+
+-- Maps a dispatched retry kind onto the next run's `EarlyAttempt` if that retry also hits a usage limit.
+abbrev pub next_attempt_after : RetryKind → EarlyAttempt
+next_attempt_after k = elim k
+  [ EarlyRetryZero ↦ AfterZero
+  | EarlyRetryOne ↦ Exhausted
+  | LimitResume ↦ NoEarlyAttempt ]
+
+-- Abstract armed metadata for one usage-limited run's recovery lifecycle.
+pub record ArmState : Type 0 where
+  armed : Bool
+  auto_resume : Bool
+  explicit_known : Bool
+  attempt : EarlyAttempt
+
+abbrev pub apply_arm : ArmState → RecoveryDecision → ArmState
+apply_arm s d = elim d.action
+  [ Skip ↦ s
+  | Arm ↦ record { armed = true; auto_resume = d.arm_auto_resume; explicit_known = true; attempt = s.attempt }
+  | RearmLegacyWorkflow ↦ record { armed = true; auto_resume = d.arm_auto_resume; explicit_known = true; attempt = s.attempt }
+  | Dispatch ↦ record { armed = false; auto_resume = s.auto_resume; explicit_known = s.explicit_known; attempt = next_attempt_after d.dispatch_kind } ]
+
+-- 1. Bounded early retries: starting from a fresh failure (`NoEarlyAttempt`) with sufficient
+-- runway before `reset_ms`, at most two early retries (`EarlyRetryZero`, `EarlyRetryOne`) can
+-- fire before the third retry strictly transitions to `LimitResume` at `reset_ms`.
+pub early_retries_capped_at_two : (t0 t1 t2 reset_ms : ℕ)
+    → t0 + EarlyRetry0DelayMs < reset_ms
+    → t1 + EarlyRetry1DelayMs < reset_ms
+    → (let r0 = next_run_retry t0 reset_ms false NoEarlyAttempt in
+       let a1 = next_attempt_after r0.kind in
+       let r1 = next_run_retry t1 reset_ms false a1 in
+       let a2 = next_attempt_after r1.kind in
+       let r2 = next_run_retry t2 reset_ms false a2 in
+       (r0.kind ≡ EarlyRetryZero)
+         × (r1.kind ≡ EarlyRetryOne)
+         × (r2.kind ≡ LimitResume)
+         × (r2.at_ms ≡ reset_ms))
+early_retries_capped_at_two t0 t1 t2 reset_ms room0 room1 = (grind, grind, grind, grind)
+
+-- 2. Arm-then-resume liveness: an unarmed eligible non-workflow thread with `auto_resume_pref = true`
+-- before the 24h overdue cutoff arms cleanly, and once `reset_ms <= now_later` with no active snooze
+-- it dispatches `LimitResume`.
+pub arm_then_resume_at_reset : (failed_at_ms reset_ms now_arm now_resume : ℕ)
+    (snooze_pref allow_early : Bool)
+    → failed_at_ms < reset_ms
+    → now_arm ≤ reset_ms + MaxOverdueArmMs
+    → reset_ms ≤ now_resume
+    → (let s0 : ArmState = record { armed = false; auto_resume = false; explicit_known = false; attempt = NoEarlyAttempt } in
+       let d_arm = decide_limit_recovery
+             (record
+               { reset_valid = true
+               ; failed_at_ms = failed_at_ms
+               ; reset_ms = reset_ms
+               ; now_ms = now_arm
+               ; has_snooze = false
+               ; snoozed_until_ms = 0
+               })
+             (record
+               { eligible = true
+               ; same_run = false
+               ; same_reset = false
+               ; recovery_auto_resume = false
+               ; explicit_resume_known = false
+               ; recovery_matches_refused_source = false
+               ; refused_continuation_backoff = false
+               ; workflow_step = false
+               ; auto_resume_pref = true
+               ; snooze_pref = snooze_pref
+               ; attempt = s0.attempt
+               ; allow_early_retry = allow_early
+               }) in
+       let s1 = apply_arm s0 d_arm in
+       let d_resume = decide_limit_recovery
+             (record
+               { reset_valid = true
+               ; failed_at_ms = failed_at_ms
+               ; reset_ms = reset_ms
+               ; now_ms = now_resume
+               ; has_snooze = false
+               ; snoozed_until_ms = 0
+               })
+             (record
+               { eligible = true
+               ; same_run = s1.armed
+               ; same_reset = s1.armed
+               ; recovery_auto_resume = s1.auto_resume
+               ; explicit_resume_known = s1.explicit_known
+               ; recovery_matches_refused_source = false
+               ; refused_continuation_backoff = false
+               ; workflow_step = false
+               ; auto_resume_pref = false
+               ; snooze_pref = false
+               ; attempt = s1.attempt
+               ; allow_early_retry = allow_early
+               }) in
+       (d_arm.action ≡ Arm)
+         × (s1.auto_resume ≡ true)
+         × (d_resume.action ≡ Dispatch)
+         × (d_resume.dispatch_kind ≡ LimitResume))
+arm_then_resume_at_reset failed_at_ms reset_ms now_arm now_resume snooze_pref allow_early fresh timely due =
+  (grind, grind, grind, grind)
+
+-- 3. Snooze-only arm never dispatches: arming with `auto_resume_pref = false` and `snooze_pref = true`
+-- before `reset_ms` records `auto_resume = false`, so even once `now_later >= reset_ms` it stays skipped.
+pub snooze_only_arm_never_dispatches : (failed_at_ms reset_ms now_arm now_later : ℕ)
+    (allow_early : Bool)
+    → failed_at_ms < reset_ms
+    → now_arm < reset_ms
+    → reset_ms ≤ now_later
+    → (let s0 : ArmState = record { armed = false; auto_resume = false; explicit_known = false; attempt = NoEarlyAttempt } in
+       let d_arm = decide_limit_recovery
+             (record
+               { reset_valid = true
+               ; failed_at_ms = failed_at_ms
+               ; reset_ms = reset_ms
+               ; now_ms = now_arm
+               ; has_snooze = false
+               ; snoozed_until_ms = 0
+               })
+             (record
+               { eligible = true
+               ; same_run = false
+               ; same_reset = false
+               ; recovery_auto_resume = false
+               ; explicit_resume_known = false
+               ; recovery_matches_refused_source = false
+               ; refused_continuation_backoff = false
+               ; workflow_step = false
+               ; auto_resume_pref = false
+               ; snooze_pref = true
+               ; attempt = s0.attempt
+               ; allow_early_retry = allow_early
+               }) in
+       let s1 = apply_arm s0 d_arm in
+       let d_later = decide_limit_recovery
+             (record
+               { reset_valid = true
+               ; failed_at_ms = failed_at_ms
+               ; reset_ms = reset_ms
+               ; now_ms = now_later
+               ; has_snooze = false
+               ; snoozed_until_ms = 0
+               })
+             (record
+               { eligible = true
+               ; same_run = s1.armed
+               ; same_reset = s1.armed
+               ; recovery_auto_resume = s1.auto_resume
+               ; explicit_resume_known = s1.explicit_known
+               ; recovery_matches_refused_source = false
+               ; refused_continuation_backoff = false
+               ; workflow_step = false
+               ; auto_resume_pref = false
+               ; snooze_pref = false
+               ; attempt = s1.attempt
+               ; allow_early_retry = allow_early
+               }) in
+       (d_arm.action ≡ Arm)
+         × (d_arm.arm_snooze ≡ true)
+         × (s1.auto_resume ≡ false)
+         × (d_later.action ≡ Skip))
+snooze_only_arm_never_dispatches failed_at_ms reset_ms now_arm now_later allow_early fresh before due =
+  (grind, grind, grind, grind)
+
+-- 4. Carry-over across early retries: when `auto_resume` was already armed on a thread, even if the
+-- global `auto_resume_pref` is later turned off, failing an early retry re-arms with `auto_resume = true`
+-- for non-workflow threads.
+pub early_retry_failure_carries_auto_resume : (failed_at_ms reset_ms now_arm : ℕ)
+    → failed_at_ms < reset_ms
+    → now_arm ≤ reset_ms + MaxOverdueArmMs
+    → (let d = decide_limit_recovery
+             (record
+               { reset_valid = true
+               ; failed_at_ms = failed_at_ms
+               ; reset_ms = reset_ms
+               ; now_ms = now_arm
+               ; has_snooze = false
+               ; snoozed_until_ms = 0
+               })
+             (record
+               { eligible = true
+               ; same_run = false
+               ; same_reset = true
+               ; recovery_auto_resume = true
+               ; explicit_resume_known = true
+               ; recovery_matches_refused_source = false
+               ; refused_continuation_backoff = false
+               ; workflow_step = false
+               ; auto_resume_pref = false
+               ; snooze_pref = false
+               ; attempt = AfterZero
+               ; allow_early_retry = true
+               }) in
+       (d.action ≡ Arm) × (d.arm_auto_resume ≡ true))
+early_retry_failure_carries_auto_resume failed_at_ms reset_ms now_arm fresh timely = (grind, grind)
