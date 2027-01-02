@@ -78,6 +78,7 @@ import { forkParked } from "../../serverActivation.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
+import { turnItemReplyText } from "../../fork/turnItemReplyText.ts";
 import { assertThreadNotSealed } from "../../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { fromLinkError, isPeerTransportFailure } from "../PeerMcpClient.ts";
@@ -640,7 +641,7 @@ const make = Effect.gen(function* () {
 
   /** The conversation the thread shows: with what a fork inherits, without what was rewound. */
   const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
-    { id: threadId, captain, captainEndedAt }: OrchestrationV2AppThread,
+    { id: threadId, captain }: OrchestrationV2AppThread,
     destination: MoveDestination,
   ) {
     const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
@@ -649,19 +650,22 @@ const make = Effect.gen(function* () {
     let beforePosition = Number.POSITIVE_INFINITY;
     while (newestFirst.length < 2_000) {
       const page = yield* threads.getTimelinePage(threadId, {
-        // What a captain told the user sits in its tool calls.
-        view: captain == null && captainEndedAt == null ? "messages" : "activity",
+        // Spoken replies and what a captain told the user sit in completed inline tool calls.
+        view: "messages",
+        includeInlineDynamicTools: true,
         beforePosition,
         limit: 2_000,
       });
       for (const { item } of page.items.toReversed()) {
         const startedAt = item.startedAt ?? item.updatedAt;
-        if (item.type === "dynamic_tool" && item.status === "completed") {
-          const text = sentMessageFromToolItem(item);
-          if (text !== undefined)
+        if (item.type === "dynamic_tool") {
+          const text =
+            turnItemReplyText(item) ??
+            (item.status === "completed" ? sentMessageFromToolItem(item) : undefined);
+          if (text !== undefined && text.trim() !== "")
             newestFirst.push({
               role: "assistant",
-              text,
+              text: text.slice(0, 200_000),
               createdAt: DateTime.formatIso(startedAt),
             });
           continue;
@@ -672,21 +676,25 @@ const make = Effect.gen(function* () {
           !(item.type === "user_message" && item.createdBy === "user")
         )
           continue;
-        if (
-          (item.type !== "user_message" && item.type !== "assistant_message") ||
-          (item.type === "assistant_message" && item.streaming) ||
-          item.text.trim() === ""
-        )
+        if (item.type === "user_message") {
+          if (item.text.trim() === "") continue;
+          const context = importableContext(item.context);
+          const sender = yield* senderFor(item, destination, titles);
+          newestFirst.push({
+            role: "user",
+            text: item.text.slice(0, 200_000),
+            createdAt: DateTime.formatIso(startedAt),
+            ...(context ? { context } : {}),
+            ...(sender ? { sender } : {}),
+          });
           continue;
-        const context = item.type === "user_message" ? importableContext(item.context) : undefined;
-        const sender =
-          item.type === "user_message" ? yield* senderFor(item, destination, titles) : undefined;
+        }
+        const reply = turnItemReplyText(item);
+        if (reply === undefined || reply.trim() === "") continue;
         newestFirst.push({
-          role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
-          text: item.text.slice(0, 200_000),
+          role: "assistant",
+          text: reply.slice(0, 200_000),
           createdAt: DateTime.formatIso(startedAt),
-          ...(context ? { context } : {}),
-          ...(sender ? { sender } : {}),
         });
       }
       if (!page.hasEarlier) break;

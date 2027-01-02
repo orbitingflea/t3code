@@ -726,3 +726,257 @@ it.effect("portable fork history stops at /clear (freshContext) and drops ancest
     assert.deepEqual(texts, ["after clear"]);
   }),
 );
+
+function spokenToolItem(input: {
+  readonly id: string;
+  readonly ordinal: number;
+  readonly toolName: string;
+  readonly status?: "completed" | "running" | "failed" | "cancelled";
+  readonly input?: unknown;
+  readonly output?: unknown;
+}): OrchestrationV2TurnItem {
+  const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+  return {
+    id: TurnItemId.make(`turn-item:${input.id}`),
+    threadId: ThreadId.make("thread:spoken-handoff"),
+    runId: RunId.make("run:spoken-1"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: input.ordinal,
+    status: input.status ?? "completed",
+    title: null,
+    startedAt: now,
+    completedAt: input.status === "running" ? null : now,
+    updatedAt: now,
+    type: "dynamic_tool",
+    toolName: input.toolName,
+    input: input.input ?? null,
+    ...(input.output === undefined ? {} : { output: input.output }),
+  };
+}
+
+it.layer(layerTest)("ContextHandoffService spoken replies", (it) => {
+  it.effect(
+    "includes heard spoken replies in fork merge-back, side chat context, and legacy import summaries",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const completedText = "Build succeeded. All checks are green.";
+        const interruptedText = "First heard sentence. Unheard second sentence.";
+        const draftText = "Released draft answer.";
+        const executeText = "Code mode spoken answer.";
+        const items: ReadonlyArray<OrchestrationV2TurnItem> = [
+          importedItem({ role: "user", id: "spoken-q", text: "What happened?", ordinal: 1 }),
+          spokenToolItem({
+            id: "voice-speak",
+            ordinal: 2,
+            toolName: "mcp__t3-code__voice_speak",
+            output: {
+              spokenMessage: {
+                status: "completed",
+                text: completedText,
+                heardCount: 2,
+                totalSentences: 2,
+                cutoffCharIndex: completedText.length,
+              },
+            },
+          }),
+          spokenToolItem({
+            id: "voice-interrupted",
+            ordinal: 3,
+            toolName: "t3-code.voice_speak",
+            output: {
+              spokenMessage: {
+                status: "interrupted",
+                text: interruptedText,
+                heardCount: 1,
+                totalSentences: 2,
+                cutoffCharIndex: "First heard sentence.".length,
+                interruptReason: "barge_in",
+              },
+            },
+          }),
+          spokenToolItem({
+            id: "voice-release-draft",
+            ordinal: 4,
+            toolName: "t3-code.voice_release_draft",
+            output: {
+              spokenMessage: {
+                status: "completed",
+                text: draftText,
+                heardCount: 1,
+                totalSentences: 1,
+                cutoffCharIndex: draftText.length,
+              },
+            },
+          }),
+          spokenToolItem({
+            id: "code-mode-execute",
+            ordinal: 5,
+            toolName: "execute",
+            output: JSON.stringify({
+              spokenMessage: {
+                status: "completed",
+                text: executeText,
+                heardCount: 1,
+                totalSentences: 1,
+                cutoffCharIndex: executeText.length,
+              },
+            }),
+          }),
+          // Unheard, running, failed, errored, and non-spoken dynamic tools must stay out.
+          spokenToolItem({
+            id: "voice-unheard",
+            ordinal: 6,
+            toolName: "mcp__t3-code__voice_speak",
+            output: {
+              spokenMessage: {
+                status: "interrupted",
+                text: "UNHEARD_SPOKEN_TEXT",
+                heardCount: 0,
+                totalSentences: 1,
+                cutoffCharIndex: 0,
+                interruptReason: "barge_in",
+              },
+            },
+          }),
+          spokenToolItem({
+            id: "voice-running",
+            ordinal: 7,
+            toolName: "mcp__t3-code__voice_speak",
+            status: "running",
+            input: { text: "STILL_SPEAKING_TEXT" },
+          }),
+          spokenToolItem({
+            id: "voice-failed",
+            ordinal: 8,
+            toolName: "mcp__t3-code__voice_speak",
+            status: "failed",
+            output: {
+              spokenMessage: {
+                status: "completed",
+                text: "FAILED_SPOKEN_TEXT",
+                heardCount: 1,
+                totalSentences: 1,
+                cutoffCharIndex: "FAILED_SPOKEN_TEXT".length,
+              },
+            },
+          }),
+          spokenToolItem({
+            id: "voice-errored",
+            ordinal: 9,
+            toolName: "mcp__t3-code__voice_speak",
+            output: {
+              isError: true,
+              spokenMessage: {
+                status: "completed",
+                text: "ERRORED_SPOKEN_TEXT",
+                heardCount: 1,
+                totalSentences: 1,
+                cutoffCharIndex: "ERRORED_SPOKEN_TEXT".length,
+              },
+            },
+          }),
+          spokenToolItem({
+            id: "other-tool",
+            ordinal: 10,
+            toolName: "bash",
+            output: "NON_SPOKEN_TOOL_OUTPUT",
+          }),
+        ];
+
+        const forkDelta = yield* service.prepareForkDelta({
+          sourceThreadId: ThreadId.make("thread:spoken-handoff"),
+          targetThreadId: ThreadId.make("thread:parent"),
+          targetRunId: RunId.make("run:merge-back-spoken"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("codex"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          deltaItems: items,
+          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        });
+
+        const sideChat = ContextHandoffService.makeSideChatContext({
+          parentThreadId: ThreadId.make("thread:spoken-handoff"),
+          digest: [
+            ...items,
+            {
+              ...importedItem({
+                role: "assistant",
+                id: "streaming-partial",
+                text: "Streaming partial reply",
+                ordinal: 11,
+              }),
+              streaming: true,
+            } as OrchestrationV2TurnItem,
+          ],
+        });
+
+        const legacyImport = yield* service.prepareLegacyImport({
+          threadId: ThreadId.make("thread:spoken-handoff"),
+          targetRunId: RunId.make("run:legacy-spoken"),
+          toProviderThreadId: ProviderThreadId.make("provider-thread:legacy"),
+          toProviderInstanceId: ProviderInstanceId.make("codex"),
+          items,
+          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        });
+
+        const providerHandoff = yield* service.prepareProviderHandoff({
+          threadId: ThreadId.make("thread:spoken-handoff"),
+          targetRunId: RunId.make("run:provider-spoken"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claude"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "full_thread_summary",
+          items,
+          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        });
+
+        for (const summary of [forkDelta.summaryText, sideChat]) {
+          assert.include(summary, `- Assistant: ${completedText}`);
+          assert.include(summary, "- Assistant: First heard sentence.");
+          assert.include(summary, `- Assistant: ${draftText}`);
+          assert.include(summary, `- Assistant: ${executeText}`);
+          assert.notInclude(summary, "Unheard second sentence.");
+          assert.notInclude(summary, "[Stopped here]");
+          assert.notInclude(summary, "UNHEARD_SPOKEN_TEXT");
+          assert.notInclude(summary, "STILL_SPEAKING_TEXT");
+          assert.notInclude(summary, "FAILED_SPOKEN_TEXT");
+          assert.notInclude(summary, "ERRORED_SPOKEN_TEXT");
+          assert.notInclude(summary, "NON_SPOKEN_TOOL_OUTPUT");
+        }
+        assert.include(sideChat, "- Assistant: Streaming partial reply");
+
+        assert.include(legacyImport.summaryText, `Assistant:\n${completedText}`);
+        assert.include(legacyImport.summaryText, "Assistant:\nFirst heard sentence.");
+        assert.include(legacyImport.summaryText, `Assistant:\n${draftText}`);
+        assert.include(legacyImport.summaryText, `Assistant:\n${executeText}`);
+        assert.notInclude(legacyImport.summaryText, "Unheard second sentence.");
+        assert.notInclude(legacyImport.summaryText, "UNHEARD_SPOKEN_TEXT");
+
+        for (const handoff of [forkDelta, legacyImport, providerHandoff]) {
+          const assistantHistory = (handoff.history?.messages ?? [])
+            .filter((message) => message.kind === "assistant_message")
+            .map((message) => message.text);
+          assert.deepEqual(assistantHistory, [
+            completedText,
+            "First heard sentence.",
+            draftText,
+            executeText,
+          ]);
+        }
+        assert.include(providerHandoff.summaryText, completedText);
+        assert.include(providerHandoff.summaryText, "First heard sentence.");
+        assert.notInclude(providerHandoff.summaryText, "Unheard second sentence.");
+      }),
+  );
+});
