@@ -41,7 +41,10 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2LinkedSender,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
@@ -634,19 +637,40 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread !== undefined &&
       isVoiceFastThreadId(limited.thread.threadId) &&
       Option.isSome(projections)
-        ? yield* projections.value
-            .getThreadRecords(limited.thread.threadId, ["messages"], {
-              messageRoles: ["user"],
-              recentMessageLimit: 1,
-            })
-            .pipe(
-              Effect.map(({ messages }) =>
-                messages[0] === undefined
-                  ? undefined
-                  : speakingPolicyOfLiveVoice(extractLiveVoiceContext(messages[0].context)),
-              ),
-              Effect.orElseSucceed(() => undefined),
-            )
+        ? yield* Effect.gen(function* () {
+            const threadId = limited.thread!.threadId;
+            const { runs } = yield* projections.value.getThreadRecords(threadId, ["runs"], {
+              latestStartedRunOnly: true,
+            });
+            const activeRun = runs[0];
+            if (activeRun === undefined) return undefined;
+            const { turnItems } = yield* projections.value.getThreadRecords(
+              threadId,
+              ["turnItems"],
+              { turnItemRunIds: [activeRun.id] },
+            );
+            let delivered:
+              | Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
+              | undefined;
+            let initialPending:
+              | Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
+              | undefined;
+            for (const item of turnItems) {
+              if (item.type !== "user_message" || item.steerDropped === true) continue;
+              if (item.status !== "pending") delivered = item;
+              else initialPending ??= item;
+            }
+            const activeItem = delivered ?? initialPending;
+            if (activeItem !== undefined) {
+              return speakingPolicyOfLiveVoice(extractLiveVoiceContext(activeItem.context));
+            }
+            const { messages } = yield* projections.value.getThreadRecords(threadId, ["messages"], {
+              messageIds: [activeRun.userMessageId],
+            });
+            return messages[0] === undefined
+              ? undefined
+              : speakingPolicyOfLiveVoice(extractLiveVoiceContext(messages[0].context));
+          }).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {

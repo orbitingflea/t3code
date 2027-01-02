@@ -10,6 +10,7 @@ import {
   ProjectId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { DeviceId } from "@t3tools/contracts/device";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -19,6 +20,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { createLiveVoiceContextRecord } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Context from "effect/Context";
@@ -48,6 +50,13 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import {
+  makeRun,
+  makeThread,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
@@ -60,7 +69,9 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
@@ -2604,4 +2615,292 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "resolves fast-thread speakingPolicy from the active started run instead of a queued turn",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mcp-speaking-policy-" });
+        const now = yield* DateTime.now;
+        const fastThreadId = voiceFastThreadIdOf(ThreadId.make("thread-speaking-policy"));
+        const run1Id = RunId.make("run-speaking-1");
+        const run2Id = RunId.make("run-speaking-2");
+        const msg1Id = MessageId.make("msg-speaking-1");
+        const msg2Id = MessageId.make("msg-speaking-2");
+        const steerMsgId = MessageId.make("msg-speaking-steer");
+
+        const voiceContext = (speakingPolicy: "tool_only" | "prefix_speak_silent") => {
+          const base = createLiveVoiceContextRecord({
+            replyMode: speakingPolicy === "tool_only" ? "spoken" : "text",
+          });
+          return {
+            version: 1 as const,
+            records: [
+              {
+                ...base,
+                payload: {
+                  ...(base.payload as Record<string, unknown>),
+                  duplex: { track: "fast" as const, speakingPolicy },
+                },
+              },
+            ],
+          };
+        };
+
+        const probeTool = Tool.make("probe_speaking_policy", {
+          description: "Returns the authenticated speakingPolicy for the request.",
+          success: Schema.Struct({
+            speakingPolicy: Schema.NullOr(Schema.String),
+          }),
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        });
+        const probeToolkit = Toolkit.make(probeTool);
+        const probeHandlers = McpToolAccess.toLayer(
+          probeToolkit,
+          Effect.succeed({
+            probe_speaking_policy: McpToolAccess.reads(() =>
+              McpInvocationContext.McpInvocationContext.pipe(
+                Effect.map((scope) => ({
+                  speakingPolicy: scope.speakingPolicy ?? null,
+                })),
+              ),
+            ),
+          }),
+        );
+
+        const persistenceContext = yield* Layer.build(
+          Layer.mergeAll(RuntimeLayer.layerEventSink, ProjectionStore.layer).pipe(
+            Layer.provideMerge(Sqlite.layerMemory),
+            Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
+          ),
+        );
+        const sink = Context.get(persistenceContext, EventSink.EventSinkV2);
+        const registryContext = yield* Layer.build(layerSessionRegistry);
+        const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+        const issued = yield* registry.issue({
+          threadId: fastThreadId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["orchestration"]),
+        });
+        const token = issued.config.authorizationHeader.slice("Bearer ".length);
+
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          McpHttpServer.toolkitRegistration(probeToolkit, probeHandlers),
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(Layer.succeedContext(persistenceContext)),
+          Layer.provide(Layer.succeedContext(registryContext)),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+
+        const callProbe = () =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+            };
+            const initialize = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            const response = yield* httpClient.post("/mcp", {
+              headers: {
+                ...headers,
+                "mcp-session-id": initialize.headers["mcp-session-id"]!,
+                "mcp-protocol-version": "2025-06-18",
+              },
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"probe_speaking_policy","arguments":{}}}`,
+                "application/json",
+              ),
+            });
+            const body = (yield* response.json) as {
+              result?: { structuredContent?: { speakingPolicy: string | null } };
+            };
+            return body.result?.structuredContent?.speakingPolicy ?? null;
+          });
+
+        const t1 = now;
+        const t2 = DateTime.add(now, { seconds: 1 });
+        const t3 = DateTime.add(now, { seconds: 2 });
+        const makeMsgEvent = (
+          eventId: string,
+          messageId: MessageId,
+          runId: RunId,
+          at: DateTime.Utc,
+          speakingPolicy: "tool_only" | "prefix_speak_silent",
+        ) => ({
+          id: EventId.make(eventId),
+          type: "message.updated" as const,
+          threadId: fastThreadId,
+          occurredAt: at,
+          payload: {
+            id: messageId,
+            threadId: fastThreadId,
+            runId,
+            nodeId: null,
+            role: "user" as const,
+            text: "hi",
+            context: voiceContext(speakingPolicy),
+            attachments: [],
+            streaming: false,
+            createdBy: "user" as const,
+            creationSource: "web" as const,
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        const makeUserItem = (
+          id: string,
+          messageId: MessageId,
+          runId: RunId,
+          ordinal: number,
+          status: "pending" | "completed",
+          inputIntent: "turn_start" | "queued_turn" | "steer",
+          speakingPolicy: "tool_only" | "prefix_speak_silent",
+          at: DateTime.Utc,
+        ) => ({
+          id: TurnItemId.make(id),
+          threadId: fastThreadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          type: "user_message" as const,
+          status,
+          title: null,
+          messageId,
+          inputIntent,
+          text: "hi",
+          context: voiceContext(speakingPolicy),
+          attachments: [],
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          startedAt: status === "pending" ? null : at,
+          completedAt: status === "completed" ? at : null,
+          updatedAt: at,
+        });
+
+        // Active run 1 (tool_only) with a queued run 2 (prefix_speak_silent) after mode switch.
+        yield* sink.write({
+          events: [
+            threadCreatedEvent("evt-sp-thread", makeThread(fastThreadId, t1), t1),
+            runEvent(
+              "evt-sp-run-1",
+              "run.created",
+              makeRun(fastThreadId, run1Id, t1, {
+                ordinal: 1,
+                status: "running",
+                userMessageId: msg1Id,
+                startedAt: t1,
+              }),
+              t1,
+            ),
+            makeMsgEvent("evt-sp-msg-1", msg1Id, run1Id, t1, "tool_only"),
+            turnItemUpdatedEvent(
+              "evt-sp-item-1",
+              makeUserItem(
+                "item-sp-1",
+                msg1Id,
+                run1Id,
+                1,
+                "completed",
+                "turn_start",
+                "tool_only",
+                t1,
+              ),
+              t1,
+            ),
+            runEvent(
+              "evt-sp-run-2",
+              "run.created",
+              makeRun(fastThreadId, run2Id, t2, {
+                ordinal: 2,
+                status: "queued",
+                userMessageId: msg2Id,
+              }),
+              t2,
+            ),
+            makeMsgEvent("evt-sp-msg-2", msg2Id, run2Id, t2, "prefix_speak_silent"),
+            turnItemUpdatedEvent(
+              "evt-sp-item-2",
+              makeUserItem(
+                "item-sp-2",
+                msg2Id,
+                run2Id,
+                2,
+                "pending",
+                "queued_turn",
+                "prefix_speak_silent",
+                t2,
+              ),
+              t2,
+            ),
+          ],
+        });
+
+        // Must keep run 1's tool_only policy while run 2 is still queued.
+        expect(yield* callProbe()).toBe("tool_only");
+
+        // An unread pending steer on run 1 must not switch policy before delivery.
+        yield* sink.write({
+          events: [
+            makeMsgEvent("evt-sp-steer", steerMsgId, run1Id, t3, "prefix_speak_silent"),
+            turnItemUpdatedEvent(
+              "evt-sp-item-steer-pending",
+              makeUserItem(
+                "item-sp-steer",
+                steerMsgId,
+                run1Id,
+                3,
+                "pending",
+                "steer",
+                "prefix_speak_silent",
+                t3,
+              ),
+              t3,
+            ),
+          ],
+        });
+        expect(yield* callProbe()).toBe("tool_only");
+
+        // Once the steer is delivered, run 1 adopts its updated policy.
+        yield* sink.write({
+          events: [
+            turnItemUpdatedEvent(
+              "evt-sp-item-steer-done",
+              makeUserItem(
+                "item-sp-steer",
+                steerMsgId,
+                run1Id,
+                3,
+                "completed",
+                "steer",
+                "prefix_speak_silent",
+                t3,
+              ),
+              t3,
+            ),
+          ],
+        });
+        expect(yield* callProbe()).toBe("prefix_speak_silent");
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer, NodeCrypto.layer),
+      ),
+    ),
 );
