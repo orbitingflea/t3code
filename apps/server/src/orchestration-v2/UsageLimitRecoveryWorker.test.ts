@@ -518,6 +518,190 @@ describe("limitRecoveryCommand arming", () => {
     assert.equal(arm?.type, "thread.metadata.update");
   });
 
+  it.effect(
+    "carries forward per-thread auto-resume when a timed early retry fails with a new reset and quota refills",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const oldResetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+        const newResetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
+        const driver = ProviderDriverKind.make("codex");
+        const instanceId = ProviderInstanceId.make("codex");
+        const usage = yield* SubscriptionRef.make<ReadonlyArray<ServerProvider>>([]);
+        const publishUsage = (usedPercent: number) =>
+          Effect.gen(function* () {
+            const checkedAt = DateTime.formatIso(yield* DateTime.now);
+            yield* SubscriptionRef.set(usage, [
+              {
+                instanceId,
+                driver,
+                enabled: true,
+                installed: true,
+                version: null,
+                status: "ready",
+                auth: { status: "authenticated" },
+                checkedAt,
+                models: [],
+                slashCommands: [],
+                skills: [],
+                usageLimits: {
+                  checkedAt,
+                  windows: [
+                    {
+                      id: "primary",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent,
+                      resetsAt: newResetAt,
+                    },
+                  ],
+                },
+              },
+            ]);
+          });
+        const layerRegistry = Layer.effect(
+          ProviderRegistry.ProviderRegistry,
+          Effect.map(ProviderRegistry.ProviderRegistry, (empty) => ({
+            ...empty,
+            getProviders: SubscriptionRef.get(usage),
+            streamChanges: SubscriptionRef.changes(usage),
+            refreshUsageLimits: () => Effect.void,
+          })),
+        ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+        const layerTest = Layer.mergeAll(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "usage-limit-refill-carry-forward" },
+            ProviderAdapterRegistry.layerSingle(
+              McpToolkitSupport.makeScriptedProviderAdapter({
+                instanceId,
+                driver,
+                model: "gpt-5.4",
+                cwd: process.cwd(),
+                capabilities: CodexProviderCapabilities,
+                turns: [],
+              }),
+            ),
+            { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+          ),
+          layerRegistry,
+          Scheduler.layer,
+          ServerSettings.layerTest({
+            autoResumeLimitedThreads: false,
+            snoozeLimitedThreads: true,
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const threadId = ThreadId.make("thread:refill-carry-forward");
+          const initialRunId = RunId.make("run:initial");
+          const retryRunId = RunId.make("run:early-retry-0");
+          const initialRun = makeRun(threadId, initialRunId, now, {
+            status: "failed",
+            completedAt: now,
+          });
+          yield* sink.write({
+            events: [
+              threadCreatedEvent(
+                "event:carry:thread",
+                makeThread(threadId, now, {
+                  limitRecovery: {
+                    runId: initialRunId,
+                    resetAt: oldResetAt,
+                    autoResume: true,
+                    explicitResume: true,
+                  },
+                }),
+                now,
+              ),
+              runEvent("event:carry:initial-run", "run.created", initialRun, now),
+              turnItemUpdatedEvent(
+                "event:carry:initial-error",
+                {
+                  id: TurnItemId.make("item:carry:initial-error"),
+                  type: "error",
+                  threadId,
+                  runId: initialRunId,
+                  nodeId: initialRun.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "failed",
+                  title: "Usage limit reached",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  failure: {
+                    class: "usage_limit",
+                    message: "Limit reached.",
+                    code: null,
+                    retryable: null,
+                    resetAt: oldResetAt,
+                  },
+                },
+                now,
+              ),
+            ],
+          });
+          yield* Layer.build(UsageLimitRecoveryWorker.layer);
+          yield* TestClock.adjust("1 second");
+          yield* publishUsage(100);
+          yield* TestClock.adjust("1 second");
+          const failedRetryAt = yield* DateTime.now;
+          const retryRun = makeRun(threadId, retryRunId, failedRetryAt, {
+            ordinal: 2,
+            status: "failed",
+            completedAt: failedRetryAt,
+            userMessageId: MessageId.make(
+              `limit-retry:0:${threadId}:${initialRunId}:${Date.parse(oldResetAt)}:user-req`,
+            ),
+          });
+          yield* sink.write({
+            events: [
+              runEvent("event:carry:run", "run.created", retryRun, failedRetryAt),
+              turnItemUpdatedEvent(
+                "event:carry:error",
+                {
+                  id: TurnItemId.make("item:carry:error"),
+                  type: "error",
+                  threadId,
+                  runId: retryRunId,
+                  nodeId: retryRun.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "failed",
+                  title: "Usage limit reached",
+                  startedAt: failedRetryAt,
+                  completedAt: failedRetryAt,
+                  updatedAt: failedRetryAt,
+                  failure: {
+                    class: "usage_limit",
+                    message: "Limit reached.",
+                    code: null,
+                    retryable: null,
+                    resetAt: newResetAt,
+                  },
+                },
+                failedRetryAt,
+              ),
+            ],
+          });
+          yield* TestClock.adjust("1 second");
+          yield* publishUsage(0);
+          yield* TestClock.adjust("10 seconds");
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(after.thread.limitRecovery?.runId, retryRunId);
+          assert.equal(after.thread.limitRecovery?.resetAt, newResetAt);
+          assert.isTrue(after.thread.limitRecovery?.autoResume);
+        }).pipe(Effect.scoped, Effect.provide(layerTest));
+      }),
+  );
+
   it.effect.each([
     { cancel: "after its limit", cancelStatus: "failed", resumed: false },
     { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },

@@ -51,6 +51,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { earlyLimitRecoveryCommand, nextThreadRetry } from "./usageLimitEarlyRetry.ts";
+import { limitRecoveryCommand } from "../orchestration-v2/usageLimitRecovery.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -1248,4 +1249,37 @@ it("does not restart timed early retries after a refill retry is refused with th
   const atReset = earlyLimitRecoveryCommand(thread, true, Date.parse(resetAt));
   assert(atReset?.type === "message.dispatch");
   assert.include(atReset.messageId, "limit-resume:thread:");
+});
+
+it("does not advance a workflow step before its reset on a quota refill", () => {
+  const failedAt = DateTime.makeUnsafe("2026-07-01T09:00:00.000Z");
+  const resetAt = "2026-07-01T14:00:00.000Z";
+  const runId = RunId.make("run-workflow");
+  const thread = {
+    id: ThreadId.make("thread-workflow"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    status: "failed" as const,
+    lastErrorClass: "usage_limit" as const,
+    latestRunId: runId,
+    latestRunMessageId: MessageId.make("user-message"),
+    latestRunCompletedAt: failedAt,
+    usageLimitResetAt: resetAt,
+    updatedAt: failedAt,
+    archivedAt: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("thread-workflow"),
+      workflowStep: true,
+    },
+    settledOverride: null,
+    pendingRuntimeRequest: null,
+    limitRecovery: { runId, resetAt, autoResume: true, explicitResume: true },
+    snoozedUntil: null,
+  };
+  const beforeReset = DateTime.toEpochMillis(failedAt) + 30 * 60_000;
+  assert.isNull(limitRecoveryCommand(thread, true, beforeReset, false, true));
+  const atReset = limitRecoveryCommand(thread, true, Date.parse(resetAt), false, true);
+  assert(atReset?.type === "message.dispatch");
+  assert.include(atReset.messageId, "limit-resume:thread-workflow:");
 });
