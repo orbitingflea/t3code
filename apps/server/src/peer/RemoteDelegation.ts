@@ -146,10 +146,20 @@ const RemoteDelegationClaimsTool = Tool.make("t3_thread_delegation_claims", {
  * like a local one, without a child thread, and a follower completes it when
  * the thread there ends, so the parent wakes as it would for a local child.
  */
+type RemoteFollowUpRequest = Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId"> & {
+  readonly answeredRequestId?: RuntimeRequestId;
+};
+
 type RemoteFollowUpRunResult = Extract<
   OrchestratorMcpThreadSendResult,
   { readonly status: string }
 >;
+
+type RemoteFollowUpResult<TSent extends OrchestratorMcpThreadSendResult> = [TSent] extends [
+  RemoteFollowUpRunResult,
+]
+  ? RemoteFollowUpRunResult
+  : OrchestratorMcpThreadSendResult;
 
 export class RemoteDelegation extends Context.Service<
   RemoteDelegation,
@@ -166,24 +176,12 @@ export class RemoteDelegation extends Context.Service<
      * Makes a send or answer that started a run on one of this thread's tasks a new task, unless
      * that task is still open and waits for the answer. Tells this thread if any other send is refused.
      */
-    readonly followUp: {
-      (
-        scope: McpInvocationContext.McpInvocationScope,
-        environmentId: EnvironmentId,
-        request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId"> & {
-          readonly answeredRequestId?: RuntimeRequestId;
-        },
-        sent: RemoteFollowUpRunResult,
-      ): Effect.Effect<RemoteFollowUpRunResult, OrchestratorMcpFailure>;
-      (
-        scope: McpInvocationContext.McpInvocationScope,
-        environmentId: EnvironmentId,
-        request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId"> & {
-          readonly answeredRequestId?: RuntimeRequestId;
-        },
-        sent: OrchestratorMcpThreadSendResult,
-      ): Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
-    };
+    readonly followUp: <TSent extends OrchestratorMcpThreadSendResult>(
+      scope: McpInvocationContext.McpInvocationScope,
+      environmentId: EnvironmentId,
+      request: RemoteFollowUpRequest,
+      sent: TSent,
+    ) => Effect.Effect<RemoteFollowUpResult<TSent>, OrchestratorMcpFailure>;
     /**
      * Stops the task's thread there, then completes it here as cancelled. A
      * task that already has its result keeps it; its thread there is still
@@ -590,9 +588,7 @@ const make = Effect.gen(function* () {
   const trackRun = Effect.fn("RemoteDelegation.trackRun")(function* (
     scope: McpInvocationContext.McpInvocationScope,
     environmentId: EnvironmentId,
-    request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId"> & {
-      readonly answeredRequestId?: RuntimeRequestId;
-    },
+    request: RemoteFollowUpRequest,
     sent: RemoteFollowUpRunResult,
   ): Effect.fn.Return<RemoteFollowUpRunResult, OrchestratorMcpFailure> {
     // A steer joins a run that is already some task's, or no one's.
@@ -747,19 +743,23 @@ const make = Effect.gen(function* () {
     return { ...sent, taskId };
   });
 
-  const followUpImpl = Effect.fn("RemoteDelegation.followUp")(function* (
+  const followUp = Effect.fn("RemoteDelegation.followUp")(function* <
+    TSent extends OrchestratorMcpThreadSendResult,
+  >(
     scope: McpInvocationContext.McpInvocationScope,
     environmentId: EnvironmentId,
-    request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId"> & {
-      readonly answeredRequestId?: RuntimeRequestId;
-    },
-    sent: OrchestratorMcpThreadSendResult,
-  ): Effect.fn.Return<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure> {
+    request: RemoteFollowUpRequest,
+    sent: TSent,
+  ): Effect.fn.Return<RemoteFollowUpResult<TSent>, OrchestratorMcpFailure> {
     // A steer, held send, or skipped send does not start or queue a run to track.
-    if (!("status" in sent) || sent.delivery === "steered") return sent;
+    if (!("status" in sent) || sent.delivery === "steered") {
+      return sent as RemoteFollowUpResult<TSent>;
+    }
     const record = trackRun(scope, environmentId, request, sent);
     // An answer cannot be sent again, so retry in case the parent's run ended just now.
-    if (request.answeredRequestId !== undefined) return yield* Effect.retry(record, { times: 2 });
+    if (request.answeredRequestId !== undefined) {
+      return (yield* Effect.retry(record, { times: 2 })) as RemoteFollowUpResult<TSent>;
+    }
     const recorded = yield* record;
     // Returned as it came, the send is no task of this thread's. Its `taskId` can still name one
     // that the thread's own parent there follows.
@@ -768,35 +768,8 @@ const make = Effect.gen(function* () {
         Effect.forkIn(followers),
       );
     }
-    return recorded;
+    return recorded as RemoteFollowUpResult<TSent>;
   });
-
-  function followUp(
-    scope: McpInvocationContext.McpInvocationScope,
-    environmentId: EnvironmentId,
-    request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId"> & {
-      readonly answeredRequestId?: RuntimeRequestId;
-    },
-    sent: RemoteFollowUpRunResult,
-  ): Effect.Effect<RemoteFollowUpRunResult, OrchestratorMcpFailure>;
-  function followUp(
-    scope: McpInvocationContext.McpInvocationScope,
-    environmentId: EnvironmentId,
-    request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId"> & {
-      readonly answeredRequestId?: RuntimeRequestId;
-    },
-    sent: OrchestratorMcpThreadSendResult,
-  ): Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
-  function followUp(
-    scope: McpInvocationContext.McpInvocationScope,
-    environmentId: EnvironmentId,
-    request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId"> & {
-      readonly answeredRequestId?: RuntimeRequestId;
-    },
-    sent: OrchestratorMcpThreadSendResult,
-  ): Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure> {
-    return followUpImpl(scope, environmentId, request, sent);
-  }
 
   /**
    * Completes `task` here with its thread there's final state. Each attempt is its own
