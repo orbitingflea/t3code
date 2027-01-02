@@ -579,18 +579,14 @@ describe("omitOlderSettledShells", () => {
           sideChat: true,
         },
       });
-      const compactionFork = row(
-        voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1")),
-        0,
-        {
-          lineage: {
-            parentThreadId: fastSideChat.id,
-            relationshipToParent: "fork",
-            rootThreadId: settledParent.id,
-            sideChatContextThreadId: settledParent.id,
-          },
+      const compactionFork = row(voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1")), 0, {
+        lineage: {
+          parentThreadId: fastSideChat.id,
+          relationshipToParent: "fork",
+          rootThreadId: settledParent.id,
+          sideChatContextThreadId: settledParent.id,
         },
-      );
+      });
       const all = [...newest, settledParent, fastSideChat, compactionFork];
       let requestedIds: ReadonlyArray<ThreadId> | undefined;
       const { snapshot } = yield* loadSubscriberShellSnapshot({

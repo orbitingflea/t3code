@@ -900,29 +900,32 @@ describe("AgentAwarenessRelay", () => {
           sideChatContextThreadId: SECOND_THREAD_ID,
         },
       });
-      const { relay, secrets, publications } = yield* makeTestRelay({
-        readShell: (threadId) => Effect.succeed(threadId === compactionId ? compactionShell : null),
-      });
-      yield* relay.publishThread(compactionId);
+      const readShell = (threadId: ThreadId) =>
+        Effect.succeed(threadId === compactionId ? compactionShell : null);
+      const first = yield* makeTestRelay({ readShell });
+      yield* first.relay.publishThread(compactionId);
       yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.equal(publications.length, 0);
+      yield* first.relay.drain;
+      assert.equal(first.publications.length, 0);
 
-      yield* secrets.set(
+      yield* first.secrets.set(
         AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
         new TextEncoder().encode(JSON.stringify([compactionId])),
       );
-      yield* relay.start();
+      const restarted = yield* makeTestRelay({ sharedSecrets: first.secrets, readShell });
+      yield* restarted.relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* restarted.relay.drain;
       yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.deepEqual(
-        publications.map((publication) => ({
-          threadId: publication.threadId,
-          state: publication.state,
-        })),
-        [{ threadId: compactionId, state: null }],
+      yield* restarted.relay.drain;
+      assert.equal(restarted.publications.length, 1);
+      assert.isTrue(
+        decodeURIComponent(restarted.publications[0]?.url ?? "").includes(
+          `/threads/${compactionId}/`,
+        ),
       );
-      assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
+      assert.equal(restarted.publications[0]?.state, null);
+      assert.isTrue(Option.isNone(yield* first.secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
     }),
   );
 

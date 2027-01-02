@@ -769,9 +769,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       return;
     }
     const thread =
-      threadShell === null ||
-      threadShell.archivedAt !== null ||
-      isVoiceFastThreadId(threadShell.id)
+      threadShell === null || threadShell.archivedAt !== null || isVoiceFastThreadId(threadShell.id)
         ? Option.none<AgentAwarenessThread>()
         : Option.some(threadShell);
     const project = Option.isSome(thread)
