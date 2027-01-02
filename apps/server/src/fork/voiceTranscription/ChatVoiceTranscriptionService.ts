@@ -35,7 +35,6 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -141,14 +140,25 @@ const make = Effect.gen(function* () {
     ) {
       return entry;
     }
-    if (!(yield* isWanted(parentThreadId, parentMessage))) return undefined;
+    if (parentMessage.runId !== null && parseTreeChatVoiceNodeId(parentMessage.id) === null) {
+      const parentRun = yield* projections
+        .getRun(parentThreadId, parentMessage.runId)
+        .pipe(Effect.retry(STORE_RETRY), Effect.option);
+      if (
+        Option.isNone(parentRun) ||
+        (parentRun.value !== undefined && cancelledBeforeStart(parentRun.value))
+      ) {
+        return undefined;
+      }
+    }
     if (entry.status !== "pending") return entry;
     if (parentMessage.role !== "user") return undefined;
     const parentShell = yield* projections
       .getThreadShell(parentThreadId)
       .pipe(Effect.retry(STORE_RETRY), Effect.option);
-    return Option.isSome(parentShell) &&
-      (parentShell.value === null || parentShell.value.deletedAt !== null)
+    return Option.isNone(parentShell) ||
+      parentShell.value === null ||
+      parentShell.value.deletedAt !== null
       ? undefined
       : entry;
   });
@@ -200,29 +210,6 @@ const make = Effect.gen(function* () {
         (candidate) => candidate.type === "file" && candidate.id === attachmentId,
       );
 
-      const treeNodeId = parseTreeChatVoiceNodeId(message.id);
-      const withoutContext = (cause: unknown) =>
-        Effect.logWarning("Transcribing a chat voice message without its conversation", {
-          threadId,
-          messageId: message.id,
-          cause,
-        }).pipe(Effect.as([]));
-      const context =
-        treeNodeId !== null
-          ? yield* readTreeVoiceContext({ trees }, threadId, {
-              id: treeNodeId,
-              edge: "before",
-            }).pipe(Effect.catch(withoutContext))
-          : yield* readChatVoiceContext({ projections }, projection.value.thread, {
-              id: message.id,
-              edge: "before",
-            }).pipe(Effect.catch(withoutContext));
-
-      const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(message.context));
-      const timedSelectionTimesMs =
-        selections.length > 0 && selections.every((selection) => selection.atMs !== undefined)
-          ? selections.map((selection) => selection.atMs!)
-          : undefined;
       const key = recordingKey(threadId, message.id, attachmentId);
       const { applied, outcome } = yield* Effect.acquireUseRelease(
         Effect.sync(() => {
@@ -230,6 +217,29 @@ const make = Effect.gen(function* () {
         }),
         () =>
           Effect.gen(function* () {
+            const treeNodeId = parseTreeChatVoiceNodeId(message.id);
+            const withoutContext = (cause: unknown) =>
+              Effect.logWarning("Transcribing a chat voice message without its conversation", {
+                threadId,
+                messageId: message.id,
+                cause,
+              }).pipe(Effect.as([]));
+            const context =
+              treeNodeId !== null
+                ? yield* readTreeVoiceContext({ trees }, threadId, {
+                    id: treeNodeId,
+                    edge: "before",
+                  }).pipe(Effect.catch(withoutContext))
+                : yield* readChatVoiceContext({ projections }, projection.value.thread, {
+                    id: message.id,
+                    edge: "before",
+                  }).pipe(Effect.catch(withoutContext));
+
+            const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(message.context));
+            const timedSelectionTimesMs =
+              selections.length > 0 && selections.every((selection) => selection.atMs !== undefined)
+                ? selections.map((selection) => selection.atMs!)
+                : undefined;
             const resolved: VoiceMessageTranscriptApplyOutcome =
               sharedOutcome(parentEntry) ??
               // A recording sent again, as to a fast voice agent's new session, is not heard again.
@@ -278,13 +288,12 @@ const make = Effect.gen(function* () {
             );
             return { applied: persisted, outcome: resolved };
           }),
-        (_, exit) =>
+        () =>
           Effect.sync(() => {
             inFlight.delete(key);
           }).pipe(
             Effect.andThen(
-              !(Exit.isSuccess(exit) && exit.value.applied) &&
-                extractLiveVoiceContext(message.context)?.duplex?.track === "slow"
+              extractLiveVoiceContext(message.context)?.duplex?.track === "slow"
                 ? wakeFastThread(threadId, message.id)
                 : Effect.void,
             ),

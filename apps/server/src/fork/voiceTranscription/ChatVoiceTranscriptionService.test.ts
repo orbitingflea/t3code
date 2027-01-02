@@ -4421,7 +4421,8 @@ it.effect(
       const blockerClip = makeVoiceAttachment("voice-fast-cancel-blocker");
       const cancelledClip = makeVoiceAttachment("voice-fast-cancel-1");
       const laterClip = makeVoiceAttachment("voice-fast-cancel-2");
-      const inFlightClip = makeVoiceAttachment("voice-fast-cancel-3");
+      const inFlightClipA = makeVoiceAttachment("voice-fast-cancel-3a");
+      const inFlightClipB = makeVoiceAttachment("voice-fast-cancel-3b");
       const blockerStarted = yield* Deferred.make<void>();
       const releaseBlocker = yield* Deferred.make<void>();
       const inFlightStarted = yield* Deferred.make<void>();
@@ -4439,9 +4440,12 @@ it.effect(
           }
           if (call === 2) return "Cancelled parent clip words";
           if (call === 3) return "Later clip words";
-          yield* Deferred.succeed(inFlightStarted, undefined);
-          yield* Deferred.await(releaseInFlight);
-          return "In-flight parent clip words";
+          if (call === 4) {
+            yield* Deferred.succeed(inFlightStarted, undefined);
+            yield* Deferred.await(releaseInFlight);
+            return "In-flight part A words";
+          }
+          return "In-flight part B words";
         }),
       );
 
@@ -4464,7 +4468,7 @@ it.effect(
           creationSource: "server",
         });
         yield* Effect.forEach(
-          [blockerClip, cancelledClip, laterClip, inFlightClip],
+          [blockerClip, cancelledClip, laterClip, inFlightClipA, inFlightClipB],
           writeVoiceAttachmentFile,
           { discard: true },
         );
@@ -4602,14 +4606,27 @@ it.effect(
 
         const inFlightMsgId = MessageId.make("msg-fast-cancel-3");
         const fastInFlightMsgId = voiceFastMessageIdOf(inFlightMsgId);
+        const multiBaseContext = makeVoiceContext([
+          { contextId: "file_3a", attachment: inFlightClipA },
+          { contextId: "file_3b", attachment: inFlightClipB },
+        ]);
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("cmd:fast-cancel:parent-3"),
           threadId: parentThreadId,
           messageId: inFlightMsgId,
-          text: "[Voice](t3-context://v1/file/file_3)",
-          attachments: [inFlightClip],
-          context: slowContext("file_3", inFlightClip),
+          text: "[Voice](t3-context://v1/file/file_3a) [Voice](t3-context://v1/file/file_3b)",
+          attachments: [inFlightClipA, inFlightClipB],
+          context: {
+            ...multiBaseContext,
+            records: [
+              ...multiBaseContext.records,
+              {
+                ...createLiveVoiceContextRecord(),
+                payload: { duplex: { track: "slow" as const } },
+              },
+            ],
+          },
           dispatchMode: { type: "queue_after_active" },
           modelSelection,
           createdBy: "user",
@@ -4622,9 +4639,9 @@ it.effect(
           commandId: CommandId.make("cmd:fast-cancel:fast-3"),
           threadId: fastThreadId,
           messageId: fastInFlightMsgId,
-          text: "[Voice](t3-context://v1/file/file_3)",
-          attachments: [inFlightClip],
-          context: makeVoiceContext([{ contextId: "file_3", attachment: inFlightClip }]),
+          text: "[Voice](t3-context://v1/file/file_3a) [Voice](t3-context://v1/file/file_3b)",
+          attachments: [inFlightClipA, inFlightClipB],
+          context: multiBaseContext,
           dispatchMode: { type: "queue_after_active" },
           modelSelection,
           createdBy: "user",
@@ -4646,13 +4663,19 @@ it.effect(
         const fastThird = yield* waitForVoiceMessage(
           fastThreadId,
           fastInFlightMsgId,
-          (message) => message.voiceTranscripts?.[inFlightClip.id]?.status === "completed",
+          (message) =>
+            message.voiceTranscripts?.[inFlightClipA.id]?.status === "completed" &&
+            message.voiceTranscripts?.[inFlightClipB.id]?.status === "completed",
         );
         assert.strictEqual(
-          fastThird.voiceTranscripts?.[inFlightClip.id]?.transcript,
-          "In-flight parent clip words",
+          fastThird.voiceTranscripts?.[inFlightClipA.id]?.transcript,
+          "In-flight part A words",
         );
-        assert.strictEqual(transcribeCalls, 4);
+        assert.strictEqual(
+          fastThird.voiceTranscripts?.[inFlightClipB.id]?.transcript,
+          "In-flight part B words",
+        );
+        assert.strictEqual(transcribeCalls, 5);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
