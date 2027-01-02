@@ -46,6 +46,22 @@ import {
 } from "../speech.ts";
 import { extractLiveVoiceContext } from "./liveVoicePrompt.ts";
 import { insertSelectionMarks, liveVoiceSelectionsOf } from "./liveVoiceSelections.ts";
+import { withoutWebhookUrlToken, withoutWebhookUrlTokenWithOffsets } from "./webhookUrlToken.ts";
+
+export { WITHHELD, withoutWebhookUrlToken } from "./webhookUrlToken.ts";
+
+const VOICE_AUDIO_MIME_TYPES: ReadonlySet<string> = new Set([
+  "audio/wav",
+  "audio/x-wav",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/x-m4a",
+]);
+
+function isVoiceAudioMimeType(mimeType: string): boolean {
+  const base = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return VOICE_AUDIO_MIME_TYPES.has(base);
+}
 
 export interface ChatVoiceMessage {
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -62,7 +78,7 @@ export function chatVoiceAttachments(message: ChatVoiceMessage): ReadonlyArray<C
   return message.attachments.filter(
     (attachment): attachment is ChatFileAttachment =>
       attachment.type === "file" &&
-      (attachment.mimeType === "audio/wav" || attachment.mimeType === "audio/mp4") &&
+      isVoiceAudioMimeType(attachment.mimeType) &&
       (spoken || voiceMessageDuration(attachment) !== null),
   );
 }
@@ -702,29 +718,33 @@ export function withSelectionMarks(
   voiceTranscripts: VoiceMessageTranscripts,
   context: OrchestrationMessageContext | undefined,
   style: "numbered" | "excerpt" = "excerpt",
-  withoutSecrets: (text: string) => string = (text) => text,
+  withholdWebhookTokens = false,
 ): VoiceMessageTranscripts {
-  // A shortened secret no longer matches its pattern, so it has to go before the excerpt is made.
-  const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(context)).map((selection) => ({
-    ...selection,
-    text: withoutSecrets(selection.text),
-  }));
+  const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(context)).map((selection) =>
+    withholdWebhookTokens
+      ? { ...selection, text: withoutWebhookUrlToken(selection.text) }
+      : selection,
+  );
   if (selections.length === 0) return voiceTranscripts;
   return Object.fromEntries(
-    Object.entries(voiceTranscripts).map(([id, entry]) => [
-      id,
-      entry.transcript === undefined
-        ? entry
-        : {
-            ...entry,
-            transcript: insertSelectionMarks({
-              transcript: entry.transcript,
-              offsets: entry.selectionOffsets,
-              selections,
-              style,
-            }),
-          },
-    ]),
+    Object.entries(voiceTranscripts).map(([id, entry]) => {
+      if (entry.transcript === undefined) return [id, entry];
+      const redacted = withholdWebhookTokens
+        ? withoutWebhookUrlTokenWithOffsets(entry.transcript, entry.selectionOffsets)
+        : { text: entry.transcript, offsets: entry.selectionOffsets };
+      return [
+        id,
+        {
+          ...entry,
+          transcript: insertSelectionMarks({
+            transcript: redacted.text,
+            offsets: redacted.offsets,
+            selections,
+            style,
+          }),
+        },
+      ];
+    }),
   );
 }
 

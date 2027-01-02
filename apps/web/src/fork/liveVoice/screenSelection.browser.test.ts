@@ -1,6 +1,8 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+import { useThreadPopoutStore } from "../../threadPopoutStore";
 import { notifyTerminalSelection, observeScreenSelection } from "./screenSelection";
 
 it("reports settled selections in the page, a panel's own tree and a terminal, but not typing", async () => {
@@ -45,5 +47,62 @@ it("reports settled selections in the page, a panel's own tree and a terminal, b
   } finally {
     observer.stop();
     page.remove();
+  }
+});
+
+it("ignores selections from other environments' terminals and pop-out windows", async () => {
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const popoutWindow = frame.contentWindow!;
+  popoutWindow.document.body.innerHTML = `<p id="other">foreign secret</p>`;
+  const terminalA = {};
+  const terminalB = {};
+  notifyTerminalSelection(terminalA, () => "local terminal", envA);
+  notifyTerminalSelection(terminalB, () => "remote terminal", envB);
+
+  useThreadPopoutStore.setState((state) => ({
+    ...state,
+    popouts: [
+      ...state.popouts,
+      {
+        key: `${envB}/thread-b`,
+        name: "popout-b",
+        threadRef: { environmentId: envB, threadId: ThreadId.make("thread-b") },
+        window: popoutWindow,
+        chat: popoutWindow.document.body,
+        popups: popoutWindow.document.body,
+        ChatView: (() => null) as never,
+        stopMirroringStyles: () => {},
+      },
+    ],
+  }));
+
+  const reported: Array<string> = [];
+  const observer = observeScreenSelection((_source, text) => reported.push(text), {
+    environmentId: envA,
+  });
+  try {
+    expect(reported).toContain("local terminal");
+    expect(reported).not.toContain("remote terminal");
+
+    popoutWindow.getSelection()!.selectAllChildren(popoutWindow.document.querySelector("#other")!);
+    popoutWindow.document.dispatchEvent(new Event("selectionchange"));
+    observer.flush();
+    expect(reported).not.toContain("foreign secret");
+
+    observer.setTarget?.({ environmentId: envB });
+    expect(reported).toContain("remote terminal");
+    expect(reported).toContain("foreign secret");
+  } finally {
+    observer.stop();
+    notifyTerminalSelection(terminalA, null);
+    notifyTerminalSelection(terminalB, null);
+    useThreadPopoutStore.setState((state) => ({
+      ...state,
+      popouts: state.popouts.filter((popout) => popout.name !== "popout-b"),
+    }));
+    frame.remove();
   }
 });

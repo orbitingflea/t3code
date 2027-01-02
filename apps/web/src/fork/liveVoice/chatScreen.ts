@@ -25,30 +25,135 @@ const MESSAGE_ROW_KINDS: ReadonlySet<string | undefined> = new Set([
 
 /** The mounted chats, each with a way to ask which thread it shows now. */
 const timelines = new Map<HTMLElement, () => string>();
+const timelineListeners = new Set<() => void>();
+
+function notifyTimelineListeners(): void {
+  for (const listener of timelineListeners) listener();
+}
 
 export function registerChatTimeline(scrollNode: HTMLElement, threadKey: () => string): () => void {
   timelines.set(scrollNode, threadKey);
-  return () => timelines.delete(scrollNode);
+  notifyTimelineListeners();
+  return () => {
+    timelines.delete(scrollNode);
+    notifyTimelineListeners();
+  };
+}
+
+export function subscribeChatTimelines(listener: () => void): () => void {
+  timelineListeners.add(listener);
+  return () => timelineListeners.delete(listener);
+}
+
+/** The environment currently shown in a window's chat timeline, if any is mounted. */
+export function windowTimelineEnvironmentId(view: Window): EnvironmentId | null {
+  for (const [node, threadKey] of timelines) {
+    if (node.ownerDocument.defaultView !== view) continue;
+    const ref = parseScopedThreadKey(threadKey());
+    if (ref) return ref.environmentId;
+  }
+  return null;
+}
+
+interface DisplayedRegion {
+  readonly band: Band;
+  readonly occluders: ReadonlyArray<Band>;
+}
+
+const PROBE_X = [0.2, 0.5, 0.8] as const;
+const PROBE_Y = [0.1, 0.3, 0.5, 0.7, 0.9] as const;
+
+function coveringElement(
+  hit: Element,
+  scrollNode: HTMLElement,
+  doc: Document,
+  view: Window,
+): Element {
+  let cover = hit;
+  while (
+    cover.parentElement !== null &&
+    cover.parentElement !== doc.body &&
+    cover.parentElement !== doc.documentElement &&
+    !cover.parentElement.contains(scrollNode) &&
+    view.getComputedStyle(cover.parentElement).pointerEvents !== "none"
+  ) {
+    cover = cover.parentElement;
+  }
+  return cover;
 }
 
 /** The part of a chat that is really displayed: above its composer and not behind a panel. */
-function displayedBand(scrollNode: HTMLElement): Band | null {
+function displayedRegion(scrollNode: HTMLElement): DisplayedRegion | null {
   const doc = scrollNode.ownerDocument;
-  if (doc.defaultView === null || !isWindowInView(doc.defaultView)) return null;
+  const view = doc.defaultView;
+  if (view === null || !isWindowInView(view)) return null;
   const rect = scrollNode.getBoundingClientRect();
   const composer = scrollNode
     .closest("[data-chat-column]")
     ?.querySelector('[data-chat-composer-stack="true"]')
     ?.getBoundingClientRect();
-  const top = Math.max(rect.top, 0);
-  const bottom = Math.min(rect.bottom, doc.documentElement.clientHeight, composer?.top ?? Infinity);
-  if (rect.width <= 1 || bottom - top <= 1) return null;
-  const uncovered = [0.2, 0.5, 0.8].some((part) =>
-    scrollNode.contains(
-      doc.elementFromPoint(rect.left + rect.width / 2, top + (bottom - top) * part),
-    ),
-  );
-  return uncovered ? { top, bottom, left: rect.left, right: rect.right } : null;
+  let top = Math.max(rect.top, 0);
+  let bottom = Math.min(rect.bottom, doc.documentElement.clientHeight, composer?.top ?? Infinity);
+  let left = Math.max(rect.left, 0);
+  let right = Math.min(rect.right, doc.documentElement.clientWidth);
+  if (right - left <= 1 || bottom - top <= 1) return null;
+
+  let uncoveredCount = 0;
+  const covers = new Set<Element>();
+  for (const px of PROBE_X) {
+    const x = left + (right - left) * px;
+    for (const py of PROBE_Y) {
+      const y = top + (bottom - top) * py;
+      const hit = doc.elementFromPoint(x, y);
+      if (scrollNode.contains(hit)) {
+        uncoveredCount += 1;
+      } else if (hit !== null) {
+        covers.add(coveringElement(hit, scrollNode, doc, view));
+      }
+    }
+  }
+  if (uncoveredCount === 0) return null;
+
+  const currentBand = (): Band => ({ top, bottom, left, right });
+  let occluders: Band[] = [...covers]
+    .map((cover) => {
+      const r = cover.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    })
+    .filter((occ) => overlaps(occ, currentBand()));
+
+  let trimmed = true;
+  while (trimmed) {
+    trimmed = false;
+    const remaining: Band[] = [];
+    for (const occ of occluders) {
+      if (!overlaps(occ, currentBand())) continue;
+      const fullWidth = occ.left <= left + 1 && occ.right >= right - 1;
+      const fullHeight = occ.top <= top + 1 && occ.bottom >= bottom - 1;
+      if (fullWidth && occ.bottom >= bottom - 1 && occ.top > top) {
+        bottom = Math.min(bottom, occ.top);
+        trimmed = true;
+      } else if (fullWidth && occ.top <= top + 1 && occ.bottom < bottom) {
+        top = Math.max(top, occ.bottom);
+        trimmed = true;
+      } else if (fullHeight && occ.right >= right - 1 && occ.left > left) {
+        right = Math.min(right, occ.left);
+        trimmed = true;
+      } else if (fullHeight && occ.left <= left + 1 && occ.right < right) {
+        left = Math.max(left, occ.right);
+        trimmed = true;
+      } else if (fullWidth && fullHeight) {
+        return null;
+      } else {
+        remaining.push(occ);
+      }
+    }
+    occluders = remaining;
+    if (right - left <= 1 || bottom - top <= 1) return null;
+  }
+
+  const band = currentBand();
+  return { band, occluders: occluders.filter((occ) => overlaps(occ, band)) };
 }
 
 const overlaps = (a: Band, b: Band) =>
@@ -61,44 +166,160 @@ const intersect = (a: Band, b: Band): Band => ({
   right: Math.min(a.right, b.right),
 });
 
-/** The characters of one text node whose lines lie inside the band. */
+function subtractHorizontal(
+  intervals: ReadonlyArray<readonly [number, number]>,
+  cutLeft: number,
+  cutRight: number,
+): Array<readonly [number, number]> {
+  const next: Array<readonly [number, number]> = [];
+  for (const [left, right] of intervals) {
+    if (cutRight <= left || cutLeft >= right) {
+      next.push([left, right]);
+      continue;
+    }
+    if (cutLeft > left) next.push([left, cutLeft]);
+    if (cutRight < right) next.push([cutRight, right]);
+  }
+  return next;
+}
+
+/** The characters of one text node whose visible glyphs lie inside the band and uncovered area. */
 function textInBand(
   node: Text,
   band: Band,
+  occluders: ReadonlyArray<Band>,
 ): { readonly text: string; readonly rect: DOMRect } | null {
   const range = node.ownerDocument.createRange();
   range.selectNodeContents(node);
   const rect = range.getBoundingClientRect();
   if (rect.width === 0 || !overlaps(rect, band)) return null;
   const text = node.data;
-  if (rect.top >= band.top && rect.bottom <= band.bottom) return { text, rect };
-  /** The first character, from `from` on, whose middle is at or below `y`. */
-  const firstBelow = (y: number, from: number) => {
-    let low = from;
-    let high = text.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      let end = middle + 1;
-      // A collapsed space has no box, so look at the next character that has one.
-      while (end < high && text[end - 1]!.trim() === "") end++;
+  const hitOccluders = occluders.filter((occ) => overlaps(rect, occ));
+  if (
+    rect.top >= band.top &&
+    rect.bottom <= band.bottom &&
+    rect.left >= band.left &&
+    rect.right <= band.right &&
+    hitOccluders.length === 0
+  ) {
+    return { text, rect };
+  }
+
+  const measureChar = (index: number, high: number) => {
+    let end = index + 1;
+    range.setStart(node, end - 1);
+    range.setEnd(node, end);
+    let box = range.getBoundingClientRect();
+    while (box.width === 0 && box.height === 0 && end < high) {
+      end += 1;
       range.setStart(node, end - 1);
       range.setEnd(node, end);
-      const box = range.getBoundingClientRect();
+      box = range.getBoundingClientRect();
+    }
+    return { end, box };
+  };
+
+  /** The first character in [from, to) whose middle is at or below `y`. */
+  const firstBelow = (y: number, from: number, to = text.length) => {
+    let low = from;
+    let high = to;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const { end, box } = measureChar(middle, high);
+      if (box.width === 0 && box.height === 0) {
+        low = end;
+        continue;
+      }
       if ((box.top + box.bottom) / 2 >= y) high = middle;
       else low = end;
     }
     return low;
   };
-  const start = firstBelow(band.top, 0);
-  return { text: text.slice(start, firstBelow(band.bottom, start)), rect };
+
+  /** The first character in [from, to) on one visual line whose middle is at or right of `x`. */
+  const firstRightOf = (x: number, from: number, to: number) => {
+    let low = from;
+    let high = to;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const { end, box } = measureChar(middle, high);
+      if (box.width === 0 && box.height === 0) {
+        low = end;
+        continue;
+      }
+      if ((box.left + box.right) / 2 >= x) high = middle;
+      else low = end;
+    }
+    return low;
+  };
+
+  const start = rect.top < band.top ? firstBelow(band.top, 0) : 0;
+  const end = rect.bottom > band.bottom ? firstBelow(band.bottom, start) : text.length;
+  if (start >= end) return null;
+
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  const clippedRect = range.getBoundingClientRect();
+  if (clippedRect.width === 0 || !overlaps(clippedRect, band)) return null;
+
+  const lineOccluders = hitOccluders.filter((occ) => overlaps(clippedRect, occ));
+  if (
+    clippedRect.left >= band.left &&
+    clippedRect.right <= band.right &&
+    lineOccluders.length === 0
+  ) {
+    return { text: text.slice(start, end), rect: clippedRect };
+  }
+
+  const pieces: string[] = [];
+  let segStart = start;
+  while (segStart < end) {
+    const nl = text.indexOf("\n", segStart);
+    const segEnd = nl === -1 || nl > end ? end : nl;
+    let cursor = segStart;
+    while (cursor < segEnd) {
+      range.setStart(node, cursor);
+      range.setEnd(node, segEnd);
+      const clientRect = [...range.getClientRects()].find((r) => r.width > 0 && r.height > 0);
+      if (!clientRect) break;
+      let lineEnd = firstBelow(clientRect.bottom, cursor, segEnd);
+      if (lineEnd <= cursor) lineEnd = segEnd;
+      range.setStart(node, cursor);
+      range.setEnd(node, lineEnd);
+      const lineBox = range.getBoundingClientRect();
+      if (lineBox.width > 0 && overlaps(lineBox, band)) {
+        let intervals: Array<readonly [number, number]> = [[band.left, band.right]];
+        for (const occ of lineOccluders) {
+          if (occ.bottom > lineBox.top && occ.top < lineBox.bottom) {
+            intervals = subtractHorizontal(intervals, occ.left, occ.right);
+          }
+        }
+        for (const [xLeft, xRight] of intervals) {
+          if (xRight - xLeft <= 1) continue;
+          if (lineBox.left >= xLeft && lineBox.right <= xRight) {
+            const slice = text.slice(cursor, lineEnd);
+            if (slice.length > 0) pieces.push(slice);
+            continue;
+          }
+          const hStart = lineBox.left < xLeft ? firstRightOf(xLeft, cursor, lineEnd) : cursor;
+          const hEnd = lineBox.right > xRight ? firstRightOf(xRight, hStart, lineEnd) : lineEnd;
+          if (hEnd > hStart) pieces.push(text.slice(hStart, hEnd));
+        }
+      }
+      cursor = lineEnd;
+    }
+    segStart = segEnd + 1;
+  }
+
+  return pieces.length === 0 ? null : { text: pieces.join(" "), rect: clippedRect };
 }
 
-function visibleText(rows: Iterable<Element>, band: Band): string {
+function visibleText(rows: Iterable<Element>, band: Band, occluders: ReadonlyArray<Band>): string {
   let text = "";
   let last: DOMRect | null = null;
   const walk = (node: Node, band: Band) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      const piece = textInBand(node as Text, band);
+      const piece = textInBand(node as Text, band, occluders);
       if (!piece) return;
       const apart =
         last !== null &&
@@ -129,7 +350,7 @@ function visibleText(rows: Iterable<Element>, band: Band): string {
   return text;
 }
 
-function readTimeline(scrollNode: HTMLElement, band: Band): LiveVoiceScreen {
+function readTimeline(scrollNode: HTMLElement, region: DisplayedRegion): LiveVoiceScreen {
   const rows = [...scrollNode.querySelectorAll<HTMLElement>("[data-timeline-row-id]")]
     .map((row) => ({ row, top: row.getBoundingClientRect().top }))
     .sort((a, b) => a.top - b.top)
@@ -143,7 +364,9 @@ function readTimeline(scrollNode: HTMLElement, band: Band): LiveVoiceScreen {
   });
   return {
     shows: atEnd === false ? "earlier" : "latest",
-    visibleText: visibleText(messages, band).trim() || visibleText(rows, band),
+    visibleText:
+      visibleText(messages, region.band, region.occluders).trim() ||
+      visibleText(rows, region.band, region.occluders),
   };
 }
 
@@ -154,20 +377,20 @@ export function readChatScreen(target: {
 }): LiveVoiceScreen {
   let other: {
     readonly node: HTMLElement;
-    readonly band: Band;
+    readonly region: DisplayedRegion;
     readonly ref: ScopedThreadRef;
   } | null = null;
   for (const [node, threadKey] of timelines) {
     const ref = parseScopedThreadKey(threadKey());
     // Another machine's chats are not this agent's business.
     if (!ref || ref.environmentId !== target.environmentId) continue;
-    const band = displayedBand(node);
-    if (!band) continue;
-    if (ref.threadId === target.threadId) return readTimeline(node, band);
-    other ??= { node, band, ref };
+    const region = displayedRegion(node);
+    if (!region) continue;
+    if (ref.threadId === target.threadId) return readTimeline(node, region);
+    other ??= { node, region, ref };
   }
   const title = other && readThreadShell(other.ref)?.title;
   return other && title
-    ? { ...readTimeline(other.node, other.band), otherThread: title }
+    ? { ...readTimeline(other.node, other.region), otherThread: title }
     : { shows: "nothing" };
 }

@@ -78,6 +78,7 @@ import {
   createContext,
   memo,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -113,7 +114,7 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
-import { registerShownMessage } from "../voice/chatScreen.ts";
+import { registerShownMessage, registerShownMessageText } from "../voice/chatScreen.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
@@ -542,6 +543,7 @@ function UserMessageBubbleContent(props: {
   }>;
   /** Inherited history (a side chat's parent) resolves its links in the thread it was sent in. */
   readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
+  readonly textRef?: (view: NativeView | null) => (() => void) | void;
 }) {
   const { workspaceRoot, threadRef } = useActions();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -616,18 +618,22 @@ function UserMessageBubbleContent(props: {
           />
         ),
       )}
-      {props.markdown !== null ? (
-        <MessageMarkdown
-          threadRef={props.threadRef}
-          workspaceRoot={workspaceRoot}
-          text={props.markdown}
-          variant="userBubble"
-          reply={props.reply}
-        />
-      ) : props.text.length > 0 ? (
-        <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
-          {props.shown}
-        </Text>
+      {props.markdown !== null || props.text.length > 0 ? (
+        <View ref={props.textRef}>
+          {props.markdown !== null ? (
+            <MessageMarkdown
+              threadRef={props.threadRef}
+              workspaceRoot={workspaceRoot}
+              text={props.markdown}
+              variant="userBubble"
+              reply={props.reply}
+            />
+          ) : (
+            <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+              {props.shown}
+            </Text>
+          )}
+        </View>
       ) : null}
       {props.quotes.map(({ record, start }) => (
         <FileQuoteCard key={start} record={record} />
@@ -873,6 +879,17 @@ function resolveUserMessageText(
   return { presentation, body, citations, withoutRefs, shown };
 }
 
+function useShownMessageTextRef(threadRef: ScopedThreadRef, key: string) {
+  const threadKey = scopedThreadKey(threadRef);
+  return useCallback(
+    (view: NativeView | null) => {
+      if (view === null) return;
+      return registerShownMessageText(view, threadKey, key);
+    },
+    [threadKey, key],
+  );
+}
+
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
@@ -882,6 +899,7 @@ const UserMessage = memo(function UserMessage(props: {
   const m = useMessages();
   const { threadRef } = useActions();
   const { message } = props.entry;
+  const textRef = useShownMessageTextRef(threadRef, props.entry.id);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
@@ -1027,33 +1045,35 @@ const UserMessage = memo(function UserMessage(props: {
               shown={shown}
               quotes={body.quotes}
               reply={message.projectedItem}
-              {...(voiceTranscripts ? voiceTextContent("", undefined) : {})}
+              {...(voiceTranscripts ? voiceTextContent("", undefined) : { textRef })}
             />
             {voiceTranscripts ? (
-              <ChatVoiceMessageBody
-                threadRef={{
-                  environmentId: threadRef.environmentId,
-                  threadId: message.projectedItem?.sourceThreadId ?? threadRef.threadId,
-                }}
-                messageId={message.id}
-                text={presentation.text}
-                context={message.context}
-                attachments={attachments}
-                voiceTranscripts={voiceTranscripts}
-                tone={voiceOnly ? "plain" : "bubble"}
-                onOpen={(attachment) => openAttachment(navigation, threadRef, attachment)}
-                renderText={(segment) => (
-                  <UserMessageBubbleContent
-                    threadRef={threadRef}
-                    bubbleAttachments={[]}
-                    inlineAttachmentIds={inlineAttachmentIds}
-                    bubbleViews={bubbleViews}
-                    mediaWidth={mediaWidth}
-                    reply={message.projectedItem}
-                    {...voiceTextContent(segment, message.context?.records)}
-                  />
-                )}
-              />
+              <View ref={textRef}>
+                <ChatVoiceMessageBody
+                  threadRef={{
+                    environmentId: threadRef.environmentId,
+                    threadId: message.projectedItem?.sourceThreadId ?? threadRef.threadId,
+                  }}
+                  messageId={message.id}
+                  text={presentation.text}
+                  context={message.context}
+                  attachments={attachments}
+                  voiceTranscripts={voiceTranscripts}
+                  tone={voiceOnly ? "plain" : "bubble"}
+                  onOpen={(attachment) => openAttachment(navigation, threadRef, attachment)}
+                  renderText={(segment) => (
+                    <UserMessageBubbleContent
+                      threadRef={threadRef}
+                      bubbleAttachments={[]}
+                      inlineAttachmentIds={inlineAttachmentIds}
+                      bubbleViews={bubbleViews}
+                      mediaWidth={mediaWidth}
+                      reply={message.projectedItem}
+                      {...voiceTextContent(segment, message.context?.records)}
+                    />
+                  )}
+                />
+              </View>
             ) : null}
           </View>
         ) : null}
@@ -1096,6 +1116,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       : noStreamingText,
   );
   const onCite = useCiteSelection(message.id);
+  const textRef = useShownMessageTextRef(threadRef, props.entry.id);
   const text = liveText ?? message.text;
   const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
   const attachments = message.attachments ?? [];
@@ -1104,16 +1125,18 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
-        <MessageMarkdown
-          threadRef={threadRef}
-          workspaceRoot={workspaceRoot}
-          text={shownText}
-          streaming={message.streaming}
-          mediaSizes={message.mediaSizes}
-          onCite={onCite}
-          reply={message.projectedItem}
-          renderTemplate={renderTemplate}
-        />
+        <View ref={textRef}>
+          <MessageMarkdown
+            threadRef={threadRef}
+            workspaceRoot={workspaceRoot}
+            text={shownText}
+            streaming={message.streaming}
+            mediaSizes={message.mediaSizes}
+            onCite={onCite}
+            reply={message.projectedItem}
+            renderTemplate={renderTemplate}
+          />
+        </View>
       ) : null}
       {attachments.map((attachment) =>
         isImageAttachment(attachment) ? (
@@ -2277,7 +2300,7 @@ function readMessageEntryMarkdown(threadRef: ScopedThreadRef, entry: MessageEntr
     message.streaming && itemId !== undefined
       ? appAtomRegistry.get(environmentThreadDetails.assistantMessageTextAtom(threadRef, itemId))
       : null;
-  return liveText ?? message.text;
+  return blankCodexQuestionFences(liveText ?? message.text);
 }
 
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
@@ -2287,7 +2310,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
   // Always wrapped, so a sync that starts or ends does not rebuild the cell.
   return (
     <View
-      ref={(view) => {
+      ref={(view: NativeView | null) => {
         if (view === null || !isMessageEntry(entry)) return;
         return registerShownMessage(view, {
           threadKey: scopedThreadKey(threadRef),
@@ -2334,10 +2357,11 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "activity-group":
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
-      return <SentMessageEntry itemId={entry.itemId} text={entry.text} />;
+      return <SentMessageEntry entryKey={entry.id} itemId={entry.itemId} text={entry.text} />;
     case "spoken-message":
       return (
         <SentMessageEntry
+          entryKey={entry.id}
           itemId={entry.itemId}
           text={spokenCallMessageMarkdown(entry.spokenMessage)}
         />
@@ -2353,21 +2377,28 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   }
 }
 
-function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {
+function SentMessageEntry(props: {
+  readonly entryKey: string;
+  readonly itemId: string;
+  readonly text: string;
+}) {
   const theme = useTheme();
   const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
   const m = useMessages();
   const onCite = useCiteSelection(MessageId.make(props.itemId));
+  const textRef = useShownMessageTextRef(threadRef, props.entryKey);
   const hasText = props.text.trim().length > 0;
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown
-        threadRef={threadRef}
-        workspaceRoot={workspaceRoot}
-        onCite={onCite}
-        text={props.text}
-        renderTemplate={renderTemplate}
-      />
+      <View ref={textRef}>
+        <MessageMarkdown
+          threadRef={threadRef}
+          workspaceRoot={workspaceRoot}
+          onCite={onCite}
+          text={props.text}
+          renderTemplate={renderTemplate}
+        />
+      </View>
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>
           <CopyButton text={props.text} size={30} />

@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 
 import { disarmSlashCommands } from "../model.ts";
+import { withoutWebhookUrlToken } from "./webhookUrlToken.ts";
 
 /** Leaves room in a message's context for the updates two voice agents exchange. */
 const MAX_TOTAL_SELECTED_TEXT_CHARS = 12_000;
@@ -22,17 +23,21 @@ export function normalizeLiveVoiceSelectedText(raw: string | null | undefined): 
   const text = raw?.replace(/\r\n?/g, "\n").trim();
   if (!text) return undefined;
   if (text.length <= LIVE_VOICE_MAX_SELECTED_TEXT_CHARS) return text;
+  const safe = withoutWebhookUrlToken(text);
+  if (safe.length <= LIVE_VOICE_MAX_SELECTED_TEXT_CHARS) return safe;
   const side = Math.floor((LIVE_VOICE_MAX_SELECTED_TEXT_CHARS - OMISSION_NOTE_CHARS) / 2);
-  const head = headOf(text, side).trimEnd();
-  const tail = tailOf(text, side).trimStart();
-  return `${head}\n[… ${text.length - head.length - tail.length} characters omitted …]\n${tail}`;
+  const head = headOf(safe, side).trimEnd();
+  const tail = tailOf(safe, side).trimStart();
+  return `${head}\n[… ${safe.length - head.length - tail.length} characters omitted …]\n${tail}`;
 }
 
 function excerptOf(text: string, sideChars: number): string {
   const line = text.replace(/\s+/gu, " ");
-  return line.length <= sideChars * 2
-    ? line
-    : `${headOf(line, sideChars).trimEnd()}…${tailOf(line, sideChars).trimStart()}`;
+  if (line.length <= sideChars * 2) return line;
+  const safe = withoutWebhookUrlToken(line);
+  return safe.length <= sideChars * 2
+    ? safe
+    : `${headOf(safe, sideChars).trimEnd()}…${tailOf(safe, sideChars).trimStart()}`;
 }
 
 /** Later selections are more likely to matter, so they keep their full text first. */
@@ -52,11 +57,17 @@ export function limitLiveVoiceSelections(
   return limited.reverse();
 }
 
+export interface LiveVoiceSelectionItem {
+  readonly text: string;
+  readonly atMs?: number | undefined;
+  readonly held?: true | undefined;
+}
+
 export const liveVoiceSelectionsOf = (
   payload: LiveVoiceContextPayload | null,
-): ReadonlyArray<LiveVoiceSelection> =>
+): ReadonlyArray<LiveVoiceSelectionItem> =>
   payload?.selections ??
-  (payload?.selectedText === undefined ? [] : [{ atMs: 0, text: payload.selectedText }]);
+  (payload?.selectedText === undefined ? [] : [{ text: payload.selectedText }]);
 
 export function escapeScreenTextForPrompt(text: string): string {
   return disarmSlashCommands(text)
@@ -82,19 +93,24 @@ const PIECES_NOTE =
   "The audio files are one uninterrupted speech, split only where the user selected something, in the order listed here.";
 
 export function formatLiveVoiceSelections(
-  selections: ReadonlyArray<LiveVoiceSelection>,
+  selections: ReadonlyArray<LiveVoiceSelectionItem>,
   pieces?: LiveVoiceAudioPieces | undefined,
 ): string | null {
   if (selections.length === 0) return null;
-  const entry = ({ text, held }: LiveVoiceSelection, index: number, when: string) =>
+  const entry = ({ text, held }: LiveVoiceSelectionItem, index: number, when: string) =>
     `[selection ${index + 1}]${held === true ? " still selected from an earlier message" : when}:\n${escapeScreenTextForPrompt(text)}`;
+  const hasTimes = selections.some((selection) => selection.atMs !== undefined);
   const lines =
     pieces === undefined
       ? selections.map((selection, index) =>
           entry(
             selection,
             index,
-            selection.atMs <= 0 ? " before speaking" : ` ${(selection.atMs / 1000).toFixed(1)} s`,
+            selection.atMs === undefined
+              ? ""
+              : selection.atMs <= 0
+                ? " before speaking"
+                : ` ${(selection.atMs / 1000).toFixed(1)} s`,
           ),
         )
       : Array.from({ length: pieces.count + 1 }, (_, piece) => [
@@ -103,7 +119,8 @@ export function formatLiveVoiceSelections(
           ),
           ...(piece < pieces.count ? [`(audio file ${piece + 1} of ${pieces.count})`] : []),
         ]).flat();
-  const note = `${SELECTIONS_NOTE} ${pieces === undefined ? TIMES_NOTE : PIECES_NOTE}`;
+  const timingNote = pieces !== undefined ? PIECES_NOTE : hasTimes ? TIMES_NOTE : null;
+  const note = timingNote === null ? SELECTIONS_NOTE : `${SELECTIONS_NOTE} ${timingNote}`;
   return `<screen_selections note="${note}">\n${lines.join("\n")}\n</screen_selections>`;
 }
 
@@ -125,7 +142,7 @@ function atWordStart(text: string, offset: number): number {
 export function insertSelectionMarks(input: {
   readonly transcript: string;
   readonly offsets: ReadonlyArray<number> | undefined;
-  readonly selections: ReadonlyArray<LiveVoiceSelection>;
+  readonly selections: ReadonlyArray<LiveVoiceSelectionItem>;
   readonly style: "numbered" | "excerpt";
 }): string {
   const { transcript, offsets, selections, style } = input;
@@ -133,6 +150,7 @@ export function insertSelectionMarks(input: {
   let output = "";
   let cursor = 0;
   for (const [index, selection] of selections.entries()) {
+    if (selection.atMs === undefined) continue;
     if (style === "excerpt" && selection.held === true) continue;
     const offset = Math.max(
       cursor,

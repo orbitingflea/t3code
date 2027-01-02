@@ -39,15 +39,17 @@ export class LiveVoiceScreenTracker {
     readonly durationMs: number;
   }): ReadonlyArray<LiveVoiceScreenView> {
     const { startedAt, durationMs } = clip;
-    const first = this.kept.findLastIndex(({ at }) => at <= startedAt + SPEECH_NOTICED_WITHIN_MS);
-    const during = this.kept.slice(Math.max(0, first));
-    // The screen is also read after the speech, which is where the next speech may start.
     const endedAt = startedAt + durationMs;
     const last = this.kept.findLastIndex(({ at }) => at <= endedAt);
-    this.kept = this.kept.slice(Math.max(0, last));
+    if (last === -1) return [];
+    const first = this.kept.findLastIndex(
+      ({ at }) => at <= Math.min(endedAt, startedAt + SPEECH_NOTICED_WITHIN_MS),
+    );
+    const during = this.kept.slice(Math.max(0, first), last + 1);
+    // The screen is also read after the speech, which is where the next speech may start.
+    this.kept = this.kept.slice(last);
     const held = during.filter(
-      ({ at }, index) =>
-        index === 0 || (at <= endedAt && (during[index + 1]?.at ?? Infinity) - at >= MIN_SHOWN_MS),
+      ({ at }, index) => index === 0 || (during[index + 1]?.at ?? Infinity) - at >= MIN_SHOWN_MS,
     );
     // While the chat follows a reply, only where that started and how far it got matter.
     const follows = (entry: KeptView | undefined, other: KeptView) =>

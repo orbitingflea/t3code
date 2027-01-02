@@ -80,4 +80,26 @@ describe("LiveVoiceScreenTracker", () => {
     expect(views.at(-1)!.to).toMatch(/word398 word399$/);
     expect(JSON.stringify(views).length).toBeLessThan(2_000);
   });
+
+  it("never picks a post-recording view for a short or zero-audio clip", () => {
+    const tracker = new LiveVoiceScreenTracker();
+    tracker.record(latest("after speech"), 1_500);
+    expect(tracker.take({ startedAt: 1_000, durationMs: 400 })).toEqual([]);
+    expect(tracker.take({ startedAt: 1_000, durationMs: 0 })).toEqual([]);
+    expect(tracker.take({ startedAt: 2_000, durationMs: 1_000 })).toEqual([
+      { atMs: 0, shows: "latest", from: "after speech" },
+    ]);
+  });
+
+  it("keeps the last in-speech view when a reply keeps growing during the trailing pause", () => {
+    const tracker = new LiveVoiceScreenTracker();
+    tracker.record(latest("reply 1"), 300);
+    tracker.record(latest("reply 2"), 1_300);
+    tracker.record(latest("reply 3"), 2_300);
+    tracker.record(latest("reply 4"), 3_300);
+    // Recorded during the trailing pause after the clip ended at 4_000.
+    tracker.record(latest("reply 5"), 4_400);
+    const views = tracker.take({ startedAt: 0, durationMs: 4_000 });
+    expect(views.map(({ from }) => from)).toEqual(["reply 1", "reply 4"]);
+  });
 });

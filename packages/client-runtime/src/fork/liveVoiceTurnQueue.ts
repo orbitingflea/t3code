@@ -13,6 +13,7 @@ import { type M, msg } from "gt-i18n";
 
 import { scopedThreadKey, scopeThreadRef } from "../environment/index.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
+import type { PreparedLiveVoiceSelections } from "./liveVoiceSelectionTracker.ts";
 import type { LiveVoiceTarget } from "./liveVoiceTargetTracker.ts";
 
 /** From the moment a turn is queued. Longer than a message dispatch may take on its own. */
@@ -45,15 +46,13 @@ export interface LiveVoiceTurnQueueDeps<Target> {
 
 /** What the user had on screen around one recording. */
 export interface LiveVoiceOnScreen {
-  readonly selections: ReadonlyArray<LiveVoiceSelection>;
+  readonly selections: PreparedLiveVoiceSelections;
   readonly screen: ReadonlyArray<LiveVoiceScreenView>;
 }
 
 interface TurnQueueHost<Target> {
   readonly translate: M;
   readonly onReportError: (target: Target, message: string) => void;
-  /** What a recording carried did not reach the agent; the recording becomes a draft. */
-  readonly onNotSent: () => void;
   readonly onPendingChange: () => void;
 }
 
@@ -82,7 +81,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
     target: Target,
     replyMode: LiveVoiceReplyMode,
     pcm: Float32Array | null,
-    { selections, screen }: LiveVoiceOnScreen,
+    { selections: preparedSelections, screen }: LiveVoiceOnScreen,
     chunkRole?: LiveVoiceChunkRole,
     utteranceId?: string,
     fastAgent?: boolean,
@@ -107,6 +106,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
           return;
         }
         const messageId = MessageId.make(this.deps.randomUUID());
+        const { selections, markSent } = preparedSelections.resolve();
         try {
           const sent = await Effect.runPromise(
             Effect.promise((signal) =>
@@ -130,11 +130,11 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
               this.host.translate(msg("Live voice message was not confirmed in time.")),
             );
           }
+          markSent();
           if (utteranceId !== undefined && chunkRole === "preliminary") {
             this.recordSplit(utteranceId, [...(preceding ?? []), messageId]);
           }
         } catch (error) {
-          this.host.onNotSent();
           if (utteranceId !== undefined && chunkRole === "preliminary")
             this.recordSplit(utteranceId, "failed");
           let message = this.errorText(error, msg("Could not send live voice message."));
@@ -168,7 +168,6 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
   }
 
   async attachDraft(target: Target, wav: Uint8Array<ArrayBuffer>): Promise<void> {
-    this.host.onNotSent();
     try {
       await this.deps.attachUtteranceToDraft(target, wav);
     } catch (error) {

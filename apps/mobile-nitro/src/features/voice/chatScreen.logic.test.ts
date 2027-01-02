@@ -52,3 +52,24 @@ it("gives what a message shows, and not the addresses behind it", () => {
     "Plan See the report . const [a](b) = 1; Open https://b.test or this now https://c.test.",
   );
 });
+
+it("measures text bounds separately from images and controls in the same row", () => {
+  const rows = [
+    {
+      key: "with-image",
+      top: 500,
+      bottom: 990,
+      textTop: 910,
+      textBottom: 970,
+      readMarkdown: () => "text still below screen",
+    },
+  ];
+  expect(describeChatScreen({ top: 100, bottom: 900, lastKey: "with-image", rows })).toEqual({
+    shows: "earlier",
+    visibleText: "",
+  });
+  expect(describeChatScreen({ top: 100, bottom: 940, lastKey: "with-image", rows })).toEqual({
+    shows: "earlier",
+    visibleText: "text still b",
+  });
+});

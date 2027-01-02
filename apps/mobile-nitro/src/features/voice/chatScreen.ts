@@ -25,7 +25,10 @@ interface ShownMessage {
 
 const focusedChats = new Set<Chat>();
 const messages = new Map<View, ShownMessage>();
+const textViews = new Map<string, View>();
 const composers = new Map<string, View>();
+
+const messageTextKey = (threadKey: string, key: string) => `${threadKey}\0${key}`;
 
 /** Lets live voice see this chat while its screen is the one the user looks at. */
 export function useChatOnScreen(
@@ -47,6 +50,14 @@ export function registerShownMessage(view: View, message: ShownMessage): () => v
   return () => void messages.delete(view);
 }
 
+export function registerShownMessageText(view: View, threadKey: string, key: string): () => void {
+  const mapKey = messageTextKey(threadKey, key);
+  textViews.set(mapKey, view);
+  return () => {
+    if (textViews.get(mapKey) === view) textViews.delete(mapKey);
+  };
+}
+
 export function registerChatComposer(threadKey: string, view: View): () => void {
   composers.set(threadKey, view);
   return () => {
@@ -62,7 +73,18 @@ function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
     if (message.threadKey !== threadKey) return [];
     const { y, height } = view.getFrameInWindow();
     // A row that the list has taken off screen measures from its own corner.
-    return y === 0 ? [] : [{ ...message, top: y, bottom: y + height }];
+    if (y === 0) return [];
+    const textFrame = textViews.get(messageTextKey(threadKey, message.key))?.getFrameInWindow();
+    const hasTextFrame = textFrame !== undefined && textFrame.y !== 0 && textFrame.height > 0;
+    return [
+      {
+        ...message,
+        top: y,
+        bottom: y + height,
+        textTop: hasTextFrame ? textFrame.y : 0,
+        textBottom: hasTextFrame ? textFrame.y + textFrame.height : 0,
+      },
+    ];
   });
   return describeChatScreen({
     // The screen's top inset includes its navigation bar.

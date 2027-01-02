@@ -293,6 +293,13 @@ export function m4aRecordingName(
     : null;
 }
 
+const M4A_MIME_TYPES: ReadonlySet<string> = new Set(["audio/mp4", "audio/m4a", "audio/x-m4a"]);
+const WAV_MIME_TYPES: ReadonlySet<string> = new Set(["audio/wav", "audio/x-wav"]);
+
+function baseMimeType(mimeType: string): string {
+  return mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+
 /** M4A is variable-rate. Recorder WAVs have a 44-byte header and 32,000 bytes per second. */
 export function voiceMessageDuration(file: {
   readonly name: string;
@@ -300,12 +307,13 @@ export function voiceMessageDuration(file: {
   readonly sizeBytes: number;
 }): number | null {
   if (file.name.endsWith(".m4a")) {
-    if (file.sizeBytes <= 0 || (file.mimeType && file.mimeType !== "audio/mp4")) return null;
+    if (file.sizeBytes <= 0 || (file.mimeType && !M4A_MIME_TYPES.has(baseMimeType(file.mimeType))))
+      return null;
     const match = /^recording-\d{13}-([1-9]\d{0,8})ms\.m4a$/.exec(file.name);
     return match ? Number(match[1]) / 1_000 : null;
   }
   if (
-    (file.mimeType && file.mimeType !== "audio/wav") ||
+    (file.mimeType && !WAV_MIME_TYPES.has(baseMimeType(file.mimeType))) ||
     !/^(?:Voice(?: [1-9]\d*)?|recording-\d{13})\.wav$/.test(file.name) ||
     file.sizeBytes <= 44 ||
     file.sizeBytes % 2 !== 0

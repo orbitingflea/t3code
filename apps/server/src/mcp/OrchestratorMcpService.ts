@@ -1768,6 +1768,25 @@ function commandPage(
   };
 }
 
+function withVisibleDelInValue(value: unknown, seen = new WeakMap<object, unknown>()): unknown {
+  if (typeof value === "string") return withVisibleDel(value);
+  if (typeof value !== "object" || value === null) return value;
+  const cached = seen.get(value);
+  if (cached !== undefined) return cached;
+  if (Array.isArray(value)) {
+    const out: Array<unknown> = [];
+    seen.set(value, out);
+    for (const entry of value) out.push(withVisibleDelInValue(entry, seen));
+    return out;
+  }
+  const out: Record<string, unknown> = {};
+  seen.set(value, out);
+  for (const [key, entry] of Object.entries(value)) {
+    out[withVisibleDel(key)] = withVisibleDelInValue(entry, seen);
+  }
+  return out;
+}
+
 // A single large item can take many budget probes. Format, redact, and prepare metadata once.
 function prepareTimelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
@@ -1804,7 +1823,7 @@ function prepareTimelineItem(input: {
               voiceTranscripts,
               turnItem.context,
               "excerpt",
-              withoutWebhookUrlToken,
+              true,
             ),
             mode: "display",
           }),
@@ -1857,7 +1876,9 @@ function prepareTimelineItem(input: {
         }
       : undefined;
   const operation = item.type === "file_change" ? fileChangeOperation(item) : undefined;
-  const { args, ...restMeta } = meta ?? {};
+  const sanitizedMeta =
+    meta === undefined ? undefined : (withVisibleDelInValue(meta) as typeof meta);
+  const { args, ...restMeta } = sanitizedMeta ?? {};
   const base = {
     position: input.row.position,
     visibility: input.row.visibility,

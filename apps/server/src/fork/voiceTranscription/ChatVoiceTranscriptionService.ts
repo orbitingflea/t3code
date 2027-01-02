@@ -193,6 +193,10 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.catch(withoutContext));
 
       const selections = liveVoiceSelectionsOf(extractLiveVoiceContext(message.context));
+      const timedSelectionTimesMs =
+        selections.length > 0 && selections.every((selection) => selection.atMs !== undefined)
+          ? selections.map((selection) => selection.atMs!)
+          : undefined;
       const outcome: VoiceMessageTranscriptApplyOutcome =
         sharedOutcome(parentEntry) ??
         // A recording sent again, as to a fast voice agent's new session, is not heard again.
@@ -203,10 +207,10 @@ const make = Effect.gen(function* () {
           attachment,
           prompt: buildVoiceTranscriptionPrompt(context),
           selections:
-            selections.length === 0
+            timedSelectionTimesMs === undefined
               ? undefined
               : {
-                  timesMs: selections.map(({ atMs }) => atMs),
+                  timesMs: timedSelectionTimesMs,
                   timedPrompt: buildVoiceTranscriptionPrompt(context, { timed: true }),
                 },
           logContext: { threadId, messageId: message.id, attachmentId },

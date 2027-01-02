@@ -93,6 +93,7 @@ it.effect("gives an agent its recording in pieces, and a fast agent the whole on
     for (const whole of [
       message({ selections, duplex: { track: "fast" } }),
       message({ selections: [{ atMs: -200, text: "x" }] }),
+      message({ selectedText: "legacy selection" }),
       message({}),
     ]) {
       assert.isTrue(Option.isNone(yield* cutter.cut(whole)));
@@ -101,6 +102,61 @@ it.effect("gives an agent its recording in pieces, and a fast agent the whole on
     Effect.provide(
       VoiceSelectionCutter.layer.pipe(
         Layer.provideMerge(ServerConfig.layerTest("/tmp", { prefix: "t3-voice-cutter-" })),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
+);
+
+it.effect("skips oversized attachments before reading them into memory", () =>
+  Effect.gen(function* () {
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const recording = {
+      type: "file" as const,
+      id: ChatAttachmentId.make(createPendingAttachmentId("wav")),
+      name: "huge.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 128 * 1024 * 1024,
+    };
+    const path = resolveAttachmentPath({ attachmentsDir, attachment: recording })!;
+    let readCalled = false;
+    const baseFs = yield* FileSystem.FileSystem;
+    const fakeFs = FileSystem.makeNoop({
+      ...baseFs,
+      stat: (target) =>
+        target === path
+          ? Effect.succeed({ size: BigInt(128 * 1024 * 1024) } as FileSystem.File.Info)
+          : baseFs.stat(target),
+      readFile: (target) => {
+        if (target === path) readCalled = true;
+        return baseFs.readFile(target);
+      },
+    });
+    const cutter = yield* VoiceSelectionCutter.VoiceSelectionCutter.pipe(
+      Effect.provide(
+        VoiceSelectionCutter.layer.pipe(
+          Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, fakeFs)),
+        ),
+      ),
+    );
+    const message = {
+      attachments: [recording],
+      context: {
+        version: 1,
+        records: [
+          {
+            ...createLiveVoiceContextRecord(),
+            payload: { selections: [{ atMs: 1_000, text: "x" }] },
+          },
+        ],
+      },
+    } as unknown as OrchestrationV2ConversationMessage;
+
+    assert.isTrue(Option.isNone(yield* cutter.cut(message)));
+    assert.isFalse(readCalled);
+  }).pipe(
+    Effect.provide(
+      ServerConfig.layerTest("/tmp", { prefix: "t3-voice-cutter-size-" }).pipe(
         Layer.provideMerge(NodeServices.layer),
       ),
     ),

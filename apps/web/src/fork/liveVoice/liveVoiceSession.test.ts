@@ -709,6 +709,46 @@ describe("LiveVoiceSessionController", () => {
     }
   });
 
+  it("keeps full selection text in a queued message when an earlier in-flight send fails", async () => {
+    const longSelection = "important context ".repeat(20);
+    let rejectFirst: ((error: Error) => void) | null = null;
+    let calls = 0;
+    const h = createHarness({
+      observeSelection: (record) => {
+        record({}, longSelection, 0);
+        return { flush: () => {}, stop: () => {} };
+      },
+      dispatchVoiceTurn: async (input) => {
+        calls += 1;
+        if (calls === 1) {
+          await new Promise<void>((_resolve, reject) => {
+            rejectFirst = reject;
+          });
+          return;
+        }
+        h.sent.push(input);
+      },
+    });
+    await h.controller.start(makeTarget("thread-queued-fail"));
+    // Queue first turn (stays pending in dispatchVoiceTurn).
+    h.emitSpeech(20, 0.9);
+    h.emitSpeech(20, 0.05);
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    // Queue second turn while first send is still pending.
+    h.emitSpeech(20, 0.9);
+    h.emitSpeech(20, 0.05);
+    await vi.waitFor(() => expect(h.controller.getSnapshot().pendingSends).toBe(2));
+
+    // Fail the first send; the already-queued second turn must still send the full selection text.
+    rejectFirst!(new Error("network failure"));
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1));
+    expect(h.sent[0]!.selections).toEqual([
+      { atMs: expect.any(Number), text: longSelection.trim() },
+    ]);
+    await h.controller.hangUp();
+  });
+
   it("waits for queued VAD flush frames before finalizing or resetting when unmuting rapidly (#1367)", async () => {
     const vad: { emitFrames: ((frames: ReadonlyArray<SileroVadFrame>) => void) | null } = {
       emitFrames: null,
