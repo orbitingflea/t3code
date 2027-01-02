@@ -102,7 +102,7 @@ export function formatLogicalTurnPrompt(input: {
     ...(others.length === 0
       ? []
       : [`Other runners: ${others.join(", ")}${more > 0 ? `, and ${more} more` : ""}.`]),
-    `The user does not see \`${RUNNER_POST_TOOL_NAME}\`; it wakes only the runners it mentions. \`${RUNNER_BOARD_TOOL_NAME}\` shows earlier posts. Use \`${RUNNER_UPDATE_TOOL_NAME}\` to switch a runner's model.`,
+    `The user does not see \`${RUNNER_POST_TOOL_NAME}\`; it wakes only the runners it mentions. \`${RUNNER_BOARD_TOOL_NAME}\` shows earlier posts. Use \`${RUNNER_UPDATE_TOOL_NAME}\` to subscribe or unsubscribe from direct user messages (with an optional lease length), or to switch a runner's model.`,
   ];
   return [
     `<runner_note>\n${rules.join("\n")}\n</runner_note>`,

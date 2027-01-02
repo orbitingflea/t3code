@@ -1,9 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { CommandId, type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { isRunnerSubscribed } from "@t3tools/contracts/fork/logicalSession";
 import { HIDDEN_THREAD_TAG, isHiddenThread } from "@t3tools/contracts/fork/sidebarHidden";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { createLiveVoiceContextRecord } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as Effect from "effect/Effect";
 
 import { ProviderEvents } from "../../../testkit/story/ProviderEvents.ts";
@@ -686,5 +688,180 @@ describe.concurrent("runners of one chat", () => {
       );
       expect(preservedHeld.model).toBe("model-b");
     }),
+  );
+
+  it.effect("evaluates hybrid subscription lease expiry by turn count and idle time", () =>
+    Effect.sync(() => {
+      const base = {
+        role: "worker" as const,
+        status: "active" as const,
+        receivesUserMessages: false,
+      };
+      const untilAt = "2027-01-02T16:25:00.000Z";
+      const before = Date.parse("2027-01-02T16:24:59.000Z");
+      const after = Date.parse("2027-01-02T16:25:01.000Z");
+      expect(
+        isRunnerSubscribed(
+          { ...base, subscribedUntilTurn: 5, subscribedUntilAt: untilAt },
+          5,
+          before,
+        ),
+      ).toBe(true);
+      expect(
+        isRunnerSubscribed(
+          { ...base, subscribedUntilTurn: 5, subscribedUntilAt: untilAt },
+          6,
+          before,
+        ),
+      ).toBe(false);
+      expect(
+        isRunnerSubscribed(
+          { ...base, subscribedUntilTurn: 5, subscribedUntilAt: untilAt },
+          4,
+          after,
+        ),
+      ).toBe(false);
+      expect(
+        isRunnerSubscribed(
+          {
+            ...base,
+            receivesUserMessages: true,
+            subscribedUntilTurn: null,
+            subscribedUntilAt: null,
+          },
+          999,
+          after,
+        ),
+      ).toBe(true);
+      expect(
+        isRunnerSubscribed(
+          {
+            ...base,
+            status: "removed",
+            receivesUserMessages: true,
+            subscribedUntilTurn: 99,
+            subscribedUntilAt: untilAt,
+          },
+          1,
+          before,
+        ),
+      ).toBe(false);
+    }),
+  );
+
+  it.live(
+    "lets runners manage subscription leases, ignores preliminary voice clips in turn counts, and renews on speech",
+    () =>
+      Effect.gen(function* () {
+        const {
+          runners,
+          create,
+          given,
+          ends,
+          waiting,
+          tells,
+          userSays,
+          command,
+          runner: docs,
+        } = yield* withRunner("docs");
+        const api = yield* create("api");
+        yield* given(api);
+        yield* ends(docs, "[SILENT]");
+        yield* ends(api, "[SILENT]");
+
+        // Validation guards.
+        expect((yield* runners.update({ callerThreadId: docs }).pipe(Effect.flip)).refused).toBe(
+          true,
+        );
+        expect(
+          (yield* runners
+            .update({ callerThreadId: docs, subscribed: false, turns: 2 })
+            .pipe(Effect.flip)).refused,
+        ).toBe(true);
+        expect(
+          (yield* runners
+            .update({ callerThreadId: MAIN, name: "main", subscribed: false })
+            .pipe(Effect.flip)).refused,
+        ).toBe(true);
+
+        // Failing model validation must not partially apply subscription changes.
+        const atomicRefusal = yield* runners
+          .update({
+            callerThreadId: MAIN,
+            name: "docs",
+            modelSelection: { instanceId: DISABLED_FOR_PROJECT, model: "claude-x" },
+            subscribed: true,
+            turns: 2,
+          })
+          .pipe(Effect.flip);
+        expect(atomicRefusal.refused).toBe(true);
+        const boardBefore = yield* runners.board({ callerThreadId: MAIN });
+        expect(boardBefore.runners.find(({ name }) => name === "docs")?.receivesUserMessages).toBe(
+          false,
+        );
+
+        // Both runners subscribe concurrently with different turn leases.
+        yield* runners.update({ callerThreadId: docs, subscribed: true, turns: 3 });
+        yield* runners.update({ callerThreadId: api, subscribed: true, turns: 1 });
+
+        // Preliminary live-voice clip reaches both without advancing the turn counter.
+        yield* command(
+          Thread.send(MAIN, "Hold on, let me think...", {
+            context: {
+              version: 1,
+              records: [createLiveVoiceContextRecord({ chunkRole: "preliminary" })],
+            },
+          }),
+        );
+        yield* given(MAIN);
+        expect((yield* given(docs)).text).toContain("Hold on, let me think...");
+        expect((yield* given(api)).text).toContain("Hold on, let me think...");
+        yield* ends(MAIN, "[SILENT]");
+        yield* ends(docs, "[SILENT]");
+        yield* ends(api, "[SILENT]");
+
+        // Complete turn 1 reaches both docs (3-turn lease) and api (1-turn lease).
+        yield* userSays("First complete turn.");
+        yield* given(MAIN);
+        expect((yield* given(docs)).text).toContain("First complete turn.");
+        expect((yield* given(api)).text).toContain("First complete turn.");
+        yield* ends(MAIN, "[SILENT]");
+        yield* ends(docs, "[SILENT]");
+        yield* ends(api, "[SILENT]");
+
+        // Complete turn 2: api's 1-turn lease has expired; docs still receives it.
+        yield* userSays("Second complete turn.");
+        yield* given(MAIN);
+        expect((yield* given(docs)).text).toContain("Second complete turn.");
+        expect(yield* waiting(api)).toBe(0);
+        yield* ends(MAIN, "[SILENT]");
+        yield* ends(docs, "[SILENT]");
+
+        const boardMid = yield* runners.board({ callerThreadId: MAIN });
+        expect(boardMid.runners.find(({ name }) => name === "api")?.receivesUserMessages).toBe(
+          false,
+        );
+        expect(boardMid.runners.find(({ name }) => name === "docs")?.receivesUserMessages).toBe(
+          true,
+        );
+
+        // docs unsubscribes early (and saying goodbye does not re-subscribe it);
+        // api speaks to the user and renews its lease.
+        yield* runners.update({ callerThreadId: docs, subscribed: false });
+        yield* runners.post({ callerThreadId: MAIN, text: "Wrap up?", mentions: ["docs"] });
+        yield* given(docs);
+        yield* tells(docs, "Docs done.");
+        yield* ends(docs, "[SILENT]");
+        yield* runners.post({ callerThreadId: MAIN, text: "Status?", mentions: ["api"] });
+        yield* given(api);
+        yield* tells(api, "API is ready.");
+        yield* ends(api, "[SILENT]");
+
+        // Complete turn 3: docs stays unsubscribed; api receives it thanks to speaking renewal.
+        yield* userSays("Third complete turn.");
+        yield* given(MAIN);
+        expect((yield* given(api)).text).toContain("Third complete turn.");
+        expect(yield* waiting(docs)).toBe(0);
+      }).pipe(Effect.scoped),
   );
 });

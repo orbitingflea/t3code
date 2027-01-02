@@ -1,5 +1,7 @@
 import type { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  DEFAULT_SUBSCRIPTION_IDLE_MINUTES,
+  DEFAULT_SUBSCRIPTION_TURNS,
   FAST_VOICE_RUNNER_NAME,
   LOGICAL_TURN_CONTEXT_KIND,
   type LogicalRunnerId,
@@ -56,6 +58,8 @@ interface RunnerRow {
   readonly task: string | null;
   readonly created_in_run_id: RunId | null;
   readonly caught_up_from: string;
+  readonly subscribed_until_turn: number | null;
+  readonly subscribed_until_at: string | null;
 }
 
 export interface RunnerPost {
@@ -112,6 +116,8 @@ const runnerFromRow = (row: RunnerRow): LogicalSessionRunner => ({
         ? FAST_VOICE_RUNNER_NAME
         : row.name,
   receivesUserMessages: row.role !== "worker" || row.receives_user_messages === 1,
+  subscribedUntilTurn: row.subscribed_until_turn as LogicalSessionRunner["subscribedUntilTurn"],
+  subscribedUntilAt: row.subscribed_until_at,
   canManageRunners: row.role === "primary" || row.can_manage_runners === 1,
   task: row.task,
   createdInRunId: row.created_in_run_id,
@@ -322,6 +328,8 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
           SET cursor_seq = 0,
               acknowledged_seq = 0,
               caught_up_from = ${now},
+              subscribed_until_turn = NULL,
+              subscribed_until_at = NULL,
               status = CASE
                 WHEN role = 'worker' AND (
                   ${deleting ? 1 : 0} = 1
@@ -627,10 +635,156 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
   ) {
     const now = yield* nowIso;
     yield* sql`
-      UPDATE fork_logical_session_runners SET status = 'removed', updated_at = ${now}
+      UPDATE fork_logical_session_runners
+      SET status = 'removed',
+          subscribed_until_turn = NULL,
+          subscribed_until_at = NULL,
+          updated_at = ${now}
       WHERE thread_id = ${threadId} AND runner_id = ${runnerId} AND role = 'worker'
     `.pipe(Effect.asVoid);
   });
+
+  const getUserTurnCount = (threadId: ThreadId) =>
+    sql<{ readonly user_turn_count: number }>`
+      SELECT user_turn_count FROM fork_logical_sessions WHERE thread_id = ${threadId}
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows[0]?.user_turn_count ?? 0),
+    );
+
+  const recordUserTurn = Effect.fn("LogicalSessionStore.recordUserTurn")(function* (
+    threadId: ThreadId,
+    turnOrdinal: number,
+  ) {
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const now = yield* nowIso;
+        yield* sql`
+          INSERT INTO fork_logical_sessions (
+            thread_id, generation, reset_generation, user_turn_count, last_turn_ordinal, updated_at
+          )
+          VALUES (${threadId}, 1, 1, 0, 0, ${now})
+          ON CONFLICT (thread_id) DO NOTHING
+        `.pipe(Effect.asVoid);
+        const rows = yield* sql<{
+          readonly user_turn_count: number;
+          readonly last_turn_ordinal: number;
+        }>`
+          SELECT user_turn_count, last_turn_ordinal
+          FROM fork_logical_sessions
+          WHERE thread_id = ${threadId}
+        `;
+        const current = rows[0];
+        if (current !== undefined && turnOrdinal <= current.last_turn_ordinal) {
+          return current.user_turn_count;
+        }
+        const updated = yield* sql<{ readonly user_turn_count: number }>`
+          UPDATE fork_logical_sessions
+          SET user_turn_count = user_turn_count + 1,
+              last_turn_ordinal = ${turnOrdinal},
+              updated_at = ${now}
+          WHERE thread_id = ${threadId}
+          RETURNING user_turn_count
+        `;
+        return updated[0]?.user_turn_count ?? 1;
+      }),
+    );
+  });
+
+  const setWorkerSubscription = Effect.fn("LogicalSessionStore.setWorkerSubscription")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly runnerId: LogicalRunnerId;
+      readonly subscribed: boolean;
+      readonly turns?: number | undefined;
+      readonly idleMinutes?: number | undefined;
+      readonly extendOnly?: boolean | undefined;
+    }) {
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const nowDate = yield* DateTime.now;
+          const now = DateTime.formatIso(nowDate);
+          if (!input.subscribed) {
+            yield* sql`
+              UPDATE fork_logical_session_runners
+              SET receives_user_messages = 0,
+                  subscribed_until_turn = NULL,
+                  subscribed_until_at = NULL,
+                  updated_at = ${now}
+              WHERE thread_id = ${input.threadId}
+                AND runner_id = ${input.runnerId}
+                AND role = 'worker'
+                AND status <> 'removed'
+            `.pipe(Effect.asVoid);
+            return { subscribed: false as const, untilTurn: null, untilAt: null };
+          }
+          const sessionRows = yield* sql<{ readonly user_turn_count: number }>`
+            SELECT user_turn_count FROM fork_logical_sessions WHERE thread_id = ${input.threadId}
+          `;
+          const runnerRows = yield* sql<{
+            readonly receives_user_messages: number;
+            readonly subscribed_until_turn: number | null;
+            readonly subscribed_until_at: string | null;
+          }>`
+            SELECT receives_user_messages, subscribed_until_turn, subscribed_until_at
+            FROM fork_logical_session_runners
+            WHERE thread_id = ${input.threadId}
+              AND runner_id = ${input.runnerId}
+              AND role = 'worker'
+              AND status <> 'removed'
+          `;
+          const current = runnerRows[0];
+          if (current === undefined) {
+            return { subscribed: false as const, untilTurn: null, untilAt: null };
+          }
+          if (
+            input.extendOnly === true &&
+            (current.receives_user_messages === 1 ||
+              (current.subscribed_until_turn === null && current.subscribed_until_at === null))
+          ) {
+            return {
+              subscribed: current.receives_user_messages === 1,
+              untilTurn: current.subscribed_until_turn,
+              untilAt: current.subscribed_until_at,
+            };
+          }
+          const userTurnCount = sessionRows[0]?.user_turn_count ?? 0;
+          const turns = input.turns ?? DEFAULT_SUBSCRIPTION_TURNS;
+          const idleMinutes = input.idleMinutes ?? DEFAULT_SUBSCRIPTION_IDLE_MINUTES;
+          const targetTurn = userTurnCount + turns;
+          const targetAtMs = DateTime.toEpochMillis(nowDate) + idleMinutes * 60_000;
+          let untilTurn = targetTurn;
+          let untilAt = DateTime.formatIso(DateTime.makeUnsafe(targetAtMs));
+          if (input.extendOnly === true) {
+            if (
+              current.subscribed_until_turn !== null &&
+              current.subscribed_until_turn > untilTurn
+            ) {
+              untilTurn = current.subscribed_until_turn;
+            }
+            if (current.subscribed_until_at !== null) {
+              const existingMs = Date.parse(current.subscribed_until_at);
+              if (Number.isFinite(existingMs) && existingMs > targetAtMs) {
+                untilAt = current.subscribed_until_at;
+              }
+            }
+          }
+          yield* sql`
+            UPDATE fork_logical_session_runners
+            SET receives_user_messages = 0,
+                subscribed_until_turn = ${untilTurn},
+                subscribed_until_at = ${untilAt},
+                updated_at = ${now}
+            WHERE thread_id = ${input.threadId}
+              AND runner_id = ${input.runnerId}
+              AND role = 'worker'
+              AND status <> 'removed'
+          `.pipe(Effect.asVoid);
+          return { subscribed: true as const, untilTurn, untilAt };
+        }),
+      );
+    },
+  );
 
   const latestRunId = (threadId: ThreadId) =>
     sql<{ readonly run_id: RunId }>`
@@ -798,6 +952,9 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
     listWorkers,
     addWorker,
     removeWorker,
+    getUserTurnCount,
+    recordUserTurn,
+    setWorkerSubscription,
     latestReadMessageId,
     pendingInput,
     messageExists,

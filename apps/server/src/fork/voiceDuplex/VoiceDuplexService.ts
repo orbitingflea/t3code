@@ -708,6 +708,16 @@ const make = Effect.gen(function* () {
             message: "Speech cancelled: this session was stopped or rolled back.",
           });
         }
+        if (role === "worker") {
+          yield* store
+            .setWorkerSubscription({
+              threadId,
+              runnerId,
+              subscribed: true,
+              extendOnly: true,
+            })
+            .pipe(Effect.ignore({ log: "Warn" }));
+        }
       } else {
         if (handsOver && result.spokenMessage.interruptReason === "barge_in") {
           yield* handToFast(threadId, runnerId, text, voice);
