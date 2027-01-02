@@ -65,7 +65,7 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
   const changed = new Map<object, { readonly read: ReadSelection; readonly at: number }>();
   const watched = new Map<Window, () => void>();
   const activeTerminals = new Set<object>();
-  const pressed = new Set<object>();
+  const pressed = new Set<Window>();
   let currentEnvironmentId = target?.environmentId;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -85,11 +85,9 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
 
   const flush = () => {
     clearTimeout(timer);
-    for (const [source, { read, at }] of changed) {
-      if (pressed.has(source)) continue;
-      changed.delete(source);
-      record(source, read(), at);
-    }
+    if (pressed.size > 0) return;
+    for (const [source, { read, at }] of changed) record(source, read(), at);
+    changed.clear();
   };
   const settle = () => {
     clearTimeout(timer);

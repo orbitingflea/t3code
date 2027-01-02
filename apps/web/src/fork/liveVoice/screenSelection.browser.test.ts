@@ -104,14 +104,19 @@ it("ignores selections from other environments' terminals and pop-out windows", 
     observer.flush();
     expect(reported.at(-1)).toBe("after switch");
 
-    // Switching environments while the main window holds pointerdown still clears old sources.
+    // Switching environments while the main window holds pointerdown still clears old sources,
+    // while holding in-progress drags (including terminal drags) until release.
     observer.setTarget?.({ environmentId: envB });
     const countBeforeSwitch = reported.length;
     window.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     observer.setTarget?.({ environmentId: envA });
     expect(reported.slice(countBeforeSwitch)).toContain("");
-    expect(reported.slice(countBeforeSwitch)).toContain("after switch");
+    notifyTerminalSelection(terminalA, () => "mid-drag terminal", envA);
+    observer.flush();
+    expect(reported.slice(countBeforeSwitch)).not.toContain("mid-drag terminal");
     window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    observer.flush();
+    expect(reported.at(-1)).toBe("mid-drag terminal");
   } finally {
     observer.stop();
     notifyTerminalSelection(terminalA, null);
