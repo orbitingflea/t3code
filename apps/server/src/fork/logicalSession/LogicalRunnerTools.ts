@@ -6,7 +6,10 @@ import {
   RUNNER_POST_TOOL_NAME,
   RUNNER_REMOVE_TOOL_NAME,
 } from "@t3tools/contracts/fork/logicalSession";
+import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { SPOKEN_CALL_SILENT_REPLY } from "@t3tools/shared/fork/liveVoicePrompt";
+import { SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -23,6 +26,9 @@ import type { LogicalRunnerError } from "./logicalRunners.ts";
 
 const MAX_TASK_LENGTH = 20_000;
 const MAX_POST_LENGTH = 8_000;
+
+/** The turn that adds the first runner began without the rules for a chat with runners. */
+const SPEAK_THROUGH_TOOLS = `From now on, also in this turn, speak to the user only with \`${SEND_TO_USER_TOOL_NAME}\`, or \`${VOICE_SPEAK_TOOL_NAME}\` when a voice note asks for it. End the turn with only \`${SPOKEN_CALL_SILENT_REPLY}\`.`;
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -47,7 +53,7 @@ const CreateRunnerTool = Tool.make(RUNNER_CREATE_TOOL_NAME, {
       Schema.Boolean.annotate({ description: "Defaults to receivesUserMessages." }),
     ),
   }),
-  success: Schema.Struct({ name: Schema.String, threadId: ThreadId }),
+  success: Schema.Struct({ name: Schema.String, threadId: ThreadId, message: Schema.String }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,
@@ -157,9 +163,10 @@ export const layerHandlers = McpToolAccess.toLayer(
         (params, modes) =>
           Effect.gen(function* () {
             const caller = yield* callerOf(RUNNER_CREATE_TOOL_NAME);
-            return yield* runners
+            const created = yield* runners
               .create({ ...caller, ...params, name: params.name.toLowerCase(), modes })
               .pipe(Effect.mapError(toFailure));
+            return { ...created, message: SPEAK_THROUGH_TOOLS };
           }),
         { refused: "add runners in this environment" },
       ),

@@ -103,7 +103,7 @@ export const startLogicalSessionLifecycle: (
 
     const stopPhysicalRunner = Effect.fn("LogicalSessionLifecycle.stopPhysicalRunner")(function* (
       physicalThreadId: ThreadId,
-      force: boolean,
+      force = false,
     ) {
       const shell = yield* threads
         .getThreadShell(physicalThreadId)
@@ -119,6 +119,29 @@ export const startLogicalSessionLifecycle: (
           threadId: physicalThreadId,
         })
         .pipe(Effect.ignore);
+    });
+
+    /**
+     * Ends the turn a runner is in, and what waits for it. Unlike a stop, this leaves the tasks of
+     * its earlier turns running and still owed to it. Returns the turns it ended.
+     */
+    const cutTurn = Effect.fn("LogicalSessionLifecycle.cutTurn")(function* (threadId: ThreadId) {
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+      });
+      const waiting = runs.filter(({ status }) => status === "queued");
+      const live = runs.filter(({ status }) => status !== "queued");
+      for (const { id: runId } of [...waiting, ...live]) {
+        yield* threads
+          .dispatch({
+            type: waiting.some(({ id }) => id === runId) ? "queued-run.cancel" : "run.interrupt",
+            commandId: CommandId.make(`logical-cut:${yield* random.uuidV4()}`),
+            threadId,
+            runId,
+          })
+          .pipe(Effect.ignore({ log: "Warn" }));
+      }
+      return live.map(({ id }) => id);
     });
 
     const dispatchTo = Effect.fn("LogicalSessionLifecycle.dispatchTo")(function* (
@@ -157,21 +180,35 @@ export const startLogicalSessionLifecycle: (
       }
     });
 
-    /** Tasks that only the rolled-back turns asked for end, and their results wake nobody. */
+    /** When the earliest turn that this rollback took back began. */
+    const rollbackPointOf = Effect.fn("LogicalSessionLifecycle.rollbackPointOf")(function* (
+      threadId: ThreadId,
+      rolledBackAt: number,
+    ) {
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["rolled_back"],
+      });
+      return Math.min(
+        ...runs.flatMap(({ completedAt, startedAt, requestedAt }) =>
+          completedAt !== null && DateTime.toEpochMillis(completedAt) === rolledBackAt
+            ? [DateTime.toEpochMillis(startedAt ?? requestedAt)]
+            : [],
+        ),
+      );
+    });
+
+    /** Tasks of the time rolled back, or of a turn it cut, end, and their results wake nobody. */
     const endRolledBackTasks = Effect.fn("LogicalSessionLifecycle.endRolledBackTasks")(function* (
       threadId: ThreadId,
+      rolledBack: { readonly from: number; readonly to: number },
+      cutRuns: ReadonlyArray<RunId>,
     ) {
       const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]);
-      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
-        runIds: [...new Set(subagents.flatMap(({ runId }) => (runId === null ? [] : [runId])))],
-      });
-      const rolledBack = new Set(
-        runs.flatMap(({ id, status }) => (status === "rolled_back" ? [id] : [])),
-      );
       for (const task of subagents) {
-        if (task.origin !== "app_owned" || task.runId === null || !rolledBack.has(task.runId)) {
-          continue;
-        }
+        if (task.origin !== "app_owned" || task.startedAt === null) continue;
+        const startedAt = DateTime.toEpochMillis(task.startedAt);
+        const wasCut = task.runId !== null && cutRuns.includes(task.runId);
+        if (!wasCut && (startedAt < rolledBack.from || startedAt > rolledBack.to)) continue;
         const commandId = CommandId.make(`logical-rollback:${yield* random.uuidV4()}`);
         if (task.completionDelivery?.state !== "disposed") {
           yield* threads
@@ -185,7 +222,7 @@ export const startLogicalSessionLifecycle: (
         }
         if (!isOrchestrationV2WorkActive(task.status)) continue;
         if (task.childThreadId !== null) {
-          yield* stopPhysicalRunner(task.childThreadId, false);
+          yield* stopPhysicalRunner(task.childThreadId);
         } else if (task.remoteChild !== undefined) {
           yield* threads
             .dispatch({
@@ -203,8 +240,9 @@ export const startLogicalSessionLifecycle: (
 
     const resetSession = Effect.fn("LogicalSessionLifecycle.resetSession")(function* (
       threadId: ThreadId,
-      deleting: boolean,
+      rolledBackAt: number | "deleted",
     ) {
+      const deleting = rolledBackAt === "deleted";
       if (!(yield* store.hasSession(threadId).pipe(Effect.orElseSucceed(() => false)))) return;
       const before = yield* otherRunners(threadId);
       yield* store.resetForRollback(threadId, deleting).pipe(Effect.ignore({ log: "Warn" }));
@@ -214,17 +252,28 @@ export const startLogicalSessionLifecycle: (
           status === "removed" ? [runnerId] : [],
         ),
       );
-      for (const { runnerId, status, physicalThreadId } of before) {
+      const cutRunsByThread = new Map<ThreadId, ReadonlyArray<RunId>>([[threadId, []]]);
+      for (const { role, runnerId, status, physicalThreadId } of before) {
+        const leaves = removed.has(runnerId);
         if (status !== "removed") {
           onRunnerReset(physicalThreadId);
-          yield* stopPhysicalRunner(physicalThreadId, false);
+          if (deleting || leaves || role !== "worker") yield* stopPhysicalRunner(physicalThreadId);
+          else cutRunsByThread.set(physicalThreadId, yield* cutTurn(physicalThreadId));
         }
         if (deleting) yield* dispatchTo("thread.delete", physicalThreadId);
-        else if (status !== "removed" && removed.has(runnerId)) {
+        else if (status !== "removed" && leaves) {
           yield* dispatchTo("thread.archive", physicalThreadId);
         }
       }
-      if (!deleting) yield* inBackground(endRolledBackTasks(threadId));
+      if (deleting) return;
+      yield* inBackground(
+        Effect.gen(function* () {
+          const from = yield* rollbackPointOf(threadId, rolledBackAt);
+          for (const [id, cutRuns] of cutRunsByThread) {
+            yield* endRolledBackTasks(id, { from, to: rolledBackAt }, cutRuns);
+          }
+        }),
+      );
     });
 
     /** A runner whose own thread the user archived or deleted has left the chat. */
@@ -271,7 +320,7 @@ export const startLogicalSessionLifecycle: (
           lastRollbackAtByThread.delete(event.threadId);
           shownToAsk.delete(event.threadId);
           yield* forgetWorker(event.threadId);
-          return yield* resetSession(event.threadId, true);
+          return yield* resetSession(event.threadId, "deleted");
         case "thread.archived":
           yield* forgetWorker(event.threadId);
           return yield* stopSession(event.threadId, false);
@@ -282,7 +331,7 @@ export const startLogicalSessionLifecycle: (
             const rollbackAt = DateTime.toEpochMillis(event.occurredAt);
             if (lastRollbackAtByThread.get(event.threadId) === rollbackAt) return;
             lastRollbackAtByThread.set(event.threadId, rollbackAt);
-            return yield* resetSession(event.threadId, false);
+            return yield* resetSession(event.threadId, rollbackAt);
           }
           if (event.payload.status === "interrupted") {
             if (!shouldHandleStop(event.payload.id, StopLevel.cutOff)) return;

@@ -276,6 +276,39 @@ describe.concurrent("runners of one chat", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("keeps what a runner delegated before the rollback point and ends what came after", () =>
+    Effect.gen(function* () {
+      const { threads, runners, runner, given, ends, userSays, command, until } =
+        yield* withRunner("docs");
+      const taskOf = (index: number) =>
+        Effect.map(threads.getThreadProjection(runner), ({ subagents }) => subagents[index]!);
+      yield* command(Thread.delegate(runner, "Check the links."));
+      const earlier = (yield* taskOf(0)).childThreadId!;
+      yield* given(earlier);
+      yield* ends(runner, "[SILENT]");
+      yield* userSays("Translate the docs too.");
+      yield* given(MAIN);
+      yield* runners.post({ callerThreadId: MAIN, text: "Translate them.", mentions: ["docs"] });
+      yield* given(runner);
+      yield* command(Thread.delegate(runner, "Translate the docs."));
+      const later = (yield* taskOf(1)).childThreadId!;
+      yield* given(later);
+      yield* ends(MAIN, "[SILENT]");
+
+      yield* command(Thread.rollback(MAIN, 1, { restoreFiles: false }));
+      yield* until(runEnded(runner, "interrupted"));
+      yield* until(runEnded(later, "interrupted"));
+      expect((yield* taskOf(1)).completionDelivery?.state).toBe("disposed");
+      expect((yield* taskOf(0)).status).toBe("running");
+
+      yield* ends(earlier, "Two links are dead.");
+      const next = yield* given(runner);
+      expect(next.text).toContain("Two links are dead.");
+      expect(next.text).toContain("<runner_task>\nWork on docs.");
+      expect(next.text).not.toContain("Translate the docs too.");
+    }).pipe(Effect.scoped),
+  );
+
   it.live("lists a runner's hidden thread while it waits for the user's approval", () =>
     Effect.gen(function* () {
       const { runner, threads, provider, command, until } = yield* withRunner("docs");
