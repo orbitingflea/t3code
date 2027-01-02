@@ -13,7 +13,10 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -93,6 +96,7 @@ const expectPublishedSession = Effect.fnUntraced(function* (input: {
   readonly sessionId: string;
   readonly threadId: ThreadId;
   readonly scheduledFresh: boolean;
+  readonly scheduledTurn?: true;
   readonly runId?: RunId;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -111,6 +115,7 @@ const expectPublishedSession = Effect.fnUntraced(function* (input: {
     sessionId: input.sessionId,
     threadId: input.threadId,
     scheduledFresh: input.scheduledFresh,
+    ...(input.scheduledTurn === undefined ? {} : { scheduledTurn: input.scheduledTurn }),
     ...(input.runId === undefined ? {} : { runId: input.runId }),
   });
 });
@@ -148,6 +153,36 @@ const makeUserMessageItem = (
   startedAt: now,
   completedAt: now,
   updatedAt: now,
+});
+
+const userMessageEvent = (
+  now: DateTime.Utc,
+  input: {
+    readonly id: string;
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly scheduledTaskId?: ScheduledTaskId;
+  },
+): Extract<OrchestrationV2DomainEvent, { readonly type: "message.updated" }> => ({
+  id: EventId.make(`evt-${input.id}`),
+  type: "message.updated",
+  threadId: input.threadId,
+  occurredAt: now,
+  payload: {
+    id: MessageId.make(input.id),
+    threadId: input.threadId,
+    runId: input.runId,
+    nodeId: null,
+    role: "user",
+    text: "prompt",
+    attachments: [],
+    streaming: false,
+    createdBy: "user",
+    creationSource: "web",
+    ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
+    createdAt: now,
+    updatedAt: now,
+  },
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegistry", (it) => {
@@ -682,6 +717,81 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           });
         }
       }),
+  );
+
+  it.effect("marks scheduledTurn only while no person has written in the scheduled turn", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-watch");
+      const scheduledTaskId = ScheduledTaskId.make("sched-watch");
+      const personFirst = RunId.make("run-1");
+      const scheduled = RunId.make("run-2");
+      const personLater = RunId.make("run-3");
+
+      // Closing the layer drains the file writes, so each case replays the thread from the start.
+      const expectTurn = Effect.fnUntraced(function* (
+        scheduledTurn: boolean,
+        events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      ) {
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-turn-" });
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          yield* sink.write({
+            events: [
+              threadCreatedEvent("evt-watch-thread", makeThread(threadId, now), now),
+              ...[personFirst, scheduled, personLater].map((runId, index) =>
+                runEvent(
+                  `evt-${runId}`,
+                  "run.created",
+                  makeRun(threadId, runId, now, {
+                    ordinal: index + 1,
+                    userMessageId: MessageId.make(`msg-${runId}`),
+                    providerThreadId: ProviderThreadId.make("pt-watch"),
+                  }),
+                  now,
+                ),
+              ),
+              userMessageEvent(now, { id: "msg-run-1", threadId, runId: personFirst }),
+              userMessageEvent(now, {
+                id: "msg-run-2",
+                threadId,
+                runId: scheduled,
+                scheduledTaskId,
+              }),
+            ],
+          });
+          for (const event of events) yield* sink.write({ events: [event] });
+        }).pipe(Effect.provide(makeRegistryTestLayer(baseDir)));
+        yield* expectPublishedSession({
+          baseDir,
+          agent: "claude",
+          sessionId: "sid-watch",
+          threadId,
+          scheduledFresh: false,
+          ...(scheduledTurn ? { scheduledTurn } : {}),
+        });
+      });
+      const startTurn = (ordinal: number) =>
+        providerThreadUpdatedEvent(
+          `evt-start-${ordinal}`,
+          makeSessionProviderThread(threadId, "pt-watch", "claudeAgent", "sid-watch", now, {
+            firstRunOrdinal: 1,
+            lastRunOrdinal: ordinal,
+          }),
+          now,
+        );
+      const personWrites = (id: string, runId: RunId) =>
+        userMessageEvent(now, { id, threadId, runId });
+      const queued = personWrites("msg-run-3", personLater);
+      const steer = personWrites("msg-steer", scheduled);
+
+      yield* expectTurn(false, [startTurn(1)]);
+      yield* expectTurn(true, [startTurn(1), startTurn(2)]);
+      yield* expectTurn(true, [startTurn(2), queued]);
+      yield* expectTurn(false, [startTurn(2), steer]);
+      yield* expectTurn(false, [startTurn(2), queued, startTurn(3)]);
+    }),
   );
 
   it.effect(

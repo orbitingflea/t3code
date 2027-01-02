@@ -377,8 +377,8 @@ export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>(
  * SQLite locks; enqueue work onto an external writer instead.
  */
 export interface StoredEventsCommitHook {
-  /** When set, events outside this set may take the progress fast path without invoking `prepare`. */
-  readonly eventTypes?: ReadonlySet<OrchestrationV2DomainEvent["type"]>;
+  /** When set, events it rejects may take the progress fast path without invoking `prepare`. */
+  readonly handles?: (event: OrchestrationV2DomainEvent) => boolean;
   readonly prepare: (
     storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
   ) => Effect.Effect<Effect.Effect<void>>;
@@ -1012,8 +1012,7 @@ const layerBase: Layer.Layer<
       if (
         events.length === 0 ||
         (onCommitted !== undefined &&
-          (onCommitted.eventTypes === undefined ||
-            events.some((event) => onCommitted.eventTypes!.has(event.type)))) ||
+          (onCommitted.handles === undefined || events.some(onCommitted.handles))) ||
         events.some(
           (event) =>
             event.type === "thread.created" ||
@@ -1225,7 +1224,7 @@ const layerBase: Layer.Layer<
         input.commandId === undefined &&
         input.unlessNativeThreadOwned === undefined &&
         (onCommitted === undefined ||
-          (onCommitted.eventTypes !== undefined && !onCommitted.eventTypes.has(event.type))) &&
+          (onCommitted.handles !== undefined && !onCommitted.handles(event))) &&
         prepareInsert &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
       ) {
