@@ -4217,6 +4217,49 @@ describe("PiAdapter", () => {
     }),
   );
 
+  piTest(
+    "fails waiting steers instead of hanging when the session closes during compaction",
+    Effect.gen(function* () {
+      const sessionScope = yield* Scope.make();
+      const { fake, harness, thread } = yield* openPi().pipe(Scope.provide(sessionScope));
+      const turn = yield* beginTurn(thread, fake);
+      fake.queueState({ ...IDLE_STATE_PATCH, isCompacting: true });
+      yield* fake.emit(pi.settled());
+      yield* fake.takeRequest("get_state");
+
+      fake.setCompacting(true);
+      yield* fake.emit(pi.compactStart());
+      yield* awaitItem(harness, "compaction");
+
+      const firstMessageId = MessageId.make("message:steer-close-1");
+      const first = yield* turn
+        .steer("First steer", { messageId: firstMessageId })
+        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
+        messageId: firstMessageId,
+        status: "pending",
+      });
+
+      const second = yield* turn
+        .steer("Second steer", { messageId: MessageId.make("message:steer-close-2") })
+        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+      yield* Effect.yieldNow;
+
+      yield* Scope.close(sessionScope, Exit.void);
+
+      const firstOutcome = yield* Fiber.join(first);
+      const secondOutcome = yield* Fiber.join(second);
+      assert.equal(firstOutcome._tag, "Failure");
+      assert.equal(secondOutcome._tag, "Failure");
+      if (firstOutcome._tag === "Failure") {
+        assert.equal(firstOutcome.failure._tag, "ProviderAdapterSteerRunError");
+      }
+      if (secondOutcome._tag === "Failure") {
+        assert.equal(secondOutcome.failure._tag, "ProviderAdapterSteerRunError");
+      }
+    }),
+  );
+
   piEach(
     [
       { outcome: "Pi reads it", status: "completed" },

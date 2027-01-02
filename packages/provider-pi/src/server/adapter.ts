@@ -737,6 +737,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
           closed = true;
+          nativeCompacting = false;
           sessionEntity = { ...sessionEntity, extensionStatuses: [] };
           pendingWake = null;
           if (pendingPromptResponsesDrained !== null)
@@ -4849,6 +4850,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     : undefined;
                 yield* sessionEventPermit.withPermits(1)(
                   Effect.gen(function* () {
+                    if (closed) {
+                      return yield* protocolError("Pi session is closed");
+                    }
                     if (threadState?.activeTurn !== turn) {
                       return yield* protocolError(
                         `Pi turn ${steerInput.providerTurnId} is not active`,
@@ -4884,6 +4888,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   }),
                 );
                 if (steerAck !== undefined) {
+                  if (closed) {
+                    return yield* protocolError(
+                      "Pi session closed while awaiting steer acknowledgment",
+                    );
+                  }
                   yield* Deferred.await(steerAck.deferred);
                 }
               }),
