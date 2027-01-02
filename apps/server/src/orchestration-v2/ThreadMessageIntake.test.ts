@@ -31,6 +31,7 @@ import {
   resolveAttachmentPath,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as VoiceDuplexService from "../fork/voiceDuplex/VoiceDuplexService.ts";
 import * as VoiceDuplexTestkit from "../fork/voiceDuplex/voiceDuplex.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -912,5 +913,172 @@ it.effect(
 
         expect(launchCalls).toEqual([newCommandId, draftAcceptedCmd]);
       }).pipe(Effect.provide(Layer.merge(baseRuntime, launchLayer)));
+    }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "launchThread allocates missing threadId and messageId before voice duplex while preserving retries and invalid reuse checks",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const preparedCalls: Array<{ readonly threadId: ThreadId; readonly messageId: MessageId }> =
+        [];
+      const acceptedCalls: Array<{ readonly threadId: ThreadId; readonly messageId: MessageId }> =
+        [];
+      const launchedInputs: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      let nextLaunchResumed = false;
+      const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+        { name: "thread-message-intake-voice-launch-ids" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+      );
+      const voiceLayer = Layer.effect(
+        VoiceDuplexService.VoiceDuplexService,
+        Effect.map(VoiceDuplexService.VoiceDuplexService, (base) =>
+          VoiceDuplexService.VoiceDuplexService.of({
+            ...base,
+            prepare: (message) => {
+              preparedCalls.push({ threadId: message.threadId, messageId: message.messageId });
+              return Effect.succeed({
+                context: message.context,
+                accepted: Effect.sync(() => {
+                  acceptedCalls.push({
+                    threadId: message.threadId,
+                    messageId: message.messageId,
+                  });
+                }),
+              });
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(VoiceDuplexTestkit.layerSingleAgent));
+      const seedThreadId = ThreadId.make("thread-seed");
+      const launchLayer = Layer.effect(
+        ThreadLaunch.ThreadLaunchService,
+        Effect.gen(function* () {
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          return ThreadLaunch.ThreadLaunchService.of({
+            launch: (input) => {
+              launchedInputs.push(input);
+              const threadId = input.threadId ?? seedThreadId;
+              return threads.getThreadProjection(seedThreadId).pipe(
+                Effect.orDie,
+                Effect.map((projection) => ({
+                  threadId,
+                  projection,
+                  resumed: nextLaunchResumed,
+                })),
+              );
+            },
+            admitChild: () => Effect.undefined,
+            checkWorktreeBase: () => Effect.void,
+            isNonGitProject: () => Effect.succeed(false),
+            childWorktreeRepositories: () => Effect.undefined,
+            resolveClientWorkspaceStrategy: (input) =>
+              Effect.succeed(
+                input.workspaceStrategy.type === "worktree"
+                  ? {
+                      ...input.workspaceStrategy,
+                      baseRef: input.workspaceStrategy.baseRef ?? "HEAD",
+                    }
+                  : input.workspaceStrategy,
+              ),
+            retryPreparation: () => Effect.die("unused"),
+            prepareRun: () => Effect.void,
+          });
+        }),
+      ).pipe(Layer.provide(baseRuntime));
+
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const seedThread = makeThread(seedThreadId, now);
+        yield* sink.write({
+          events: [threadCreatedEvent("intake:voice-launch:seed", seedThread, now)],
+        });
+        const makeInput = (
+          overrides: Partial<ThreadLaunch.ThreadLaunchInput> & { readonly commandId: CommandId },
+        ): ThreadLaunch.ThreadLaunchInput => ({
+          projectId: seedThread.projectId,
+          title: "Voice launch",
+          modelSelection: seedThread.modelSelection,
+          runtimeMode: seedThread.runtimeMode,
+          interactionMode: seedThread.interactionMode,
+          workspaceStrategy: { type: "root" },
+          initialMessage: { text: "hello", attachments: [] },
+          createdBy: "user",
+          creationSource: "web",
+          ...overrides,
+        });
+
+        // 1. Neither ID supplied -> both allocated before voice duplex and forwarded identically.
+        yield* ThreadMessageIntake.launchThread(
+          makeInput({ commandId: CommandId.make("cmd-no-ids") }),
+        );
+        expect(preparedCalls).toHaveLength(1);
+        expect(acceptedCalls).toEqual(preparedCalls);
+        expect(launchedInputs[0]?.threadId).toBe(preparedCalls[0]?.threadId);
+        expect(launchedInputs[0]?.initialMessage?.messageId).toBe(preparedCalls[0]?.messageId);
+
+        // 2. Only threadId omitted -> caller messageId preserved, threadId allocated.
+        const fixedMsgId = MessageId.make("msg-fixed");
+        yield* ThreadMessageIntake.launchThread(
+          makeInput({
+            commandId: CommandId.make("cmd-no-thread-id"),
+            initialMessage: { messageId: fixedMsgId, text: "hello", attachments: [] },
+          }),
+        );
+        expect(preparedCalls).toHaveLength(2);
+        expect(preparedCalls[1]?.messageId).toBe(fixedMsgId);
+        expect(launchedInputs[1]?.threadId).toBe(preparedCalls[1]?.threadId);
+        expect(launchedInputs[1]?.initialMessage?.messageId).toBe(fixedMsgId);
+
+        // 3. Only messageId omitted -> caller threadId preserved, messageId allocated.
+        const fixedThreadId = ThreadId.make("thread-fixed");
+        yield* ThreadMessageIntake.launchThread(
+          makeInput({ commandId: CommandId.make("cmd-no-msg-id"), threadId: fixedThreadId }),
+        );
+        expect(preparedCalls).toHaveLength(3);
+        expect(preparedCalls[2]?.threadId).toBe(fixedThreadId);
+        expect(launchedInputs[2]?.threadId).toBe(fixedThreadId);
+        expect(launchedInputs[2]?.initialMessage?.messageId).toBe(preparedCalls[2]?.messageId);
+
+        // 4. Retry of an accepted thread.create with omitted threadId leaves threadId undefined for receipt recovery.
+        const acceptedCmdId = CommandId.make("cmd-retry-accepted");
+        const acceptedThreadId = ThreadId.make("thread-already-accepted");
+        yield* sink.commitCommand({
+          commandId: acceptedCmdId,
+          commandType: "thread.create",
+          threadId: acceptedThreadId,
+          acceptedAt: now,
+          effects: [],
+          events: [
+            threadCreatedEvent("intake:voice-retry:thread", makeThread(acceptedThreadId, now), now),
+          ],
+        });
+        yield* ThreadMessageIntake.launchThread(makeInput({ commandId: acceptedCmdId }));
+        expect(preparedCalls).toHaveLength(3);
+        expect(launchedInputs[3]?.threadId).toBeUndefined();
+
+        // 5. Invalid reuseExistingThread without threadId leaves threadId undefined for launch validation.
+        yield* ThreadMessageIntake.launchThread(
+          makeInput({
+            commandId: CommandId.make("cmd-invalid-reuse"),
+            reuseExistingThread: true,
+          }),
+        );
+        expect(preparedCalls).toHaveLength(3);
+        expect(launchedInputs[4]?.threadId).toBeUndefined();
+
+        // 6. Overlapping retry that resumes an already-committed launch must not run voice accepted.
+        nextLaunchResumed = true;
+        yield* ThreadMessageIntake.launchThread(
+          makeInput({
+            commandId: CommandId.make("cmd-overlapping-retry"),
+            threadId: fixedThreadId,
+          }),
+        );
+        expect(preparedCalls).toHaveLength(4);
+        expect(acceptedCalls).toHaveLength(3);
+      }).pipe(Effect.provide(Layer.mergeAll(baseRuntime, launchLayer, voiceLayer)));
     }).pipe(Effect.provide(layerIntakeTest)),
 );

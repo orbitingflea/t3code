@@ -1,7 +1,8 @@
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import { type CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
@@ -24,6 +25,7 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import { remapClaimedContext } from "../fork/voiceCompression/voiceCompression.ts";
 import { withoutVoiceDuplex } from "../fork/voiceDuplex/voiceDuplexContext.ts";
 import { withVoiceDuplex } from "../fork/voiceDuplex/voiceDuplexIntake.ts";
+import { VoiceDuplexService } from "../fork/voiceDuplex/VoiceDuplexService.ts";
 import { checkSealedBeforeAttachments } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 
 // These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
@@ -397,31 +399,55 @@ const launchWithVoice = Effect.fn("ThreadMessageIntake.launchWithVoice")(functio
   input: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
-  const { threadId } = input;
   const initialMessage = input.initialMessage && {
     ...input.initialMessage,
     context: withoutVoiceDuplex(input.initialMessage.context),
   };
-  return yield* withVoiceDuplex(
-    threadId === undefined || initialMessage?.messageId === undefined
-      ? undefined
-      : {
-          ...initialMessage,
-          threadId,
-          projectId: input.projectId,
-          messageId: initialMessage.messageId,
-          commandId: input.commandId,
-          context: initialMessage.context,
-          createdBy: input.createdBy,
-          creationSource: input.creationSource,
-        },
-    (prepared) =>
-      launches.launch(
-        initialMessage === undefined
-          ? input
-          : { ...input, initialMessage: { ...initialMessage, ...prepared } },
-      ),
-  );
+  if (initialMessage === undefined) {
+    return yield* launches.launch(input);
+  }
+  if (input.reuseExistingThread === true && input.threadId === undefined) {
+    return yield* launches.launch({ ...input, initialMessage });
+  }
+  const needsAllocation = input.threadId === undefined || initialMessage.messageId === undefined;
+  const isRetryWithoutIds =
+    needsAllocation &&
+    (yield* (yield* ThreadManagement.ThreadManagementService).hasReceipt(
+      input.reuseExistingThread === true
+        ? ThreadLaunch.initialMessageCommandId(input.commandId)
+        : input.commandId,
+    ));
+  if (isRetryWithoutIds) {
+    return yield* launches.launch({ ...input, initialMessage });
+  }
+  const threadId = input.threadId ?? ThreadId.make(yield* randomUuidV4);
+  const messageId = initialMessage.messageId ?? MessageId.make(yield* randomUuidV4);
+  const duplex = yield* VoiceDuplexService;
+  const { context, accepted } = yield* duplex.prepare({
+    ...initialMessage,
+    threadId,
+    projectId: input.projectId,
+    messageId,
+    commandId: input.commandId,
+    context: initialMessage.context,
+    createdBy: input.createdBy,
+    creationSource: input.creationSource,
+  });
+  const result = yield* launches.launch({
+    ...input,
+    threadId,
+    initialMessage: {
+      ...initialMessage,
+      messageId,
+      ...(context === undefined ? {} : { context }),
+    },
+  });
+  // Overlapping retries can both pass the pre-launch receipt check before one commits; only the
+  // non-resumed attempt committed this messageId and should relay it to the fast voice agent.
+  if (!result.resumed) {
+    yield* accepted;
+  }
+  return result;
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
