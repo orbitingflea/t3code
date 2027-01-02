@@ -124,19 +124,24 @@ it("excludes text behind edge-anchored and between-grid floating overlays", () =
     <div id="scroll" style="height:200px;overflow:auto">
       <div data-timeline-row-id="1" data-timeline-row-kind="message">
         <div style="height:40px">FRONT MIDDLEWORD RIGHTWORD</div>
-        <div style="height:40px"><span style="display:inline-block;width:110px">before</span><span id="mid-word">COVERED</span> after</div>
+        <div style="height:70px"><span style="display:inline-block;width:110px">before</span><span id="mid-word">COVERED</span> after</div>
+        <div style="height:40px"><span style="display:inline-block;width:100px"></span><span id="adj-visible">ab</span><span id="adj-covered">cd</span></div>
+        <div style="height:200px"></div>
       </div>
     </div>
   </div>`;
   document.body.append(page);
   const scroll = page.querySelector<HTMLElement>("#scroll")!;
   const midRect = page.querySelector<HTMLElement>("#mid-word")!.getBoundingClientRect();
+  const adjRect = page.querySelector<HTMLElement>("#adj-covered")!.getBoundingClientRect();
   const unregister = registerChatTimeline(scroll, () => scopedThreadKey(target));
   const leftPanel = document.createElement("div");
   leftPanel.style.cssText = "position:fixed;left:0;top:0;width:60px;height:200px;background:white";
   const midCard = document.createElement("div");
   midCard.style.cssText = `position:fixed;left:${midRect.left}px;top:${midRect.top}px;width:${midRect.width}px;height:${midRect.height}px;background:white`;
-  document.body.append(leftPanel, midCard);
+  const adjCard = document.createElement("div");
+  adjCard.style.cssText = `position:fixed;left:${adjRect.left}px;top:${adjRect.top}px;width:${adjRect.width}px;height:${adjRect.height}px;background:white`;
+  document.body.append(leftPanel, midCard, adjCard);
   try {
     const shown = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
     expect(shown).not.toContain("FRONT");
@@ -144,17 +149,23 @@ it("excludes text behind edge-anchored and between-grid floating overlays", () =
     expect(shown).toContain("RIGHTWORD");
     expect(shown).not.toContain("COVERED");
     expect(shown).toContain("after");
+    expect(shown).toContain("ab");
+    expect(shown).not.toContain("cd");
 
     // Partly clip the first line vertically while keeping its character centers inside the band.
     scroll.scrollTop = 4;
+    expect(scroll.scrollTop).toBe(4);
     const clipped = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
     expect(clipped).not.toContain("FRONT");
     expect(clipped).toContain("MIDDLEWORD");
     expect(clipped).not.toContain("COVERED");
+    expect(clipped).toContain("ab");
+    expect(clipped).not.toContain("cd");
   } finally {
     unregister();
     leftPanel.remove();
     midCard.remove();
+    adjCard.remove();
     page.remove();
   }
 });

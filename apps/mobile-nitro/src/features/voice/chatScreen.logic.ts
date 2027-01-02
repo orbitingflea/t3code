@@ -9,6 +9,25 @@ interface VerticalFrame {
   readonly height: number;
 }
 
+interface WindowFrame extends VerticalFrame {
+  readonly x: number;
+}
+
+interface SafeAreaInsets {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+export interface RawMeasuredMessage {
+  readonly key: string;
+  readonly rowFrame: WindowFrame;
+  readonly textFrame: VerticalFrame | undefined;
+  readonly safeAreaInsets: SafeAreaInsets;
+  readonly readMarkdown: () => string;
+}
+
 export function resolveMessageTextBounds(
   rowFrame: VerticalFrame,
   textFrame: VerticalFrame | undefined,
@@ -21,6 +40,68 @@ export function resolveMessageTextBounds(
   return valid
     ? { textTop: textFrame.y, textBottom: textFrame.y + textFrame.height }
     : { textTop: 0, textBottom: 0 };
+}
+
+function hasSafeAreaInset(insets: SafeAreaInsets): boolean {
+  return insets.top > 0 || insets.right > 0 || insets.bottom > 0 || insets.left > 0;
+}
+
+export function resolveAttachedMessageRows(input: {
+  readonly screenX: number;
+  readonly top: number;
+  readonly candidates: ReadonlyArray<RawMeasuredMessage>;
+}): ReadonlyArray<MeasuredMessage> {
+  const { screenX, top, candidates } = input;
+  const attached: MeasuredMessage[] = [];
+  const zeroTopUnproven: Array<{
+    readonly candidate: RawMeasuredMessage;
+    readonly bottom: number;
+  }> = [];
+
+  const toMeasured = (candidate: RawMeasuredMessage): MeasuredMessage => {
+    const { textTop, textBottom } = resolveMessageTextBounds(
+      candidate.rowFrame,
+      candidate.textFrame,
+    );
+    return {
+      key: candidate.key,
+      top: candidate.rowFrame.y,
+      bottom: candidate.rowFrame.y + candidate.rowFrame.height,
+      textTop,
+      textBottom,
+      readMarkdown: candidate.readMarkdown,
+    };
+  };
+
+  for (const candidate of candidates) {
+    const { rowFrame } = candidate;
+    if (rowFrame.height <= 0) continue;
+    if (rowFrame.y !== 0) {
+      attached.push(toMeasured(candidate));
+      continue;
+    }
+    const rowBottom = rowFrame.y + rowFrame.height;
+    if (rowBottom <= top) continue;
+    if (screenX > 1) {
+      if (rowFrame.x >= screenX - 1) attached.push(toMeasured(candidate));
+      continue;
+    }
+    if (Math.abs(rowFrame.x) > 1 || hasSafeAreaInset(candidate.safeAreaInsets)) {
+      attached.push(toMeasured(candidate));
+      continue;
+    }
+    zeroTopUnproven.push({ candidate, bottom: rowBottom });
+  }
+
+  if (zeroTopUnproven.length === 1) {
+    const only = zeroTopUnproven[0]!;
+    const overlapsAttached = attached.some((row) => row.top < only.bottom - 1 && row.bottom > 1);
+    if (!overlapsAttached) {
+      attached.push(toMeasured(only.candidate));
+    }
+  }
+
+  return attached;
 }
 
 interface MeasuredMessage {
