@@ -20,6 +20,10 @@ import {
   readClaudeLaunchArgProbeSettings,
   type ClaudeCapabilitiesProbe,
 } from "../../provider/ClaudeProvider.ts";
+import {
+  customClaudeApiEndpointHost,
+  readClaudeSettingsEnv,
+} from "../../provider/Drivers/ClaudeSkills.ts";
 
 const AccountConfig = Schema.Struct({
   oauthAccount: Schema.optional(
@@ -111,10 +115,25 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
     const usageCheckedAt = DateTime.formatIso(yield* DateTime.now);
     const resolvedLaunch =
       launchSettings ?? (yield* readClaudeLaunchArgProbeSettings(settings, cwd));
-    const hasLaunchAuthOverride = Object.values(resolvedLaunch.authEnv).some(
-      (value) => value.trim() !== "",
+    const settingsEnv = yield* readClaudeSettingsEnv(
+      settings,
+      cwd,
+      environment,
+      resolvedLaunch.authEnv,
     );
-    const viaSource = hasLaunchAuthOverride
+    const effectiveAuthValue = (
+      key: "CLAUDE_CODE_OAUTH_TOKEN" | "ANTHROPIC_API_KEY" | "ANTHROPIC_AUTH_TOKEN",
+    ) => {
+      const settingsValue = settingsEnv[key];
+      return (typeof settingsValue === "string" ? settingsValue : environment[key])?.trim();
+    };
+    const baseUrl = settingsEnv.ANTHROPIC_BASE_URL ?? environment.ANTHROPIC_BASE_URL;
+    const hasAuthOverride =
+      Boolean(effectiveAuthValue("CLAUDE_CODE_OAUTH_TOKEN")) ||
+      Boolean(effectiveAuthValue("ANTHROPIC_API_KEY")) ||
+      Boolean(effectiveAuthValue("ANTHROPIC_AUTH_TOKEN")) ||
+      customClaudeApiEndpointHost(baseUrl) !== undefined;
+    const viaSource = hasAuthOverride
       ? sourceOnly
         ? Result.fail(
             new UsageLimitSourceError({

@@ -23,7 +23,7 @@ const CACHE_TTL_MS = 5 * 60_000;
 const STALE_MAX_AGE_MS = 24 * 60 * 60_000;
 const RETRY_COOLDOWN_MS = 60_000;
 const FORCE_COOLDOWN_MS = 15_000;
-const ACTIVE_WARM_WINDOW_MS = 24 * 60 * 60_000;
+const ACTIVE_WARM_WINDOW_MS = 12 * 60_000;
 const MAX_SUMMARY_CHARS = 160;
 
 interface ResetTrackerEndpoint {
@@ -258,7 +258,7 @@ export const makeGlobalResetsSource = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     const previousByTracker = new Map(
-      activePredictionsAt(cache.peek(CACHE_KEY) ?? [], nowMs).map((entry) => [
+      activePredictionsAt((yield* cache.peek(CACHE_KEY)) ?? [], nowMs).map((entry) => [
         entry.trackerUrl,
         entry,
       ]),

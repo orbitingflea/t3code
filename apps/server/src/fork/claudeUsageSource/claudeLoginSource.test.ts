@@ -94,6 +94,14 @@ const redeemClaudeReset = (claim: {
   revokeAccessBeforeRedeem?: boolean;
   refreshUsageBeforeRedeem?: boolean;
   unreadableLaterSource?: boolean;
+  launchArgs?: string;
+  extraEnv?: ReadonlyArray<{
+    readonly name: string;
+    readonly value: string;
+    readonly sensitive: boolean;
+  }>;
+  userSettings?: Record<string, unknown>;
+  managedSettings?: Record<string, unknown>;
   settingsSources?: ReadonlyArray<{ readonly settings: Record<string, unknown> }>;
   source?: Partial<Pick<UsageLimitSourceConfig, "enabled" | "managementKey">>;
   hub?: {
@@ -126,12 +134,24 @@ const redeemClaudeReset = (claim: {
       accountConfigFile,
       '{"oauthAccount":{"emailAddress":"test@example.com","organizationUuid":"fake-org"}}',
     );
+    if (claim.userSettings) {
+      yield* fs.writeFileString(
+        path.join(claudeHomePath, "settings.json"),
+        JSON.stringify(claim.userSettings),
+      );
+    }
+    const managedSettingsJson = claim.managedSettings
+      ? JSON.stringify(claim.managedSettings)
+      : undefined;
     let accountConfigReads = 0;
     const trackedFs = {
       ...fs,
       readFileString: (filePath: string, encoding?: string) =>
         Effect.suspend(() => {
           if (filePath === accountConfigFile) accountConfigReads += 1;
+          if (filePath === "/etc/claude-code/managed-settings.json") {
+            return Effect.succeed(managedSettingsJson ?? "{}");
+          }
           return fs.readFileString(filePath, encoding);
         }),
     };
@@ -216,21 +236,32 @@ const redeemClaudeReset = (claim: {
               },
             ]
           : []),
+        ...(claim.extraEnv ?? []),
       ],
       config: {
         enabled: true,
         binaryPath: claudePath,
         homePath: claudeHomePath,
         customModels: [],
-        launchArgs: "",
+        launchArgs: claim.launchArgs ?? "",
         autoCompactWindow: "",
         idleCompaction: "default",
       } satisfies ClaudeSettings,
     };
+    const cleanHostEnv = Object.fromEntries(
+      Object.entries(yield* HostProcess.Environment).filter(
+        ([key]) =>
+          key !== "CLAUDE_CODE_OAUTH_TOKEN" &&
+          key !== "ANTHROPIC_API_KEY" &&
+          key !== "ANTHROPIC_AUTH_TOKEN" &&
+          key !== "ANTHROPIC_BASE_URL",
+      ),
+    );
     const { registry, mutator } = yield* makeProviderInstanceRegistry({
       drivers: [ClaudeDriver],
       configMap: { [instanceId]: entry },
     }).pipe(
+      Effect.provideService(HostProcess.Environment, cleanHostEnv),
       Effect.provideService(FileSystem.FileSystem, trackedFs),
       Effect.provideService(HttpClient.HttpClient, client),
       Effect.provide(
@@ -427,6 +458,109 @@ describe("Claude logins held by a usage source", () => {
         expect(revoked.before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
         expect(revoked.outcome._tag).toBe("Failure");
         expect(revoked.direct).not.toContain("/api/organizations/fake-org/reset_rate_limits");
+      }),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "uses the matching usage source when ANTHROPIC_BASE_URL points to Anthropic's standard API",
+    () =>
+      Effect.gen(function* () {
+        const standardApi = yield* redeemClaudeReset({
+          usageSourceOnly: true,
+          launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } })}'`,
+          hub: { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] },
+        });
+        expect(standardApi.before.usageLimits?.unavailable).toBeUndefined();
+        expect(standardApi.before.usageLimits?.windows.map((window) => window.id)).toContain(
+          "monthly_spend",
+        );
+        expect(standardApi.viaHub).toContain(
+          "https://api.anthropic.com/api/oauth/usage?cedar_ember=1",
+        );
+        expect(standardApi.direct).toEqual([]);
+
+        const customEndpoint = yield* redeemClaudeReset({
+          usageSourceOnly: true,
+          launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://proxy.example/v1" } })}'`,
+          hub: { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] },
+        });
+        expect(customEndpoint.before.usageLimits?.unavailable).toMatchObject({
+          reason: "probeFailed",
+          message: "No usage source holds this Claude login.",
+        });
+        expect(customEndpoint.viaHub).toEqual([]);
+
+        for (const envName of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const) {
+          const withEnvCredential = yield* redeemClaudeReset({
+            usageSourceOnly: true,
+            launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } })}'`,
+            extraEnv: [{ name: envName, value: "env-credential", sensitive: false }],
+            hub: { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] },
+          });
+          expect(withEnvCredential.before.usageLimits?.unavailable).toMatchObject({
+            reason: "probeFailed",
+            message: "No usage source holds this Claude login.",
+          });
+          expect(withEnvCredential.viaHub).toEqual([]);
+        }
+      }),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "skips the saved login's usage source when an OAuth token is supplied via env, user settings, or managed settings",
+    () =>
+      Effect.gen(function* () {
+        const hub = { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] };
+        for (const { cliSeesToken, ...override } of [
+          {
+            cliSeesToken: true,
+            extraEnv: [
+              { name: "CLAUDE_CODE_OAUTH_TOKEN", value: "token-from-env", sensitive: false },
+            ],
+          },
+          {
+            cliSeesToken: true,
+            userSettings: { env: { CLAUDE_CODE_OAUTH_TOKEN: "token-from-user" } },
+          },
+          {
+            // The in-memory FileSystem mock covers server reads of managed settings, not the child CLI.
+            cliSeesToken: false,
+            managedSettings: { env: { CLAUDE_CODE_OAUTH_TOKEN: "token-from-managed" } },
+          },
+        ]) {
+          const directMode = yield* redeemClaudeReset({ ...override, hub });
+          expect(directMode.viaHub).toEqual([]);
+          expect(directMode.before.usageLimits?.windows.map((window) => window.id)).not.toContain(
+            "monthly_spend",
+          );
+          if (cliSeesToken) {
+            expect(directMode.before.usageLimits?.resetCredits).toBeUndefined();
+          }
+
+          const sourceOnlyMode = yield* redeemClaudeReset({
+            ...override,
+            usageSourceOnly: true,
+            hub,
+          });
+          expect(sourceOnlyMode.viaHub).toEqual([]);
+          expect(sourceOnlyMode.before.usageLimits?.unavailable).toMatchObject({
+            reason: "probeFailed",
+            message: "No usage source holds this Claude login.",
+          });
+        }
+
+        const clearedBySettings = yield* redeemClaudeReset({
+          usageSourceOnly: true,
+          extraEnv: [
+            { name: "CLAUDE_CODE_OAUTH_TOKEN", value: "token-from-env", sensitive: false },
+          ],
+          userSettings: { env: { CLAUDE_CODE_OAUTH_TOKEN: "" } },
+          hub,
+        });
+        expect(clearedBySettings.before.usageLimits?.unavailable).toBeUndefined();
+        expect(clearedBySettings.viaHub).toContain(
+          "https://api.anthropic.com/api/oauth/usage?cedar_ember=1",
+        );
       }),
   );
 });

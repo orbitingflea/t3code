@@ -270,14 +270,12 @@ const makeInternal = Effect.gen(function* () {
     );
   });
 
-  const warmOnce = Effect.all(
-    [
-      budgetSource.warm.pipe(Effect.ignoreCause),
-      warmHistory.pipe(Effect.ignoreCause),
-      globalResetsSource.warmIfActive.pipe(Effect.ignoreCause),
-    ],
+  const warmHostOnce = Effect.all(
+    [budgetSource.warm.pipe(Effect.ignoreCause), warmHistory.pipe(Effect.ignoreCause)],
     { concurrency: "unbounded" },
   ).pipe(Effect.asVoid);
+
+  const warmGlobalResetsOnce = globalResetsSource.warmIfActive.pipe(Effect.ignoreCause);
 
   return {
     service: QuotaForecastService.of({
@@ -285,17 +283,27 @@ const makeInternal = Effect.gen(function* () {
       getBudgets: budgetSource.getBudgets,
       getGlobalResets: globalResetsSource.getGlobalResets,
     }),
-    warmOnce,
+    warmHostOnce,
+    warmGlobalResetsOnce,
   };
 });
 
 export const make = Effect.map(makeInternal, ({ service }) => service);
 
 const makeWithBackgroundWarm = Effect.gen(function* () {
-  const { service, warmOnce } = yield* makeInternal;
+  const { service, warmHostOnce, warmGlobalResetsOnce } = yield* makeInternal;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
-  yield* backgroundPolicy.shouldRunHostWork.pipe(
-    Effect.flatMap((allowed) => (allowed ? warmOnce : Effect.void)),
+  yield* Effect.all(
+    [
+      backgroundPolicy.shouldRunHostWork.pipe(
+        Effect.flatMap((allowed) => (allowed ? warmHostOnce : Effect.void)),
+      ),
+      backgroundPolicy.shouldRunOpportunisticWork.pipe(
+        Effect.flatMap((allowed) => (allowed ? warmGlobalResetsOnce : Effect.void)),
+      ),
+    ],
+    { concurrency: "unbounded" },
+  ).pipe(
     Effect.catchCause((cause) => Effect.logDebug("Quota forecast warm failed", { cause })),
     Effect.andThen(Effect.sleep(BACKGROUND_WARM_INTERVAL_MS)),
     Effect.forever,

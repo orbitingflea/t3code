@@ -26,7 +26,7 @@ export interface SwrCache<V, E = never> {
     fetch: Effect.Effect<V, E>,
     warmTtlMs?: number,
   ) => Effect.Effect<void>;
-  readonly peek: (key: string) => V | undefined;
+  readonly peek: (key: string) => Effect.Effect<V | undefined>;
   readonly staleError: (key: string) => Effect.Effect<E | undefined>;
 }
 
@@ -205,10 +205,17 @@ export const makeSwrCache = Effect.fn("SwrCache.make")(function* <V, E = never>(
       : undefined;
   });
 
+  const peek: SwrCache<V, E>["peek"] = Effect.fn("SwrCache.peek")(function* (key: string) {
+    const cached = entries.get(key);
+    if (cached === undefined) return undefined;
+    const nowMs = yield* Clock.currentTimeMillis;
+    return nowMs - cached.fetchedAtMs < options.staleMaxAgeMs ? cached.value : undefined;
+  });
+
   return {
     get,
     warm,
-    peek: (key) => entries.get(key)?.value,
+    peek,
     staleError,
   };
 });
