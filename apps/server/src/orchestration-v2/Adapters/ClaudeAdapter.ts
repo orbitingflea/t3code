@@ -125,6 +125,8 @@ import {
   applyLaunchHookClaudeEnvironment,
   applyLaunchHookCommand,
   claudeHostEnvironment,
+  readLaunchHookHostConfigDir,
+  readLaunchHookHostConfigDirByNativeId,
 } from "../../fork/launchHook/launchHook.ts";
 import { SPOKEN_CALL_DIRECT_TOOLS } from "@t3tools/provider-core/server/fork/directTools";
 import { CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS } from "../../fork/treeChat/TreeChatMcpAccess.ts";
@@ -7545,6 +7547,7 @@ export interface ClaudeAdapterOptions {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
   readonly attachmentsDir: string;
+  readonly stateDir?: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly random: SecureRandom.SecureRandom["Service"];
@@ -7595,6 +7598,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       encodeClaudeJson([program, options.cwd, name, options.mcpServers?.[name]]),
     );
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const stateDir = adapterOptions.stateDir ?? Option.getOrUndefined(serverConfig)?.stateDir;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
@@ -8008,20 +8013,50 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       Effect.orElseSucceed((): Array<string> => []),
     );
 
+  const readRecordedSteersFromPath = Effect.fnUntraced(function* (transcriptPath: string) {
+    const { lines } = yield* readTail(transcriptPath, CLAUDE_TRANSCRIPT_TAIL_BYTES);
+    const recorded: string[] = [];
+    for (const line of lines) {
+      if (!line.includes("absorbed_mid_turn")) continue;
+      const entry = decodeClaudeAbsorbedSteer(line);
+      if (Option.isSome(entry)) recorded.push(entry.value.commandUuid);
+    }
+    return recorded;
+  });
+
   const recordedSteers = Effect.fnUntraced(
-    function* (cwd: string | null, nativeThreadId: string, environment?: NodeJS.ProcessEnv) {
-      const transcriptPath = yield* locateClaudeTranscriptFor(
+    function* (
+      cwd: string | null,
+      nativeThreadId: string,
+      environment?: NodeJS.ProcessEnv,
+      resolveSavedHostConfigDir?: Effect.Effect<string | undefined>,
+    ) {
+      const configuredPath = yield* locateClaudeTranscriptFor(
         cwd,
         nativeThreadId,
         environment === undefined ? undefined : { environment },
-      );
-      if (transcriptPath === undefined) return [];
-      const { lines } = yield* readTail(transcriptPath, CLAUDE_TRANSCRIPT_TAIL_BYTES);
-      const recorded: string[] = [];
-      for (const line of lines) {
-        if (!line.includes("absorbed_mid_turn")) continue;
-        const entry = decodeClaudeAbsorbedSteer(line);
-        if (Option.isSome(entry)) recorded.push(entry.value.commandUuid);
+      ).pipe(Effect.orElseSucceed(() => undefined));
+      const recorded =
+        configuredPath === undefined
+          ? []
+          : yield* readRecordedSteersFromPath(configuredPath).pipe(
+              Effect.orElseSucceed((): Array<string> => []),
+            );
+      if (resolveSavedHostConfigDir !== undefined) {
+        const hostConfigDir = yield* resolveSavedHostConfigDir.pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (hostConfigDir !== undefined && hostConfigDir !== environment?.CLAUDE_CONFIG_DIR) {
+          const savedPath = yield* locateClaudeTranscriptFor(cwd, nativeThreadId, {
+            environment: { ...environment, CLAUDE_CONFIG_DIR: hostConfigDir },
+          }).pipe(Effect.orElseSucceed(() => undefined));
+          if (savedPath !== undefined && savedPath !== configuredPath) {
+            const savedRecorded = yield* readRecordedSteersFromPath(savedPath).pipe(
+              Effect.orElseSucceed((): Array<string> => []),
+            );
+            recorded.push(...savedRecorded);
+          }
+        }
       }
       return recorded;
     },
@@ -8066,12 +8101,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
       if (nativeThreadId == null) return [];
       const launchHookSession = yield* LaunchHookSessionContext;
+      const environment = claudeHostEnvironment(adapterOptions.environment, launchHookSession);
+      const resolveSavedHostConfigDir =
+        launchHookSession === undefined && stateDir !== undefined
+          ? Effect.gen(function* () {
+              return (
+                (providerThread.providerSessionId != null
+                  ? yield* readLaunchHookHostConfigDir({
+                      stateDir,
+                      provider: "claude",
+                      providerSessionId: String(providerThread.providerSessionId),
+                    }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
+                  : undefined) ??
+                (yield* readLaunchHookHostConfigDirByNativeId({
+                  stateDir,
+                  provider: "claude",
+                  nativeSessionId: nativeThreadId,
+                }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)))
+              );
+            })
+          : undefined;
       const recorded = new Set(
-        yield* recordedSteers(
-          cwd,
-          nativeThreadId,
-          claudeHostEnvironment(adapterOptions.environment, launchHookSession),
-        ),
+        yield* recordedSteers(cwd, nativeThreadId, environment, resolveSavedHostConfigDir),
       );
       return steers.flatMap((steer) =>
         recorded.has(claudeSteerUuid(steer)) ? [steer.messageId] : [],
@@ -21343,6 +21394,7 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       settings: { ...config, enabled, binaryPath },
       environment: { ...claudeEnvironment, [AGENT_BASE_DIR_ENV]: serverConfig.baseDir },
       attachmentsDir: serverConfig.attachmentsDir,
+      stateDir: serverConfig.stateDir,
       fileSystem,
       path,
       random,
