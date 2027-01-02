@@ -687,6 +687,11 @@ export const readAntigravityTurnUsage = Effect.fn("AntigravityTurnOutcome.readTu
   },
 );
 
+/** The highest step index recorded before `start` was created, or `undefined` if unknown. */
+export function antigravityTurnStartIndex(start: object): number | undefined {
+  return promptBaselines.get(start)?.startIndex;
+}
+
 /**
  * agy logs a steer as user input only when it takes it, which can be long after the prompt was
  * sent, and the model has read it once a later planner step is done.
