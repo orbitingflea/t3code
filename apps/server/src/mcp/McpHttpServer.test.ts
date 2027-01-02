@@ -66,6 +66,7 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
+import * as SecretDeliveryTools from "../fork/secretDelivery/SecretDeliveryTools.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -2903,4 +2904,145 @@ it.effect(
         Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer, NodeCrypto.layer),
       ),
     ),
+);
+
+const assertDeliverSecretVisibility = (
+  settingsLayer: ReturnType<typeof ServerSettings.layerTest>,
+  cases: ReadonlyArray<{
+    readonly id: ThreadId;
+    readonly overrides: Parameters<typeof makeThread>[2];
+    readonly expected: boolean;
+  }>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mcp-secret-vis-" });
+      const now = DateTime.makeUnsafe("2026-04-01T12:00:00.000Z");
+
+      const persistenceContext = yield* Layer.build(
+        Layer.mergeAll(RuntimeLayer.layerEventSink, ProjectionStore.layer).pipe(
+          Layer.provideMerge(Sqlite.layerMemory),
+          Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
+        ),
+      );
+      const sink = Context.get(persistenceContext, EventSink.EventSinkV2);
+      const registryContext = yield* Layer.build(layerSessionRegistry);
+      const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+
+      yield* sink.write({
+        events: cases.map((entry, idx) =>
+          threadCreatedEvent(`evt-sd-${idx}`, makeThread(entry.id, now, entry.overrides), now),
+        ),
+      });
+
+      const serverLayer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.toolkitRegistration(
+          SecretDeliveryTools.SecretDeliveryToolkit,
+          SecretDeliveryTools.layerHandlers,
+        ),
+      ).pipe(
+        Layer.provide(settingsLayer),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(Layer.succeedContext(persistenceContext)),
+        Layer.provide(Layer.succeedContext(registryContext)),
+      );
+      yield* HttpRouter.serve(serverLayer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const httpClient = yield* HttpClient.HttpClient;
+
+      for (const entry of cases) {
+        const issued = yield* registry.issue({
+          threadId: entry.id,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["orchestration"]),
+        });
+        const token = issued.config.authorizationHeader.slice("Bearer ".length);
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${token}`,
+        };
+        const initialize = yield* httpClient.post("/mcp", {
+          headers,
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+            "application/json",
+          ),
+        });
+        const response = yield* httpClient.post("/mcp", {
+          headers: {
+            ...headers,
+            "mcp-session-id": initialize.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
+          },
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+            "application/json",
+          ),
+        });
+        const body = (yield* response.json) as {
+          result?: { tools?: ReadonlyArray<{ name: string }> };
+        };
+        const listed = (body.result?.tools ?? []).map((tool) => tool.name);
+        expect(listed.includes("deliver_secret")).toBe(entry.expected);
+      }
+    }),
+  ).pipe(
+    Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer, NodeCrypto.layer)),
+  );
+
+it.effect("offers deliver_secret only to unfenced full-access default threads", () =>
+  assertDeliverSecretVisibility(ServerSettings.layerTest(), [
+    {
+      id: ThreadId.make("thread-sd-full"),
+      overrides: { runtimeMode: "full-access", interactionMode: "default" },
+      expected: true,
+    },
+    {
+      id: ThreadId.make("thread-sd-auto"),
+      overrides: { runtimeMode: "auto", interactionMode: "default" },
+      expected: false,
+    },
+    {
+      id: ThreadId.make("thread-sd-plan"),
+      overrides: { runtimeMode: "full-access", interactionMode: "plan" },
+      expected: false,
+    },
+    {
+      id: ThreadId.make("thread-sd-fenced-link"),
+      overrides: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        linkOrigin: { sessionId: "link-1", label: "Remote", access: "auto" },
+      },
+      expected: false,
+    },
+    {
+      id: ThreadId.make("thread-sd-unfenced-link"),
+      overrides: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        linkOrigin: { sessionId: "link-2", label: "Remote", access: "full-access" },
+      },
+      expected: true,
+    },
+  ]),
+);
+
+it.effect("hides deliver_secret when managed policy caps runtime mode below full-access", () =>
+  assertDeliverSecretVisibility(
+    ServerSettings.layerTest(
+      {},
+      { organization: "Test Org", lockedSettings: [], limits: { maxRuntimeMode: "auto" } },
+    ),
+    [
+      {
+        id: ThreadId.make("thread-sd-capped"),
+        overrides: { runtimeMode: "full-access", interactionMode: "default" },
+        expected: false,
+      },
+    ],
+  ),
 );

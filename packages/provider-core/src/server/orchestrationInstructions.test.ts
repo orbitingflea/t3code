@@ -80,9 +80,11 @@ describe("T3 device instructions", () => {
     assert.equal(providerRun(true), "Check the login screen.");
   });
 
-  it("scopes deliver_secret file-writing guidance to local full-access, non-plan mode", () => {
-    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "in local full-access, non-plan mode only");
-    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "deliver_secret");
+  it("scopes deliver_secret file-writing guidance to available full-access non-plan mode", () => {
+    assert.include(
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+      "if `deliver_secret` is available (full-access, non-plan)",
+    );
     assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "never paste in chat");
   });
 

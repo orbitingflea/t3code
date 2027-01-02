@@ -206,6 +206,8 @@ export interface McpInvocationScope {
   readonly toolExposure?: McpToolExposureMode | undefined;
   /** Speaking policy stamped on the calling fast runner's current turn, if any. */
   readonly speakingPolicy?: LogicalSpeakingPolicy | undefined;
+  /** False when the calling thread cannot call `deliver_secret`; `/mcp` reads it per request. */
+  readonly secretDelivery?: boolean;
 }
 
 /** The thread whose agent is calling: one here, or a linked environment's calling through its link. */
@@ -258,6 +260,13 @@ export const hiddenFromOutsideClients = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || scope.thread !== undefined;
+};
+
+/** `hiddenFromOutsideClients`, and hidden from a thread that cannot call `deliver_secret`. */
+export const deliverSecretThreadsOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.secretDelivery !== false);
 };
 
 /** `hiddenFromOutsideClients`, and hidden from a thread whose provider cannot hold for background work. */

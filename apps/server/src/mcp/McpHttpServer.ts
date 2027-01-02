@@ -444,6 +444,7 @@ const recordBashListingOnSuccess = (
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const limitBashAccess = yield* makeLimitBashAccess;
+  const canDeliverSecret = yield* SecretDeliveryTools.makeCanDeliverSecret;
   const mcpSessions = Option.getOrUndefined(
     yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions),
   );
@@ -673,6 +674,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           }).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const secretDelivery = yield* canDeliverSecret(limited);
     return {
       ...limited,
       capabilities: yield* limitBashAccess(limited),
@@ -691,6 +693,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(speakingPolicy === undefined ? {} : { speakingPolicy }),
+      ...(secretDelivery === undefined ? {} : { secretDelivery }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
