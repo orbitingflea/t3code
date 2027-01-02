@@ -231,6 +231,10 @@ export const antigravityRuntimeStateOf = (options: {
   options.runtimeState ?? Effect.succeed(profileAntigravityRuntimeState(options.profileDirectory));
 
 export const ANTIGRAVITY_CLI_TOKEN_FILE = "antigravity-oauth-token";
+export const ANTIGRAVITY_CLI_UNIFIED_TOKEN_FILE = `${ANTIGRAVITY_CLI_TOKEN_FILE}-unified`;
+export const ANTIGRAVITY_CLI_UNIFIED_SESSION_MARKER = `${ANTIGRAVITY_CLI_UNIFIED_TOKEN_FILE}-session`;
+
+const UNIFIED_LOGIN_ENABLED = new Set(["", "1", "true", "on"]);
 
 export interface AntigravityCliAccount {
   readonly key: string;
@@ -284,32 +288,74 @@ export function isAntigravityAccountChanged(
   return baseline.email === null || current.email !== baseline.email;
 }
 
-export const makeAntigravityAccountChangedProbe = Effect.fn("makeAntigravityAccountChangedProbe")(
+const readActiveAntigravityCliAccount = Effect.fn("readActiveAntigravityCliAccount")(function* (
+  appDirectory: string,
+  services: {
+    readonly digest: Digest.Digest["Service"];
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly path: Path.Path;
+    readonly environment?: NodeJS.ProcessEnv | undefined;
+  },
+) {
+  const allowUnified = UNIFIED_LOGIN_ENABLED.has(
+    (services.environment?.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase(),
+  );
+  const useUnified =
+    allowUnified &&
+    (yield* services.fileSystem
+      .exists(services.path.join(appDirectory, ANTIGRAVITY_CLI_UNIFIED_SESSION_MARKER))
+      .pipe(Effect.orElseSucceed(() => false)));
+  const tokenPath = services.path.join(
+    appDirectory,
+    useUnified ? ANTIGRAVITY_CLI_UNIFIED_TOKEN_FILE : ANTIGRAVITY_CLI_TOKEN_FILE,
+  );
+  return yield* readAntigravityCliAccount(tokenPath, services);
+});
+
+export interface AntigravityAccountTracking {
+  readonly accountChanged: Effect.Effect<boolean>;
+  readonly sharedProcessAccount: string | undefined;
+}
+
+export const makeAntigravityAccountTracking = Effect.fn("makeAntigravityAccountTracking")(
   function* (input: {
     readonly enabled: boolean;
     readonly spawnState: AntigravityRuntimeState;
     readonly authMethod: AntigravityAuthMethod;
+    readonly environment?: NodeJS.ProcessEnv | undefined;
     readonly digest: Digest.Digest["Service"];
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
-  }): Effect.fn.Return<Effect.Effect<boolean>> {
+  }): Effect.fn.Return<AntigravityAccountTracking> {
     if (
       !input.enabled ||
       input.spawnState.runtime !== "cli" ||
       !antigravityAuthUsesBrowser(input.authMethod)
     ) {
-      return Effect.succeed(false);
+      return {
+        accountChanged: Effect.succeed(false),
+        sharedProcessAccount: undefined,
+      };
     }
-    const tokenPath = input.path.join(
-      input.spawnState.root,
-      input.spawnState.appFolder,
-      ANTIGRAVITY_CLI_TOKEN_FILE,
-    );
-    const services = { digest: input.digest, fileSystem: input.fileSystem };
-    const baseline = yield* readAntigravityCliAccount(tokenPath, services);
-    return readAntigravityCliAccount(tokenPath, services).pipe(
-      Effect.map((current) => isAntigravityAccountChanged(baseline, current)),
-    );
+    const appDirectory = input.path.join(input.spawnState.root, input.spawnState.appFolder);
+    const services = {
+      digest: input.digest,
+      fileSystem: input.fileSystem,
+      path: input.path,
+      environment: input.environment,
+    };
+    const baseline = yield* readActiveAntigravityCliAccount(appDirectory, services);
+    return {
+      accountChanged: readActiveAntigravityCliAccount(appDirectory, services).pipe(
+        Effect.map((current) => isAntigravityAccountChanged(baseline, current)),
+      ),
+      sharedProcessAccount:
+        baseline === null
+          ? "none"
+          : baseline.email === null
+            ? `key:${baseline.key}`
+            : `account:${baseline.key}:${baseline.email}`,
+    };
   },
 );
 

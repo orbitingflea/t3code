@@ -12,7 +12,7 @@ import type { AntigravityExecutable } from "../../provider/AntigravityInstallati
 import {
   antigravityRuntimeState,
   bindAntigravityRuntimeState,
-  makeAntigravityAccountChangedProbe,
+  makeAntigravityAccountTracking,
 } from "../antigravityCliRuntime/antigravityCliRuntime.ts";
 import {
   LaunchHookSessionContext,
@@ -78,16 +78,18 @@ export const makeAntigravitySpawnPreparer = Effect.fn("makeAntigravitySpawnPrepa
               path,
             })
           : launchHookAntigravityRuntimeState(launchHookSession);
-      const accountChanged = yield* makeAntigravityAccountChangedProbe({
+      const { accountChanged, sharedProcessAccount } = yield* makeAntigravityAccountTracking({
         enabled: input.threadSession && !launchHookEnabled && launchHookSession === undefined,
         spawnState: state,
         authMethod: options.authMethod,
+        environment: spawn.env ?? input.baseEnv,
         digest,
         fileSystem,
         path,
       });
       return {
         spawn,
+        sharedProcessAccount,
         bind: (runtime: AcpSessionRuntime.AcpSessionRuntime["Service"]) =>
           bindAntigravityRuntimeState({ ...runtime, accountChanged }, state),
       };
