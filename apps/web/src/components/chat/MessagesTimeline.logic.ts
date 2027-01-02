@@ -1941,6 +1941,7 @@ function workShownAsFinalAnswerOnly(
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
     work.questionAnswer !== undefined ||
+    work.itemType === "system_notice" ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
     work.tone === "error" ||
@@ -3229,16 +3230,21 @@ export function deriveMessagesTimelineRows(
             );
       const zenActiveWorkEntries =
         foldAllWork && waitingOn === 0
-          ? input.timelineEntries
-              .slice(lastResponseBoundaryIndex(input.timelineEntries) + 1)
-              .filter(
-                (entry): entry is Extract<TimelineEntry, { kind: "work" }> =>
+          ? (() => {
+              const entries = withoutSubagentDelegationRows(
+                settleSupersededReasoning(withoutSupersededBlankReplies(input.timelineEntries)),
+              );
+              const answeringFrom = lastResponseBoundaryIndex(entries) + 1;
+              return entries.filter(
+                (entry, index): entry is Extract<TimelineEntry, { kind: "work" }> =>
+                  (index >= answeringFrom ||
+                    (unsettledRunId !== null && timelineEntryRunId(entry) === unsettledRunId)) &&
                   entry.kind === "work" &&
                   !workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds) &&
-                  entry.entry.itemType !== "system_notice" &&
                   entry.entry.itemType !== "todo_list" &&
                   workEntryIsVisibleInGroup(entry.entry, true),
-              )
+              );
+            })()
           : [];
       const zenWorkAnchor = zenActiveWorkEntries[0];
       if (zenWorkAnchor) {
