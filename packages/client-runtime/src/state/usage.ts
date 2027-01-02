@@ -86,15 +86,11 @@ export type UsageLimitsEmptyState =
   | { readonly kind: "no-selection" }
   | { readonly kind: "no-limits" }
   | {
-      readonly kind: "awaiting-approval";
-      readonly environmentIds: ReadonlyArray<EnvironmentId>;
-      readonly labels: ReadonlyArray<string>;
-    }
-  | {
-      readonly kind: "reconnecting" | "disconnected";
-      readonly environmentIds: ReadonlyArray<EnvironmentId>;
-      readonly labels: ReadonlyArray<string>;
+      readonly kind: "unavailable";
       readonly allSelected: boolean;
+      readonly retryIds: ReadonlyArray<EnvironmentId>;
+      readonly reconnectingLabels: ReadonlyArray<string>;
+      readonly disconnectedLabels: ReadonlyArray<string>;
       readonly awaitingApprovalIds: ReadonlyArray<EnvironmentId>;
       readonly awaitingApprovalLabels: ReadonlyArray<string>;
     };
@@ -119,40 +115,34 @@ export function usageLimitsEmptyState(
     ([, presentation]) => presentation.entry.enabled !== false,
   );
   if (active.length === 0) return { kind: "no-selection" };
-  const awaitingApproval: Array<{ readonly id: EnvironmentId; readonly label: string }> = [];
-  const retryable: Array<{
-    readonly id: EnvironmentId;
-    readonly label: string;
-    readonly reconnecting: boolean;
-  }> = [];
+  const retryIds: EnvironmentId[] = [];
+  const reconnectingLabels: string[] = [];
+  const disconnectedLabels: string[] = [];
+  const awaitingApprovalIds: EnvironmentId[] = [];
+  const awaitingApprovalLabels: string[] = [];
   for (const [id, presentation] of active) {
     const phase = presentation.connection.phase;
     if (phase === "connected") continue;
+    const label = presentation.entry.target.label;
     if (presentation.connection.awaitingApproval === true) {
-      awaitingApproval.push({ id, label: presentation.entry.target.label });
+      awaitingApprovalIds.push(id);
+      awaitingApprovalLabels.push(label);
       continue;
     }
-    retryable.push({
-      id,
-      label: presentation.entry.target.label,
-      reconnecting: phase === "connecting" || phase === "reconnecting",
-    });
+    retryIds.push(id);
+    if (phase === "connecting" || phase === "reconnecting") reconnectingLabels.push(label);
+    else disconnectedLabels.push(label);
   }
-  if (retryable.length === 0 && awaitingApproval.length === 0) return { kind: "no-limits" };
-  if (retryable.length === 0) {
-    return {
-      kind: "awaiting-approval",
-      environmentIds: awaitingApproval.map((entry) => entry.id),
-      labels: awaitingApproval.map((entry) => entry.label),
-    };
-  }
+  const unavailableCount = retryIds.length + awaitingApprovalIds.length;
+  if (unavailableCount === 0) return { kind: "no-limits" };
   return {
-    kind: retryable.every((entry) => entry.reconnecting) ? "reconnecting" : "disconnected",
-    environmentIds: retryable.map((entry) => entry.id),
-    labels: retryable.map((entry) => entry.label),
-    allSelected: retryable.length === active.length,
-    awaitingApprovalIds: awaitingApproval.map((entry) => entry.id),
-    awaitingApprovalLabels: awaitingApproval.map((entry) => entry.label),
+    kind: "unavailable",
+    allSelected: unavailableCount === active.length,
+    retryIds,
+    reconnectingLabels,
+    disconnectedLabels,
+    awaitingApprovalIds,
+    awaitingApprovalLabels,
   };
 }
 

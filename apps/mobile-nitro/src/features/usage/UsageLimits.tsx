@@ -724,44 +724,48 @@ export function useUsageLimitBlocks(props: {
       extra.length === 0
     ) {
       const emptyState = usageLimitsEmptyState(selected);
-      const awaiting =
-        emptyState.kind === "awaiting-approval"
-          ? { ids: emptyState.environmentIds, labels: emptyState.labels }
-          : "awaitingApprovalIds" in emptyState
-            ? { ids: emptyState.awaitingApprovalIds, labels: emptyState.awaitingApprovalLabels }
-            : { ids: [], labels: [] };
-      const approvalLines = awaiting.labels.map((environment) =>
-        m(msg`Waiting for ${{ environment }} to approve this device`),
-      );
-      const detailText = awaiting.ids
-        .flatMap((id) => {
-          const presentation = selected.get(id);
-          const detail = presentation ? connectionErrorText(presentation.connection, m) : null;
-          return detail ? [detail] : [];
-        })
-        .join("\n");
-      const primaryLines =
+      const detailText =
+        emptyState.kind === "unavailable"
+          ? emptyState.awaitingApprovalIds
+              .flatMap((id) => {
+                const presentation = selected.get(id);
+                const detail = presentation
+                  ? connectionErrorText(presentation.connection, m)
+                  : null;
+                return detail ? [detail] : [];
+              })
+              .join("\n")
+          : "";
+      const emptyLines =
         emptyState.kind === "no-selection"
           ? [m(msg("Select an environment to see limits."))]
           : emptyState.kind === "no-limits"
             ? [m(msg("No provider on the selected environments reports subscription limits."))]
-            : emptyState.kind === "reconnecting"
-              ? emptyState.allSelected && emptyState.labels.length > 1
-                ? [m(msg("Reconnecting to selected environments..."))]
-                : emptyState.labels.map((environment) =>
-                    m(msg`Reconnecting to ${{ environment }}...`),
-                  )
-              : emptyState.kind === "disconnected"
-                ? emptyState.allSelected && emptyState.labels.length > 1
-                  ? [m(msg("Selected environments are disconnected."))]
-                  : emptyState.labels.map((environment) =>
+            : emptyState.allSelected &&
+                emptyState.disconnectedLabels.length === 0 &&
+                emptyState.awaitingApprovalLabels.length === 0 &&
+                emptyState.reconnectingLabels.length > 1
+              ? [m(msg("Reconnecting to selected environments..."))]
+              : emptyState.allSelected &&
+                  emptyState.reconnectingLabels.length === 0 &&
+                  emptyState.awaitingApprovalLabels.length === 0 &&
+                  emptyState.disconnectedLabels.length > 1
+                ? [m(msg("Selected environments are disconnected."))]
+                : [
+                    ...emptyState.disconnectedLabels.map((environment) =>
                       m(msg`${{ environment }} is disconnected.`),
-                    )
-                : [];
-      const emptyText = [...primaryLines, ...approvalLines].join("\n");
+                    ),
+                    ...emptyState.reconnectingLabels.map((environment) =>
+                      m(msg`Reconnecting to ${{ environment }}...`),
+                    ),
+                    ...emptyState.awaitingApprovalLabels.map((environment) =>
+                      m(msg`Waiting for ${{ environment }} to approve this device`),
+                    ),
+                  ];
+      const emptyText = emptyLines.join("\n");
       const retryIds =
-        emptyState.kind === "reconnecting" || emptyState.kind === "disconnected"
-          ? emptyState.environmentIds
+        emptyState.kind === "unavailable" && emptyState.retryIds.length > 0
+          ? emptyState.retryIds
           : null;
       blocks.push({
         key: "limits:empty",

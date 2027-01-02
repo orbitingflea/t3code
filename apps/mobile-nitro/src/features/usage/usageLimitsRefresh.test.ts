@@ -179,7 +179,14 @@ it("classifies empty usage limits by selected environment connection phase", () 
       ...(options?.awaitingApproval ? { awaitingApproval: true as const } : {}),
     },
   });
-  const none = { awaitingApprovalIds: [], awaitingApprovalLabels: [] };
+  const base = {
+    kind: "unavailable" as const,
+    retryIds: [] as EnvironmentId[],
+    reconnectingLabels: [] as string[],
+    disconnectedLabels: [] as string[],
+    awaitingApprovalIds: [] as EnvironmentId[],
+    awaitingApprovalLabels: [] as string[],
+  };
   expect(usageLimitsEmptyState(new Map())).toEqual({ kind: "no-selection" });
   expect(
     usageLimitsEmptyState(new Map([[a, env("Laptop", "available", { enabled: false })]])),
@@ -188,52 +195,41 @@ it("classifies empty usage limits by selected environment connection phase", () 
     kind: "no-limits",
   });
   expect(usageLimitsEmptyState(new Map([[a, env("Laptop", "reconnecting")]]))).toEqual({
-    kind: "reconnecting",
-    environmentIds: [a],
-    labels: ["Laptop"],
+    ...base,
     allSelected: true,
-    ...none,
+    retryIds: [a],
+    reconnectingLabels: ["Laptop"],
   });
   expect(
     usageLimitsEmptyState(
       new Map([[a, env("Laptop", "reconnecting", { awaitingApproval: true })]]),
     ),
-  ).toEqual({ kind: "awaiting-approval", environmentIds: [a], labels: ["Laptop"] });
-  expect(usageLimitsEmptyState(new Map([[a, env("Laptop", "offline")]]))).toEqual({
-    kind: "disconnected",
-    environmentIds: [a],
-    labels: ["Laptop"],
-    allSelected: true,
-    ...none,
-  });
-  expect(
-    usageLimitsEmptyState(
-      new Map([
-        [a, env("Laptop", "offline")],
-        [b, env("Desktop", "reconnecting")],
-      ]),
-    ),
   ).toEqual({
-    kind: "disconnected",
-    environmentIds: [a, b],
-    labels: ["Laptop", "Desktop"],
+    ...base,
     allSelected: true,
-    ...none,
+    awaitingApprovalIds: [a],
+    awaitingApprovalLabels: ["Laptop"],
+  });
+  expect(usageLimitsEmptyState(new Map([[a, env("Laptop", "offline")]]))).toEqual({
+    ...base,
+    allSelected: true,
+    retryIds: [a],
+    disconnectedLabels: ["Laptop"],
   });
   expect(
     usageLimitsEmptyState(
       new Map([
         [a, env("Server", "connected")],
         [b, env("Laptop", "offline")],
-        [c, env("Desktop", "offline")],
+        [c, env("Desktop", "reconnecting")],
       ]),
     ),
   ).toEqual({
-    kind: "disconnected",
-    environmentIds: [b, c],
-    labels: ["Laptop", "Desktop"],
+    ...base,
     allSelected: false,
-    ...none,
+    retryIds: [b, c],
+    reconnectingLabels: ["Desktop"],
+    disconnectedLabels: ["Laptop"],
   });
   expect(
     usageLimitsEmptyState(
@@ -243,10 +239,10 @@ it("classifies empty usage limits by selected environment connection phase", () 
       ]),
     ),
   ).toEqual({
-    kind: "disconnected",
-    environmentIds: [b],
-    labels: ["Desktop"],
-    allSelected: false,
+    ...base,
+    allSelected: true,
+    retryIds: [b],
+    disconnectedLabels: ["Desktop"],
     awaitingApprovalIds: [a],
     awaitingApprovalLabels: ["Laptop"],
   });
