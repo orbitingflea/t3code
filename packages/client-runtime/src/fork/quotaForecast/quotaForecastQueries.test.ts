@@ -1118,7 +1118,7 @@ describe("quotaForecastQueries", () => {
           const unmountSourceScoped = registry.mount(sourceScopedAtom);
           try {
             yield* Queue.take(online.saved);
-            expect(seenInputs[6]?.skipSourceIds).toEqual(["pool-separate", "pool-whole"]);
+            expect(seenInputs[6]?.skipSourceIds).toBeUndefined();
           } finally {
             unmountSourceScoped();
           }
@@ -1136,7 +1136,7 @@ describe("quotaForecastQueries", () => {
           const unmountWholeScoped = registry.mount(wholeScopedAtom);
           try {
             yield* Queue.take(online.saved);
-            expect(seenInputs[7]?.skipSourceIds).toEqual(["pool-dup", "pool-separate"]);
+            expect(seenInputs[7]?.skipSourceIds).toEqual(["pool-dup"]);
           } finally {
             unmountWholeScoped();
           }

@@ -78,30 +78,19 @@ function persistRecent<A extends { readonly now: number }, I, Input = unknown>(
   isComplete: (value: A) => boolean,
   maxAgeSecondsForInput: (input: Input | undefined) => number = () => PERSIST_MAX_AGE_SECONDS,
   storageKeyForInput: (key: string, input: Input | undefined) => string = (key) => key,
-  mergeOnSave?: (existing: Option.Option<A>, next: A, input: Input | undefined) => A,
 ): QueryPersistence<A, Input> {
   const base = persistQuery(schema);
-  const loadRecent = Effect.fn("quotaForecastPersistence.load")(function* (
-    environmentId: EnvironmentId,
-    key: string,
-    input: Input | undefined,
-  ) {
-    const stored = yield* base.load(environmentId, storageKeyForInput(key, input));
-    const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
-    const maxAgeSeconds = maxAgeSecondsForInput(input);
-    return Option.filter(stored, (value) => Math.abs(nowSeconds - value.now) <= maxAgeSeconds);
-  });
   return {
-    load: loadRecent,
-    save: Effect.fn("quotaForecastPersistence.save")(function* (environmentId, key, value, input) {
-      if (!isComplete(value)) return;
-      const storageKey = storageKeyForInput(key, input);
-      const next =
-        mergeOnSave === undefined
-          ? value
-          : mergeOnSave(yield* loadRecent(environmentId, key, input), value, input);
-      yield* base.save(environmentId, storageKey, next);
+    load: Effect.fn("quotaForecastPersistence.load")(function* (environmentId, key, input) {
+      const stored = yield* base.load(environmentId, storageKeyForInput(key, input));
+      const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
+      const maxAgeSeconds = maxAgeSecondsForInput(input);
+      return Option.filter(stored, (value) => Math.abs(nowSeconds - value.now) <= maxAgeSeconds);
     }),
+    save: (environmentId, key, value, input) =>
+      isComplete(value)
+        ? base.save(environmentId, storageKeyForInput(key, input), value)
+        : Effect.void,
   };
 }
 
@@ -192,19 +181,8 @@ function skippedPoolSourceIds(
   const isSelected = limitSourceFilter(filterPresentationSources(presentations, allowedSourceIds));
   const skipped = new Set<UsageLimitSourceSnapshot["id"]>();
   for (const source of serverConfig.usageLimitSources ?? []) {
-    if (
-      source.kind === "pool" &&
-      ((allowedSourceIds !== null && !allowedSourceIds.has(source.id)) || !isSelected(source))
-    ) {
+    if (source.kind === "pool" && !isSelected(source)) {
       skipped.add(source.id);
-    }
-  }
-  if (allowedSourceIds !== null) {
-    for (const [id, config] of Object.entries(serverConfig.settings?.usageLimitSources ?? {})) {
-      const sourceId = id as UsageLimitSourceSnapshot["id"];
-      if (config.enabled && config.kind === "pool" && !allowedSourceIds.has(sourceId)) {
-        skipped.add(sourceId);
-      }
     }
   }
   return [...skipped].sort();
@@ -269,22 +247,6 @@ export function createQuotaForecastQueries<R, ER>(
         if (input?.skipSourceIds === undefined) return key;
         const { skipSourceIds: _skipSourceIds, ...rest } = input;
         return queryPersistenceKey(HISTORY_QUERY_LABEL, rest);
-      },
-      (existing, next, input) => {
-        if (Option.isNone(existing) || !input?.skipSourceIds || input.skipSourceIds.length === 0) {
-          return next;
-        }
-        const skipped = new Set(input.skipSourceIds);
-        const present = new Set(next.sources.map((source) => source.sourceId));
-        const preserved = existing.value.sources.filter(
-          (source) =>
-            skipped.has(source.sourceId) &&
-            !present.has(source.sourceId) &&
-            source.points.some((point) => next.now - point.ts <= input.lookbackSeconds),
-        );
-        return preserved.length === 0
-          ? next
-          : { ...next, sources: [...next.sources, ...preserved] };
       },
     ),
     staleTimeMs: HISTORY_STALE_TIME_MS,
