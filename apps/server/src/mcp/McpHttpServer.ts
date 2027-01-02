@@ -77,6 +77,10 @@ import {
 import { advertisedJsonSchema, linkOnlyParameters } from "./advertisedJsonSchema.ts";
 import { customizeAdvertisedTool } from "../fork/threadSend/fyiForwarder.ts";
 import { makeLimitBashAccess, recordBashMcpListed } from "../fork/backgroundJobs/BashAccess.ts";
+import {
+  formatToolCallInvalidParams,
+  parseToolCallRequest,
+} from "../fork/mcpToolDiscovery/mcpToolDiscovery.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -2073,6 +2077,20 @@ const isToolRegistrationEnabled = (
   return enabledWhen(client?.initializePayload ?? enabledWhenFallbackClient);
 };
 
+const isToolVisibleToCaller = (
+  name: string,
+  annotations: Context.Context<never>,
+  initializePayload?: (typeof McpSchema.Initialize.payloadSchema)["Type"],
+): boolean => {
+  if (!isToolRegistrationEnabled(annotations, initializePayload)) return false;
+  const fiber = Fiber.getCurrent();
+  const threadId = fiber
+    ? Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext)?.thread
+        ?.threadId
+    : undefined;
+  return VoiceDuplexTools.voiceToolVisible(name, threadId);
+};
+
 const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
@@ -2083,7 +2101,7 @@ const layerToolExposure = Layer.effect(
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
+          isEnabled: () => isToolVisibleToCaller(tool.name, annotations),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
@@ -2091,23 +2109,6 @@ const layerToolExposure = Layer.effect(
 );
 
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
-
-/**
- * agy requires a display-only `toolSummary` on every MCP call and models copy it into the
- * proxied arguments, where the target tool's strict argument check would reject the call.
- */
-const withoutUndeclaredToolSummary = (
-  args: Record<string, unknown>,
-  inputSchema: unknown,
-): Record<string, unknown> => {
-  if (!("toolSummary" in args)) return args;
-  const properties = Predicate.isObject(inputSchema)
-    ? (inputSchema as { readonly properties?: unknown }).properties
-    : undefined;
-  if (Predicate.isObject(properties) && "toolSummary" in properties) return args;
-  const { toolSummary: _toolSummary, ...rest } = args;
-  return rest;
-};
 
 /**
  * Runs a deferred T3 MCP tool by name for ACP harnesses that freeze their tool list
@@ -2151,40 +2152,6 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             }),
           );
         }
-        const record =
-          typeof payload === "object" && payload !== null && !Array.isArray(payload)
-            ? (payload as Record<string, unknown>)
-            : undefined;
-        const unknownKeys = record
-          ? Object.keys(record).filter(
-              (key) => key !== "name" && key !== "arguments" && key !== "toolSummary",
-            )
-          : [];
-        if (unknownKeys.length > 0) {
-          return Effect.fail(
-            new McpSchema.InvalidParams({
-              message: unknownArgumentsMessage(unknownKeys, "name, arguments"),
-            }),
-          );
-        }
-        const name = typeof record?.name === "string" ? record.name.trim() : "";
-        if (name.length === 0) {
-          return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
-        }
-        if (name === McpToolExposure.TOOL_CALL || name === McpToolExposure.TOOL_SEARCH) {
-          return Effect.fail(
-            new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
-          );
-        }
-        const rawArgs = record?.arguments;
-        if (
-          rawArgs !== undefined &&
-          (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))
-        ) {
-          return Effect.fail(
-            new McpSchema.InvalidParams({ message: "arguments must be a JSON object." }),
-          );
-        }
         const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
         const client =
           Context.getOrUndefined(fiber.context, McpSchema.McpServerClient) ??
@@ -2200,13 +2167,30 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             },
             getClient: Effect.die("Stateless MCP requests do not expose a client RPC handle."),
           });
+        const enabledTools = server.tools
+          .filter(
+            (candidate) =>
+              candidate.tool.name !== McpToolExposure.TOOL_CALL &&
+              candidate.tool.name !== McpToolExposure.TOOL_SEARCH &&
+              isToolVisibleToCaller(
+                candidate.tool.name,
+                candidate.annotations,
+                client.initializePayload,
+              ),
+          )
+          .map(({ tool }) => ({
+            name: tool.name,
+            description: tool.description ?? "",
+            inputSchema: tool.inputSchema,
+          }));
+        const parsed = parseToolCallRequest(payload, enabledTools, unknownArgumentsMessage);
+        if (!parsed.ok) {
+          return Effect.fail(new McpSchema.InvalidParams({ message: parsed.message }));
+        }
         return server
           .callTool({
-            name,
-            arguments: withoutUndeclaredToolSummary(
-              (rawArgs as Record<string, unknown> | undefined) ?? {},
-              server.tools.find((candidate) => candidate.tool.name === name)?.tool.inputSchema,
-            ),
+            name: parsed.name,
+            arguments: parsed.arguments,
           })
           .pipe(
             Effect.provideService(McpSchema.McpServerClient, client),
@@ -2219,23 +2203,21 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                 McpSchema.InternalError | McpSchema.InvalidParams
               > => {
                 if (isMcpInvalidParams(error)) {
-                  const entry = server.tools.find(
-                    (candidate) =>
-                      candidate.tool.name === name &&
-                      isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
+                  const recovery = formatToolCallInvalidParams(
+                    parsed.name,
+                    error.message,
+                    enabledTools,
                   );
-                  if (entry !== undefined) {
+                  if (recovery.kind === "validation") {
                     return Effect.succeed(
                       new McpSchema.CallToolResult({
                         isError: true,
-                        content: [
-                          {
-                            type: "text",
-                            text: `${error.message}\nExpected inputSchema: ${encodeJsonText(entry.tool.inputSchema)}`,
-                          },
-                        ],
+                        content: [{ type: "text", text: recovery.text }],
                       }),
                     );
+                  }
+                  if (recovery.kind === "not_found") {
+                    return Effect.fail(new McpSchema.InvalidParams({ message: recovery.message }));
                   }
                   return Effect.fail(error);
                 }
