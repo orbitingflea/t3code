@@ -97,6 +97,11 @@ const layerTestStores = Layer.merge(EventStore.layer, ProjectionStore.layer).pip
 const layerTestEventSink = EventSink.layer.pipe(
   Layer.provide(Layer.mergeAll(layerTestStores, layerTestDatabase)),
 );
+const layerSettlingEventSink = (commitHookSettled: Effect.Effect<void>) =>
+  Layer.effect(
+    EventSink.EventSinkV2,
+    Effect.map(EventSink.EventSinkV2, (delegate) => ({ ...delegate, commitHookSettled })),
+  ).pipe(Layer.provide(layerTestEventSink));
 const layerFailingReleaseEventSink = Layer.effect(
   EventSink.EventSinkV2,
   Effect.gen(function* () {
@@ -753,6 +758,7 @@ function layerTest(input: {
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly feedbackModes?: Array<string | undefined>;
+  readonly commitHookSettled?: Effect.Effect<void>;
   readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
   readonly interruptTurn?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
@@ -794,7 +800,9 @@ function layerTest(input: {
               ? layerReleaseRecordedEventSink(input.releaseRecorded)
               : input.pauseReleaseStatusWrite !== undefined
                 ? layerPausingReleaseStatusEventSink(input.pauseReleaseStatusWrite)
-                : layerTestEventSink;
+                : input.commitHookSettled !== undefined
+                  ? layerSettlingEventSink(input.commitHookSettled)
+                  : layerTestEventSink;
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
       failEventStream: input.failEventStream ?? false,
@@ -4475,12 +4483,14 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
       yield* runtime.startTurn({ ...turn, message });
       yield* runtime.resumeTurn!({ ...turn, messageId });
       yield* runtime.compactThread!({ ...turn, message });
-      assert.deepEqual(feedbackModes, ["auto", "auto", "auto"]);
+      // The prompt waits for the files that agent hooks read.
+      assert.deepEqual(feedbackModes, ["settled", "auto", "auto", "auto"]);
     }).pipe(
       Effect.provide(
         layerTest({
           state,
           feedbackModes,
+          commitHookSettled: Effect.sync(() => void feedbackModes.push("settled")),
           serverSettingsLayer: ServerSettings.layerTest({ agentFeedback: { mode: "auto" } }),
         }),
       ),

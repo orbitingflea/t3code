@@ -1,5 +1,6 @@
 import {
   isProviderNativeSubagentThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   OrchestrationV2TurnItemJson,
@@ -8,6 +9,7 @@ import { EventId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import type * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -31,15 +33,29 @@ const DRIVER_TO_AGENT: Readonly<Record<string, string>> = {
   antigravity: "agy",
 };
 
-const HANDLED_EVENT_TYPES: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
-  "provider-thread.updated",
-]);
+type HandledEvent = Extract<
+  OrchestrationV2DomainEvent,
+  { type: "provider-thread.updated" | "message.updated" }
+>;
+
+/** A person's message can join a scheduled turn without any provider thread update. */
+const isHandledEvent = (event: OrchestrationV2DomainEvent): event is HandledEvent =>
+  event.type === "provider-thread.updated" ||
+  (event.type === "message.updated" && isPersonMessage(event.payload));
+
+const isPersonMessage = (message: OrchestrationV2ConversationMessage) =>
+  message.role === "user" &&
+  message.createdBy === "user" &&
+  message.scheduledTaskId === undefined &&
+  message.notification === undefined &&
+  message.delegatedCompletion === undefined;
 
 interface PublicAgentSessionRecord {
   readonly agent: string;
   readonly sessionId: string;
   readonly threadId: ThreadId;
   readonly scheduledFresh: boolean;
+  readonly scheduledTurn: boolean;
   readonly runId?: RunId | undefined;
   readonly verifyEventId?: EventId | undefined;
 }
@@ -60,6 +76,7 @@ const encodePublicAgentSessionRecord = Schema.encodeEffect(
       sessionId: Schema.String,
       threadId: ThreadId,
       scheduledFresh: Schema.Boolean,
+      scheduledTurn: Schema.optional(Schema.Literal(true)),
       runId: Schema.optional(RunId),
     }),
   ),
@@ -87,7 +104,9 @@ export const makeCommitHook = Effect.gen(function* () {
   const publishRecords = Effect.fn("AgentSessionRegistry.publishRecords")(function* (
     records: ReadonlyArray<PublicAgentSessionRecord>,
   ) {
-    for (const { agent, sessionId, threadId, scheduledFresh, runId, verifyEventId } of records) {
+    for (const record of records) {
+      const { agent, sessionId, threadId, scheduledFresh, scheduledTurn, runId, verifyEventId } =
+        record;
       yield* Effect.gen(function* () {
         if (verifyEventId !== undefined && !(yield* isEventCommitted(verifyEventId))) {
           return;
@@ -101,12 +120,14 @@ export const makeCommitHook = Effect.gen(function* () {
           sessionId,
           threadId,
           scheduledFresh,
+          ...(scheduledTurn ? { scheduledTurn } : {}),
           ...(runId === undefined ? {} : { runId }),
         });
-        yield* writeFileStringAtomically({
-          filePath,
-          contents: `${encoded}\n`,
-        }).pipe(
+        const contents = `${encoded}\n`;
+        // The write syncs the disk, and the next prompt waits for it. Most turns change nothing.
+        const current = yield* fileSystem.readFileString(filePath).pipe(Effect.option);
+        if (Option.contains(current, contents)) return;
+        yield* writeFileStringAtomically({ filePath, contents }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
@@ -137,6 +158,37 @@ export const makeCommitHook = Effect.gen(function* () {
     Queue.end(queue).pipe(Effect.andThen(Fiber.await(fiber)), Effect.asVoid),
   );
 
+  /** The provider thread that serves an event's run now; a queued message has none yet. */
+  const servingProviderThread = Effect.fnUntraced(function* (event: HandledEvent) {
+    if (event.type === "provider-thread.updated") return event.payload;
+    const { threadId, runId } = event.payload;
+    if (runId === null) return undefined;
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+    const run = runs[0];
+    if (run === undefined || run.providerThreadId === null) return undefined;
+    const { providerThreads } = yield* projections.getThreadRecords(threadId, ["providerThreads"], {
+      providerThreadIds: [run.providerThreadId],
+    });
+    return providerThreads.find((candidate) => candidate.lastRunOrdinal === run.ordinal);
+  });
+
+  const isScheduledTurn = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    runOrdinal: number | null,
+  ) {
+    if (runOrdinal === null) return false;
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runOrdinal });
+    const run = runs[0];
+    if (run === undefined) return false;
+    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+      messageRunIds: [run.id],
+    });
+    return (
+      messages.some((message) => message.scheduledTaskId !== undefined) &&
+      !messages.some(isPersonMessage)
+    );
+  });
+
   // Untraced: runs inside the enclosing EventSink write span on the active transaction connection.
   const prepare: StoredEventsCommitHook["prepare"] = Effect.fnUntraced(function* (
     storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -147,8 +199,16 @@ export const makeCommitHook = Effect.gen(function* () {
     });
     const records: Array<PublicAgentSessionRecord> = [];
     for (const { event } of storedEvents) {
-      if (event.type !== "provider-thread.updated") continue;
-      const providerThread = event.payload;
+      if (!isHandledEvent(event)) continue;
+      const providerThread = yield* servingProviderThread(event).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to find the provider thread of a message", {
+            threadId: event.threadId,
+            error: String(error),
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+      if (providerThread === undefined) continue;
       const agent = DRIVER_TO_AGENT[providerThread.driver];
       const sessionId = providerThread.nativeThreadRef?.nativeId;
       if (agent === undefined || providerThread.ownerNodeId !== null || sessionId == null) {
@@ -207,6 +267,17 @@ export const makeCommitHook = Effect.gen(function* () {
           runId: scheduledFresh ? run.id : undefined,
         };
       }).pipe(
+        Effect.flatMap((resolved) =>
+          resolved === undefined
+            ? Effect.undefined
+            : Effect.map(
+                isScheduledTurn(threadId, providerThread.lastRunOrdinal),
+                (scheduledTurn) => ({
+                  ...resolved,
+                  scheduledTurn,
+                }),
+              ),
+        ),
         Effect.catch((error) =>
           Effect.logWarning("Failed to prepare public agent session file", {
             threadId,
@@ -222,8 +293,7 @@ export const makeCommitHook = Effect.gen(function* () {
         agent,
         sessionId,
         threadId,
-        scheduledFresh: resolved.scheduledFresh,
-        runId: resolved.runId,
+        ...resolved,
         ...(nestedTransaction ? { verifyEventId: event.id } : {}),
       });
     }
@@ -237,8 +307,18 @@ export const makeCommitHook = Effect.gen(function* () {
     });
   });
 
+  const settled = Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    const offered = yield* Queue.offer(queue, {
+      records: [],
+      releaseQueued: () => Deferred.doneUnsafe(reached, Effect.void),
+    });
+    if (offered) yield* Deferred.await(reached);
+  });
+
   return {
-    eventTypes: HANDLED_EVENT_TYPES,
+    settled,
+    handles: isHandledEvent,
     prepare,
   } satisfies StoredEventsCommitHook;
 });

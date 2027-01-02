@@ -144,6 +144,9 @@ export interface EventSinkV2Shape {
     R | R2
   >;
 
+  /** Waits for what the commit hook still writes for earlier commits. Call it outside the lane. */
+  readonly commitHookSettled: Effect.Effect<void>;
+
   /** Normalize and persist an ordered group against one transaction; publish after its commit. */
   readonly withProviderBatch: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -377,8 +380,10 @@ export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>(
  * SQLite locks; enqueue work onto an external writer instead.
  */
 export interface StoredEventsCommitHook {
-  /** When set, events outside this set may take the progress fast path without invoking `prepare`. */
-  readonly eventTypes?: ReadonlySet<OrchestrationV2DomainEvent["type"]>;
+  /** Waits for the external work of every commit so far. */
+  readonly settled?: Effect.Effect<void>;
+  /** When set, events it rejects may take the progress fast path without invoking `prepare`. */
+  readonly handles?: (event: OrchestrationV2DomainEvent) => boolean;
   readonly prepare: (
     storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
   ) => Effect.Effect<Effect.Effect<void>>;
@@ -1012,8 +1017,7 @@ const layerBase: Layer.Layer<
       if (
         events.length === 0 ||
         (onCommitted !== undefined &&
-          (onCommitted.eventTypes === undefined ||
-            events.some((event) => onCommitted.eventTypes!.has(event.type)))) ||
+          (onCommitted.handles === undefined || events.some(onCommitted.handles))) ||
         events.some(
           (event) =>
             event.type === "thread.created" ||
@@ -1225,7 +1229,7 @@ const layerBase: Layer.Layer<
         input.commandId === undefined &&
         input.unlessNativeThreadOwned === undefined &&
         (onCommitted === undefined ||
-          (onCommitted.eventTypes !== undefined && !onCommitted.eventTypes.has(event.type))) &&
+          (onCommitted.handles !== undefined && !onCommitted.handles(event))) &&
         prepareInsert &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
       ) {
@@ -2393,6 +2397,7 @@ const layerBase: Layer.Layer<
 
     const service = EventSinkV2.of({
       consumeProviderEvents: coordinator.consume,
+      commitHookSettled: onCommitted?.settled ?? Effect.void,
       withProviderBatch,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(
