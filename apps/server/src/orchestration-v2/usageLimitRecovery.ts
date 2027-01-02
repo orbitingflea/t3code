@@ -12,6 +12,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { usageReports } from "@t3tools/provider-core/server/usageLimits";
 import {
   decideLimitRecovery,
+  type EarlyAttempt,
   MAX_OVERDUE_ARM_MS,
   parseEarlyAttempt,
 } from "@t3tools/limit-recovery";
@@ -206,6 +207,23 @@ export function explicitLimitResume(
   return false;
 }
 
+/** Maps a limited candidate onto its prior early-retry stage without restarting after a refused refill retry. */
+export function limitRecoveryEarlyAttempt(
+  thread: Pick<
+    ProjectionStore.ProjectionLimitRecoveryCandidate,
+    "latestRunMessageId" | "refusedContinuationOfRunId"
+  >,
+): EarlyAttempt {
+  if (
+    thread.refusedContinuationOfRunId !== undefined &&
+    thread.latestRunMessageId?.startsWith(LIMIT_RECOVERY_RESUME_ID_PREFIX) &&
+    thread.latestRunMessageId.endsWith(":early")
+  ) {
+    return "exhausted";
+  }
+  return parseEarlyAttempt(thread.latestRunMessageId);
+}
+
 export function buildLimitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
@@ -252,7 +270,7 @@ export function buildLimitRecoveryCommand(
     autoResumePref: autoResume,
     snoozePref: snooze,
     snoozedUntilMs: bypassWaitOnRefill ? null : rawSnoozedUntilMs,
-    attempt: parseEarlyAttempt(thread.latestRunMessageId),
+    attempt: limitRecoveryEarlyAttempt(thread),
     allowEarlyRetry,
   });
 

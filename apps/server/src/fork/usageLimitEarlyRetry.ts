@@ -1,9 +1,10 @@
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
-import { nextThreadRetry as nextThreadRetryCore, parseEarlyAttempt } from "@t3tools/limit-recovery";
+import { nextThreadRetry as nextThreadRetryCore } from "@t3tools/limit-recovery";
 import * as DateTime from "effect/DateTime";
 
 import {
   buildLimitRecoveryCommand,
+  limitRecoveryEarlyAttempt,
   type limitRecoveryCommand,
 } from "../orchestration-v2/usageLimitRecovery.ts";
 
@@ -24,7 +25,7 @@ export function nextThreadRetry(thread: LimitedThread) {
     resetMs: Date.parse(thread.usageLimitResetAt ?? ""),
     snoozedUntilMs:
       thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil),
-    attempt: parseEarlyAttempt(thread.latestRunMessageId),
+    attempt: limitRecoveryEarlyAttempt(thread),
   });
   return { atMs: retry.atMs, kind: retry.kind };
 }

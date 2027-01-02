@@ -1211,3 +1211,41 @@ it("does not schedule +2m early retries when autoResume is disabled", () => {
     Infinity,
   );
 });
+
+it("does not restart timed early retries after a refill retry is refused with the same reset", () => {
+  const failedAt = DateTime.makeUnsafe("2026-07-01T09:00:00.000Z");
+  const resetAt = "2026-07-01T14:00:00.000Z";
+  const runId = RunId.make("run-refill");
+  const thread = {
+    id: ThreadId.make("thread"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    status: "failed" as const,
+    lastErrorClass: "usage_limit" as const,
+    latestRunId: runId,
+    latestRunMessageId: MessageId.make("limit-resume:thread:run:1782914400000:legacy:early"),
+    latestRunCompletedAt: failedAt,
+    refusedContinuationOfRunId: RunId.make("run-source"),
+    usageLimitResetAt: resetAt,
+    updatedAt: failedAt,
+    archivedAt: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("thread"),
+    },
+    settledOverride: null,
+    pendingRuntimeRequest: null,
+    limitRecovery: { runId, resetAt, autoResume: true },
+    snoozedUntil: null,
+  };
+  assert.deepStrictEqual(nextThreadRetry(thread), {
+    atMs: Date.parse(resetAt),
+    kind: "limit-resume",
+  });
+  assert.isNull(
+    earlyLimitRecoveryCommand(thread, true, DateTime.toEpochMillis(failedAt) + 2 * 60_000),
+  );
+  const atReset = earlyLimitRecoveryCommand(thread, true, Date.parse(resetAt));
+  assert.strictEqual(atReset?.type, "message.dispatch");
+  assert.include(atReset.messageId, "limit-resume:thread:");
+});

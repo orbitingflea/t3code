@@ -1200,7 +1200,7 @@ export const Composer = memo(function Composer(props: {
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit || savingPaste,
-    ownerKey: composerKey,
+    ownerKey: draftKey,
     dictationContext: {
       environmentId,
       context: {
