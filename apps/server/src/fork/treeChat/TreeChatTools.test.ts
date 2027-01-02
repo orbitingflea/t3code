@@ -44,7 +44,7 @@ import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { TREE_CHAT_PANEL_ENV, treeChatPanelCapabilities } from "./treeChatCapability.ts";
-import { treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
+import { CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS, treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
 import * as TreeChatService from "./TreeChatService.ts";
 import { ensureTreeChatSchema } from "./TreeChatStore.ts";
 
@@ -205,6 +205,26 @@ it.effect(
         expect(Context.get(exportTool!.annotations, Tool.Readonly)).toBe(false);
         expect(Context.get(exportTool!.annotations, Tool.Destructive)).toBe(true);
         expect(Context.get(exportTool!.annotations, Tool.Idempotent)).toBe(false);
+
+        const editTool = treeTools.find(({ tool }) => tool.name === TREE_CHAT_EDIT_TOOL_NAME);
+        expect(editTool).toBeDefined();
+        expect(Context.get(editTool!.annotations, Tool.Readonly)).toBe(false);
+        expect(Context.get(editTool!.annotations, Tool.Destructive)).toBe(true);
+
+        const deleteTool = treeTools.find(({ tool }) => tool.name === TREE_CHAT_DELETE_TOOL_NAME);
+        expect(deleteTool).toBeDefined();
+        expect(Context.get(deleteTool!.annotations, Tool.Readonly)).toBe(false);
+        expect(Context.get(deleteTool!.annotations, Tool.Destructive)).toBe(true);
+
+        expect(CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS).not.toContain(
+          `mcp__t3-code__${TREE_CHAT_EDIT_TOOL_NAME}`,
+        );
+        expect(CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS).not.toContain(
+          `mcp__t3-code__${TREE_CHAT_DELETE_TOOL_NAME}`,
+        );
+        expect(CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS).not.toContain(
+          `mcp__t3-code__${TREE_CHAT_EXPORT_TOOL_NAME}`,
+        );
 
         for (const disabledValue of ["0", "false", "no", "off", "n", " OFF "]) {
           const capsOff = yield* treeChatPanelCapabilities().pipe(

@@ -915,6 +915,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       mcpServers: T3_MCP_SERVERS,
     });
     assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD));
+    assert.isFalse(overrides.allowedTools?.includes("mcp__t3-code__tree_chat_edit"));
+    assert.isFalse(overrides.allowedTools?.includes("mcp__t3-code__tree_chat_delete"));
 
     const readOnlyToolNames = [
       ...Object.values(OrchestratorToolkit.tools),

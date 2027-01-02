@@ -166,6 +166,8 @@ const TreeChatEditTool = makeTreeChatTool(TREE_CHAT_EDIT_TOOL_NAME, {
     quote: Schema.NullOr(Schema.String),
     seq: NonNegativeInt,
   }),
+  readonly: false,
+  destructive: true,
   title: "Edit Tree Chat card",
   idempotent: true,
 });
@@ -202,6 +204,8 @@ const TreeChatDeleteTool = makeTreeChatTool(TREE_CHAT_DELETE_TOOL_NAME, {
     ),
     latestSeq: NonNegativeInt,
   }),
+  readonly: false,
+  destructive: true,
   title: "Delete Tree Chat cards",
   idempotent: false,
 });
