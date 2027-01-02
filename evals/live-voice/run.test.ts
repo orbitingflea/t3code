@@ -296,7 +296,7 @@ describe("live voice grader", () => {
           ].join("\n"),
           { mode: 0o755 },
         );
-        process.env.PATH = `${dir}${NodePath.delimiter}${previousPath ?? ""}`;
+        process.env.PATH = dir;
         process.env.AGENTKIT_AUTOMATED = "0";
         const agent = await models["claude-opus-5-6"]!({
           model: "claude-opus-5-6",

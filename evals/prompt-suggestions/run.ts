@@ -112,7 +112,7 @@ const command = Command.make(
     const { client } = yield* withCodexAppServerClient({
       cwd,
       binaryPath: "codex",
-      environment: { ...process.env, AGENTKIT_AUTOMATED: "1" },
+      environment: { AGENTKIT_AUTOMATED: "1" },
     });
     const results = [];
     const summary = [];
