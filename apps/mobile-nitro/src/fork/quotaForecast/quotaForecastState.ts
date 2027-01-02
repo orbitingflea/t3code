@@ -3,6 +3,7 @@ import {
   createQuotaForecastQueries,
   type QuotaForecastBudgets,
   type QuotaForecastHistoryQueryKey,
+  type QuotaForecastHistoryScope,
 } from "@t3tools/client-runtime/fork/quota-forecast-queries";
 import {
   connectedServerEnvironments,
@@ -106,8 +107,11 @@ export function useQuotaForecastHistories(
   input: QuotaForecastHistoryQueryKey,
   fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
   driver?: string,
+  scope?: QuotaForecastHistoryScope,
 ) {
-  return useAtomValue(queries.historiesAtom(environmentIds, input, fallbackEnvironmentIds, driver));
+  return useAtomValue(
+    queries.historiesAtom(environmentIds, input, fallbackEnvironmentIds, driver, scope),
+  );
 }
 
 export function useQuotaForecastBudgets(

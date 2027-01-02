@@ -211,7 +211,9 @@ const alwaysAllowBackground = Layer.succeed(BackgroundPolicy.BackgroundPolicy, {
     hasVisibleClients: true,
     latestActivityAt: null,
   }),
+  shouldRunHostWork: Effect.succeed(true),
   shouldRunScopeWork: () => Effect.succeed(true),
+  shouldRunOpportunisticWork: Effect.succeed(true),
   reportClientActivity: () => Effect.void,
   onClientConnected: () => Effect.void,
   onClientDisconnected: () => Effect.void,
@@ -1230,6 +1232,201 @@ describe("quotaPoolApi", () => {
           }
           expect(trackerCalls).toBe(9);
         }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "skips covered pool sources in getHistory and background warming without waiting on them",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_S * 1000);
+        const requestedUrls: string[] = [];
+        const coveredGate = yield* Deferred.make<void>();
+        let separateCalls = 0;
+
+        const httpLayer = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.gen(function* () {
+              requestedUrls.push(request.url);
+              if (request.url.startsWith("http://127.0.0.1:8731/")) {
+                yield* Deferred.await(coveredGate);
+                return HttpClientResponse.fromWeb(request, new Response("down", { status: 503 }));
+              }
+              separateCalls += 1;
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  ...SAMPLE_HISTORY_PAYLOAD,
+                  retention_days: separateCalls,
+                }),
+              );
+            }),
+          ),
+        );
+
+        const settingsLayer = ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("pool-covered")]: {
+              kind: "pool",
+              label: "Covered Pool",
+              url: "http://127.0.0.1:8731",
+              managementKey: "secret-covered",
+              enabled: true,
+            },
+            [UsageLimitSourceId.make("pool-separate")]: {
+              kind: "pool",
+              label: "Separate Pool",
+              url: "http://127.0.0.1:8732",
+              managementKey: "secret-separate",
+              enabled: true,
+            },
+          },
+        });
+
+        const testEnv = Layer.mergeAll(
+          httpLayer,
+          settingsLayer,
+          emptySecretResolver,
+          alwaysAllowBackground,
+          serverConfigLayer,
+          Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
+        );
+
+        const layer = QuotaForecastService.layer.pipe(Layer.provide(testEnv));
+        yield* Effect.gen(function* () {
+          const forecast = yield* QuotaForecastService.QuotaForecastService;
+          const result = yield* forecast.getHistory({
+            since: NOW_S - 3_600,
+            until: NOW_S + 60,
+            stepSeconds: 60,
+            limit: 2_000,
+            skipSourceIds: [UsageLimitSourceId.make("pool-covered")],
+          });
+          expect(result.sources.map((source) => source.sourceId)).toEqual(["pool-separate"]);
+          expect(result.sources[0]?.error).toBeUndefined();
+          expect(result.sources[0]?.retentionDays).toBe(1);
+          expect(requestedUrls.every((url) => url.startsWith("http://127.0.0.1:8732/"))).toBe(true);
+
+          yield* TestClock.adjust("2 minutes");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(separateCalls).toBe(2);
+          expect(requestedUrls.every((url) => url.startsWith("http://127.0.0.1:8732/"))).toBe(true);
+
+          const refreshed = yield* forecast.getHistory({
+            since: NOW_S + 120 - 3_600,
+            until: NOW_S + 120 + 60,
+            stepSeconds: 60,
+            limit: 2_000,
+            skipSourceIds: [UsageLimitSourceId.make("pool-covered")],
+          });
+          expect(refreshed.sources[0]?.retentionDays).toBe(2);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "preserves negative end-time offset duration during background warm and expires stale short-window history",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_S * 1000);
+        const seenSpans: number[] = [];
+        let calls = 0;
+
+        const httpLayer = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              calls += 1;
+              const url = new URL(request.url);
+              const since = Number(url.searchParams.get("since"));
+              const until = Number(url.searchParams.get("until"));
+              seenSpans.push(until - since);
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  ...SAMPLE_HISTORY_PAYLOAD,
+                  retention_days: calls,
+                }),
+              );
+            }),
+          ),
+        );
+
+        const settingsLayer = ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("pool-main")]: {
+              kind: "pool",
+              label: "Primary Pool",
+              url: "http://127.0.0.1:8731",
+              managementKey: "secret-key",
+              enabled: true,
+            },
+          },
+        });
+
+        const testEnv = Layer.mergeAll(
+          httpLayer,
+          settingsLayer,
+          emptySecretResolver,
+          alwaysAllowBackground,
+          serverConfigLayer,
+          Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
+        );
+
+        const layer = QuotaForecastService.layer.pipe(Layer.provide(testEnv));
+        yield* Effect.gen(function* () {
+          const forecast = yield* QuotaForecastService.QuotaForecastService;
+
+          const laggedInitial = yield* forecast.getHistory({
+            since: NOW_S - 3_689,
+            until: NOW_S - 60,
+            stepSeconds: 60,
+            limit: 2_000,
+          });
+          expect(laggedInitial.sources[0]?.retentionDays).toBe(1);
+          expect(seenSpans).toEqual([3_629]);
+
+          yield* TestClock.adjust("2 minutes");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(calls).toBe(2);
+          expect(seenSpans).toEqual([3_629, 3_629]);
+
+          const laggedAfterWarm = yield* forecast.getHistory({
+            since: NOW_S + 120 - 3_689,
+            until: NOW_S + 120 - 60,
+            stepSeconds: 60,
+            limit: 2_000,
+          });
+          expect(laggedAfterWarm.sources[0]?.retentionDays).toBe(2);
+          expect(calls).toBe(2);
+        }).pipe(Effect.provide(layer));
+
+        const forecastNoWarm = yield* QuotaForecastService.make.pipe(Effect.provide(testEnv));
+        const tenMinAt = (offsetSeconds: number) =>
+          forecastNoWarm.getHistory({
+            since: NOW_S + offsetSeconds - 600,
+            until: NOW_S + offsetSeconds,
+            stepSeconds: 60,
+            limit: 2_000,
+          });
+
+        const firstTenMin = yield* tenMinAt(120);
+        expect(firstTenMin.sources[0]?.retentionDays).toBe(3);
+
+        yield* TestClock.adjust("4 minutes");
+        const staleHit = yield* tenMinAt(360);
+        expect(staleHit.sources[0]?.retentionDays).toBe(3);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(calls).toBe(4);
+
+        yield* TestClock.adjust("14 minutes");
+        const expiredTenMin = yield* tenMinAt(1_200);
+        expect(expiredTenMin.sources[0]?.retentionDays).toBe(5);
+        expect(calls).toBe(5);
       }).pipe(Effect.scoped),
   );
 });

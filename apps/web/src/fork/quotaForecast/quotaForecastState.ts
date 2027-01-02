@@ -3,6 +3,7 @@ import {
   createQuotaForecastQueries,
   type QuotaForecastHistoryEntry,
   type QuotaForecastHistoryQueryKey,
+  type QuotaForecastHistoryScope,
 } from "@t3tools/client-runtime/fork/quota-forecast-queries";
 import type { EnvironmentPresentationWithProviders } from "@t3tools/client-runtime/state/presentation";
 import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
@@ -32,10 +33,11 @@ export function useQuotaForecastHistories(
   input: QuotaForecastHistoryQueryKey,
   fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
   driver?: string,
+  scope?: QuotaForecastHistoryScope,
 ): ReadonlyArray<QuotaForecastHistoryEntry> {
   const messages = useMessages();
   const entries = useAtomValue(
-    queries.historyResultsAtom(environmentIds, input, fallbackEnvironmentIds, driver),
+    queries.historyResultsAtom(environmentIds, input, fallbackEnvironmentIds, driver, scope),
   );
   return entries.map(({ environmentId, result }) => ({
     environmentId,

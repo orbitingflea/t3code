@@ -135,7 +135,7 @@ function makeHarness(
       new Map<EnvironmentId, EnvironmentPresentationWithProviders>(),
     );
     const queries = createQuotaForecastQueries(runtime, presentationsAtom);
-    return { queries, saved };
+    return { queries, saved, runtime };
   });
 }
 
@@ -838,6 +838,424 @@ describe("quotaForecastQueries", () => {
           expect(expiredShortExit._tag).toBe("Failure");
         } finally {
           offlineSixRegistry.dispose();
+        }
+      }),
+  );
+
+  it.effect(
+    "only forces active history windows on manual refresh and skips covered pools on mixed machines",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const speakerEnv = EnvironmentId.make("env-a-speaker");
+        const mixedEnv = ENV_ID;
+        const makeMixedPresentations = (speakerCoversWholePool: boolean) =>
+          new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+            [
+              speakerEnv,
+              {
+                entry: { target: { _tag: "PrimaryConnectionTarget", label: "Speaker Env" } },
+                connection: { phase: "connected" },
+                serverConfig: {
+                  providers: [],
+                  usageLimitSources: [
+                    {
+                      id: UsageLimitSourceId.make("pool-shared"),
+                      kind: "pool",
+                      label: "Shared Pool",
+                      endpoint: "http://pool-shared.test",
+                      poolId: "pool-id-1",
+                      coversWholePool: speakerCoversWholePool,
+                      checkedAt: "2030-06-15T12:00:00.000Z",
+                      accounts: [
+                        {
+                          id: "codex-1",
+                          label: "codex-1",
+                          driver: ProviderDriverKind.make("codex"),
+                          usageLimits: { checkedAt: "2030-06-15T12:00:00.000Z", windows: [] },
+                        },
+                      ],
+                    },
+                  ],
+                  settings: {
+                    usageLimitSources: {
+                      "pool-shared": {
+                        kind: "pool",
+                        url: "http://pool-shared.test",
+                        enabled: true,
+                      },
+                    },
+                  },
+                },
+                refusedRouteIds: [],
+              } as unknown as EnvironmentPresentationWithProviders,
+            ],
+            [
+              mixedEnv,
+              {
+                entry: { target: { _tag: "PrimaryConnectionTarget", label: "Mixed Env" } },
+                connection: { phase: "connected" },
+                serverConfig: {
+                  providers: [],
+                  usageLimitSources: [
+                    {
+                      id: UsageLimitSourceId.make("pool-dup"),
+                      kind: "pool",
+                      label: "Duplicate Pool",
+                      endpoint: "http://pool-dup.test",
+                      poolId: "pool-id-1",
+                      checkedAt: "2030-06-15T12:00:00.000Z",
+                      accounts: [],
+                      error: "Pool unreachable",
+                    },
+                    {
+                      id: UsageLimitSourceId.make("pool-separate"),
+                      kind: "pool",
+                      label: "Separate Pool",
+                      endpoint: "http://pool-separate.test",
+                      poolId: "pool-id-2",
+                      checkedAt: "2030-06-15T12:00:00.000Z",
+                      accounts: [
+                        {
+                          id: "claude-1",
+                          label: "claude-1",
+                          driver: ProviderDriverKind.make("claudeAgent"),
+                          usageLimits: { checkedAt: "2030-06-15T12:00:00.000Z", windows: [] },
+                        },
+                      ],
+                    },
+                  ],
+                  settings: {
+                    usageLimitSources: {
+                      "pool-dup": { kind: "pool", url: "http://pool-dup.test", enabled: true },
+                      "pool-separate": {
+                        kind: "pool",
+                        url: "http://pool-separate.test",
+                        enabled: true,
+                      },
+                    },
+                  },
+                },
+                refusedRouteIds: [],
+              } as unknown as EnvironmentPresentationWithProviders,
+            ],
+          ]);
+
+        const seenInputs: Array<{
+          readonly stepSeconds?: number;
+          readonly force?: boolean;
+          readonly skipSourceIds?: ReadonlyArray<string>;
+        }> = [];
+        const records = new Map<string, string>();
+        const shortInput = { lookbackSeconds: 18_000, stepSeconds: 60 } as const;
+        const online = yield* makeHarness(
+          (input) =>
+            Effect.gen(function* () {
+              const typed = (input ?? {}) as {
+                readonly stepSeconds?: number;
+                readonly force?: boolean;
+                readonly skipSourceIds?: ReadonlyArray<string>;
+              };
+              seenInputs.push(typed);
+              const nowSec = (yield* Clock.currentTimeMillis) / 1000;
+              const skipped = new Set(typed.skipSourceIds ?? []);
+              const sources = [
+                {
+                  sourceId: UsageLimitSourceId.make("pool-whole"),
+                  label: "Whole Pool",
+                  truncated: false,
+                  points: [{ ts: nowSec - 60, accounts: [] }],
+                },
+                {
+                  sourceId: UsageLimitSourceId.make("pool-dup"),
+                  label: "Duplicate Pool",
+                  truncated: false,
+                  points: [{ ts: nowSec - 60, accounts: [] }],
+                },
+                {
+                  sourceId: UsageLimitSourceId.make("pool-separate"),
+                  label: "Separate Pool",
+                  truncated: false,
+                  points: [{ ts: nowSec - 60, accounts: [] }],
+                },
+              ].filter(
+                (source) =>
+                  !skipped.has(source.sourceId) &&
+                  (source.sourceId !== "pool-whole" ||
+                    (skipped.has("pool-dup") && skipped.has("pool-separate"))),
+              );
+              return { now: nowSec, sources };
+            }),
+          records,
+          "connected",
+        );
+
+        const coveredPresentations = makeMixedPresentations(true);
+        const uncoveredPresentations = makeMixedPresentations(false);
+        const registry = AtomRegistry.make();
+        try {
+          const uncoveredInitialAtom = online.queries.historyAtom(
+            uncoveredPresentations,
+            mixedEnv,
+            shortInput,
+          );
+          yield* awaitAtomResult(registry, uncoveredInitialAtom);
+          yield* Queue.take(online.saved);
+          yield* Queue.take(online.saved);
+          expect(seenInputs[0]?.skipSourceIds).toBeUndefined();
+
+          yield* TestClock.setTime(NOW_MS + 2 * 3_600_000);
+          const longAtom = online.queries.historyAtom(coveredPresentations, mixedEnv, QUERY_INPUT);
+          const shortAtom = online.queries.historyAtom(coveredPresentations, mixedEnv, shortInput);
+          const unmountLong = registry.mount(longAtom);
+          const unmountShort = registry.mount(shortAtom);
+          try {
+            yield* awaitAtomResult(registry, longAtom);
+            yield* Queue.take(online.saved);
+            yield* awaitAtomResult(registry, shortAtom);
+            yield* Queue.take(online.saved);
+            expect(seenInputs.slice(1).map((entry) => entry.skipSourceIds)).toEqual([
+              ["pool-dup"],
+              ["pool-dup"],
+            ]);
+
+            unmountShort();
+            yield* Effect.yieldNow;
+            expect(registry.getNodes().get(shortAtom)?.listeners.size ?? 0).toBe(0);
+            expect(registry.getNodes().get(longAtom)?.listeners.size ?? 0).toBe(1);
+            online.queries.refreshHistory(registry, coveredPresentations, mixedEnv);
+            yield* Queue.take(online.saved);
+            expect(
+              seenInputs.slice(1).map(({ stepSeconds, force, skipSourceIds }) => ({
+                stepSeconds,
+                force,
+                skipSourceIds,
+              })),
+            ).toEqual([
+              {
+                stepSeconds: QUERY_INPUT.stepSeconds,
+                force: undefined,
+                skipSourceIds: ["pool-dup"],
+              },
+              {
+                stepSeconds: shortInput.stepSeconds,
+                force: undefined,
+                skipSourceIds: ["pool-dup"],
+              },
+              { stepSeconds: QUERY_INPUT.stepSeconds, force: true, skipSourceIds: ["pool-dup"] },
+            ]);
+
+            yield* awaitAtomResult(registry, shortAtom);
+            yield* Queue.take(online.saved);
+            expect(seenInputs).toHaveLength(5);
+            expect(seenInputs[4]?.stepSeconds).toBe(shortInput.stepSeconds);
+            expect(seenInputs[4]?.force).toBeUndefined();
+            expect(seenInputs[4]?.skipSourceIds).toEqual(["pool-dup"]);
+          } finally {
+            unmountLong();
+          }
+
+          const offlineWhileBothFresh = yield* makeHarness(
+            () => Effect.die("unexpected RPC"),
+            records,
+            "offline",
+          );
+          const offlineFreshRegistry = AtomRegistry.make();
+          try {
+            const restoredBoth = yield* awaitAtomResult(
+              offlineFreshRegistry,
+              offlineWhileBothFresh.queries.historyAtom(
+                uncoveredPresentations,
+                mixedEnv,
+                shortInput,
+              ),
+            );
+            expect(restoredBoth.sources.map((source) => source.sourceId)).toEqual([
+              "pool-dup",
+              "pool-separate",
+            ]);
+          } finally {
+            offlineFreshRegistry.dispose();
+          }
+
+          yield* TestClock.setTime(NOW_MS + 3 * 3_600_000);
+          const offlineAfterDupExpired = yield* makeHarness(
+            () => Effect.die("unexpected RPC"),
+            records,
+            "offline",
+          );
+          const offlineExpiredRegistry = AtomRegistry.make();
+          try {
+            const restoredSeparateOnly = yield* awaitAtomResult(
+              offlineExpiredRegistry,
+              offlineAfterDupExpired.queries.historyAtom(
+                uncoveredPresentations,
+                mixedEnv,
+                shortInput,
+              ),
+            );
+            expect(restoredSeparateOnly.sources.map((source) => source.sourceId)).toEqual([
+              "pool-separate",
+            ]);
+          } finally {
+            offlineExpiredRegistry.dispose();
+          }
+
+          const scopedPresentationsAtom = Atom.make(coveredPresentations);
+          const scopedQueries = createQuotaForecastQueries(online.runtime, scopedPresentationsAtom);
+          const scopedAtom = scopedQueries.historyResultsAtom(
+            [mixedEnv],
+            QUERY_INPUT,
+            [],
+            "claudeAgent",
+            { environmentIds: [speakerEnv, mixedEnv] },
+          );
+          const unmountScoped = registry.mount(scopedAtom);
+          try {
+            yield* Queue.take(online.saved);
+            expect(seenInputs[5]?.skipSourceIds).toEqual(["pool-dup"]);
+          } finally {
+            unmountScoped();
+          }
+
+          const sameEnvCoveringPresentations = new Map<
+            EnvironmentId,
+            EnvironmentPresentationWithProviders
+          >([
+            [
+              mixedEnv,
+              {
+                ...coveredPresentations.get(mixedEnv)!,
+                serverConfig: {
+                  ...coveredPresentations.get(mixedEnv)!.serverConfig!,
+                  usageLimitSources: [
+                    {
+                      id: UsageLimitSourceId.make("pool-whole"),
+                      kind: "pool",
+                      label: "Whole Pool",
+                      endpoint: "http://pool-whole.test",
+                      poolId: "pool-id-1",
+                      coversWholePool: true,
+                      checkedAt: "2030-06-15T12:00:00.000Z",
+                      accounts: [],
+                    },
+                    ...coveredPresentations.get(mixedEnv)!.serverConfig!.usageLimitSources!,
+                  ],
+                },
+              } as unknown as EnvironmentPresentationWithProviders,
+            ],
+          ]);
+          const sourceScopedQueries = createQuotaForecastQueries(
+            online.runtime,
+            Atom.make(sameEnvCoveringPresentations),
+          );
+          const sourceScopedAtom = sourceScopedQueries.historyResultsAtom(
+            [mixedEnv],
+            QUERY_INPUT,
+            [],
+            undefined,
+            {
+              environmentIds: [mixedEnv],
+              sourceIds: [UsageLimitSourceId.make("pool-dup")],
+            },
+          );
+          const unmountSourceScoped = registry.mount(sourceScopedAtom);
+          try {
+            yield* Queue.take(online.saved);
+            expect(seenInputs[6]?.skipSourceIds).toEqual(["pool-separate", "pool-whole"]);
+
+            sourceScopedQueries.refreshHistory(registry, sameEnvCoveringPresentations, mixedEnv);
+            yield* Queue.take(online.saved);
+            expect(seenInputs[7]).toMatchObject({
+              force: true,
+              skipSourceIds: ["pool-separate", "pool-whole"],
+            });
+          } finally {
+            unmountSourceScoped();
+          }
+
+          const wholeScopedAtom = sourceScopedQueries.historyResultsAtom(
+            [mixedEnv],
+            QUERY_INPUT,
+            [],
+            undefined,
+            {
+              environmentIds: [mixedEnv],
+              sourceIds: [UsageLimitSourceId.make("pool-whole")],
+            },
+          );
+          const unmountWholeScoped = registry.mount(wholeScopedAtom);
+          try {
+            yield* Queue.take(online.saved);
+            expect(seenInputs[8]?.skipSourceIds).toEqual(["pool-dup", "pool-separate"]);
+          } finally {
+            unmountWholeScoped();
+          }
+        } finally {
+          registry.dispose();
+        }
+
+        const staleOverrideRecords = new Map<string, string>();
+        let responseNow = NOW_SECONDS + 300;
+        let responsePoints = 2;
+        const monotonicHarness = yield* makeHarness(
+          () =>
+            Effect.sync(() => ({
+              now: responseNow,
+              sources: [
+                {
+                  sourceId: UsageLimitSourceId.make("pool-separate"),
+                  label: "Separate Pool",
+                  truncated: false,
+                  points: Array.from({ length: responsePoints }, (_, index) => ({
+                    ts: responseNow - (index + 1) * 60,
+                    accounts: [],
+                  })),
+                },
+              ],
+            })),
+          staleOverrideRecords,
+          "connected",
+        );
+        const monotonicRegistry = AtomRegistry.make();
+        try {
+          yield* TestClock.setTime((NOW_SECONDS + 300) * 1000);
+          const newerAtom = monotonicHarness.queries.historyAtom(
+            coveredPresentations,
+            mixedEnv,
+            QUERY_INPUT,
+          );
+          yield* awaitAtomResult(monotonicRegistry, newerAtom);
+          yield* Queue.take(monotonicHarness.saved);
+
+          responseNow = NOW_SECONDS + 100;
+          responsePoints = 1;
+          const olderAtom = monotonicHarness.queries.historyAtom(
+            uncoveredPresentations,
+            mixedEnv,
+            QUERY_INPUT,
+          );
+          yield* awaitAtomResult(monotonicRegistry, olderAtom);
+          yield* Effect.yieldNow;
+        } finally {
+          monotonicRegistry.dispose();
+        }
+
+        const offlineMonotonic = yield* makeHarness(
+          () => Effect.die("unexpected RPC"),
+          staleOverrideRecords,
+          "offline",
+        );
+        const offlineMonotonicRegistry = AtomRegistry.make();
+        try {
+          const restored = yield* awaitAtomResult(
+            offlineMonotonicRegistry,
+            offlineMonotonic.queries.historyAtom(uncoveredPresentations, mixedEnv, QUERY_INPUT),
+          );
+          expect(restored.now).toBe(NOW_SECONDS + 300);
+          expect(restored.sources[0]?.points).toHaveLength(2);
+        } finally {
+          offlineMonotonicRegistry.dispose();
         }
       }),
   );
