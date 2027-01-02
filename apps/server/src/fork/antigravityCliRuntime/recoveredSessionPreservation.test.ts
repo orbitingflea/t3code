@@ -328,6 +328,7 @@ it.effect(
                   Stream.takeUntil(Boolean),
                   Stream.runDrain,
                 ),
+              flushProviderEvents: () => Effect.void,
               writeIfRunCurrent,
             }),
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
@@ -421,6 +422,9 @@ it.effect(
                   routableSubagents: [],
                 }),
               getTurnItem: () => Effect.succeed(null),
+              getNodeErrorItems: () => Effect.succeed([]),
+              getProviderWakeUpIds: () => Effect.succeed(new Set()),
+              getRunMessage: () => Effect.undefined,
               getRuntimeRecoveryProjection: () =>
                 Effect.succeed({
                   ...projection,

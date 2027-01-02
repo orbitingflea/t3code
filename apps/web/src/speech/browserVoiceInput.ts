@@ -27,34 +27,23 @@ import type {
 } from "@t3tools/contracts/speech";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
 import type * as HttpClient from "effect/http/HttpClient";
 
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-import { messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
-import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
-=======
 import { translatableMessage } from "@t3tools/client-runtime/errors";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 export function createBrowserVoiceInputPlatform(input: {
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-  readonly prepared: PreparedConnection;
+  /** Read per request: a reconnect replaces it. Throws while there is none. */
+  readonly getPrepared: () => PreparedConnection;
   readonly serverModel?: boolean | undefined;
   readonly getDictationContext?: () => ServerModelDictationContext | undefined;
   readonly checkServerModelReady?: () => string | null;
-=======
-  /** Read per request: a reconnect replaces it. Throws while there is none. */
-  readonly getPrepared: () => PreparedConnection;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   /** The exact OpenRouter model the grant names; required with that provider. */
   readonly cloudModel?: CloudSpeechModelId | undefined;
@@ -85,25 +74,17 @@ export function createBrowserVoiceInputPlatform(input: {
           ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
           : new Uint8Array(recording);
         const result = await runEnvironmentSpeech(
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
           input.serverModel
             ? transcribeServerModelPcm(
-                input.prepared,
-=======
-          input.cloudProvider
-            ? transcribeCloudPcm(
                 input.getPrepared(),
-                input.cloudProvider,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                 pcm,
                 recordingOptions,
                 input.hasAudioConsent,
                 input.getDictationContext?.(),
               )
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
             : input.cloudProvider
               ? transcribeCloudPcm(
-                  input.prepared,
+                  input.getPrepared(),
                   input.cloudProvider,
                   pcm,
                   recordingOptions,
@@ -111,19 +92,11 @@ export function createBrowserVoiceInputPlatform(input: {
                   input.cloudModel,
                 )
               : transcribeEnvironmentPcm(
-                  input.prepared,
+                  input.getPrepared(),
                   pcm,
                   recordingOptions,
                   input.hasAudioConsent,
                 ),
-=======
-            : transcribeEnvironmentPcm(
-                input.getPrepared(),
-                pcm,
-                recordingOptions,
-                input.hasAudioConsent,
-              ),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           { signal: transcriptionSignal },
         );
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
@@ -140,7 +113,6 @@ export function createBrowserVoiceInputPlatform(input: {
         });
       }
     };
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     if (input.serverModel) {
       const unavailableReason = input.checkServerModelReady?.();
       if (unavailableReason) {
@@ -152,7 +124,6 @@ export function createBrowserVoiceInputPlatform(input: {
         transcribe: transcribeRecording,
       };
     }
-=======
     // Null without an answer: the connection may be gone, and the recording can be sent later.
     const ask = <A, E>(
       request: (prepared: PreparedConnection) => Effect.Effect<A, E, HttpClient.HttpClient>,
@@ -160,7 +131,6 @@ export function createBrowserVoiceInputPlatform(input: {
       Promise.resolve()
         .then(() => runEnvironmentSpeech(request(input.getPrepared()), options))
         .catch(keepUnlessRefused);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     if (input.cloudProvider) {
       if (input.cloudProvider === "openrouter" && !input.cloudModel)
         throw new VoiceTranscriptionError({

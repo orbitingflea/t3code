@@ -1078,7 +1078,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           const steeredRunItemSelect = steeredStatements.find(
             ([query]) =>
               query.includes("SELECT payload_json") &&
-              query.includes("orchestration_v2_projection_turn_items_run_ordinal_idx"),
+              query.includes("orchestration_v2_projection_turn_items_fold_run_idx"),
           );
           assert.isDefined(steeredRunItemSelect);
           assert.include(steeredRunItemSelect[0], "LIMIT 1");
@@ -1088,7 +1088,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           );
           assert.isTrue(
             steeredRunItemPlan.some((detail) =>
-              /USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx \(run_id=\?\)/.test(
+              /USING INDEX orchestration_v2_projection_turn_items_fold_run_idx \(run_id=\?\)/.test(
                 detail,
               ),
             ),

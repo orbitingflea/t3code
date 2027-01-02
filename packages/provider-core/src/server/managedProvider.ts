@@ -511,12 +511,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           {
             ...state,
             snapshot,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
             usageRevocationGeneration,
-            usageAuthLabel: label ?? (complete ? null : state.usageAuthLabel),
-=======
             usageAuthLabel: label ?? (clearsLabel ? null : state.usageAuthLabel),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           },
         ] as const;
       });

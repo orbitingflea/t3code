@@ -757,13 +757,8 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         "subagents_live_native_idx",
       ],
       ["queued-runs", [queued], "runs_recovery_idx"],
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
-      ["unread-steers", unreadNotices, "turn_items_active_run_idx"],
-=======
       ["restart-continuations", [], "turn_items_active_ordinal_idx", "runs_recovery_idx"],
-      ["unread-steers", [unread], "turn_items_active_ordinal_idx"],
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+      ["unread-steers", unreadNotices, "turn_items_active_ordinal_idx"],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
       [
         "subagent-results",

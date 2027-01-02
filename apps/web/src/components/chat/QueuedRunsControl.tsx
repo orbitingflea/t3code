@@ -339,12 +339,9 @@ export function QueuedRunsControl({
             >
               <QueuedMessage
                 environmentId={props.environmentId}
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
                 threadId={props.threadId}
-                canOperateThread={props.canOperateThread}
-=======
                 threadRef={scopeThreadRef(props.environmentId, props.threadId)}
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+                canOperateThread={props.canOperateThread}
                 message={item.message}
                 text={item.text}
                 thumbnails={item.thumbnails}
@@ -611,12 +608,9 @@ function formatQueuedPreviewText(text: string): string {
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   readonly threadId: ThreadId;
-  readonly canOperateThread: boolean;
-=======
   readonly threadRef: ScopedThreadRef;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+  readonly canOperateThread: boolean;
   readonly message: QueuedRunMessage | undefined;
   readonly text: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
@@ -736,7 +730,6 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
             {props.message?.voiceTranscripts &&
             hasVoiceTranscripts(props.message.voiceTranscripts) ? (
               <ChatVoiceMessageBody
@@ -754,16 +747,12 @@ function QueuedMessage(props: {
                 renderText={(segment) => {
                   const formatted = formatQueuedPreviewText(segment);
                   return formatted ? (
-                    <QueuedMessageText text={formatted} environmentId={props.environmentId} />
+                    <QueuedMessageText text={formatted} threadRef={props.threadRef} />
                   ) : null;
                 }}
               />
             ) : previewText ? (
-              <QueuedMessageText text={previewText} environmentId={props.environmentId} />
-=======
-            {props.previewText ? (
-              <QueuedMessageText text={props.previewText} threadRef={props.threadRef} />
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+              <QueuedMessageText text={previewText} threadRef={props.threadRef} />
             ) : null}
           </div>
         ) : null}

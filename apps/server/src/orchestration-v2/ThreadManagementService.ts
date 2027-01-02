@@ -2998,49 +2998,9 @@ const make = Effect.gen(function* () {
         ? yield* orchestrator.listIdleAppOwnedChildThreadIds(input.threadId)
         : [],
     );
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-    const stoppedChildThreadIds = new Set<ThreadId>();
-    for (const task of subagents) {
-      if (task.origin !== "app_owned") continue;
-      if (task.childThreadId === null) {
-        // A task in a linked environment ends here; its follower then stops it there.
-        // One with its result keeps it, but its thread there may run follow-up work.
-        if (task.remoteChild === undefined) continue;
-        if (task.result !== null) {
-          walk.finishedRemoteTasks.push({ ...input, taskId: task.id });
-          continue;
-        }
-        yield* (input.remoteDispatch ?? dispatch)({
-          type: "delegated_task.remote.complete",
-          commandId: CommandId.make(`${input.commandId}:stop:${task.id}`),
-          parentThreadId: input.threadId,
-          taskId: task.id,
-          status: "interrupted",
-          result:
-            input.reason === undefined
-              ? "Stopped with its parent."
-              : `Stopped with its parent: ${input.reason}`,
-        }).pipe(
-          ignorePrunedWorkerHistoryError,
-          Effect.catch((error) =>
-            Effect.logWarning("Unable to stop a delegated task", {
-              parentThreadId: input.threadId,
-              taskId: task.id,
-              error,
-            }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
-          ),
-        );
-        continue;
-      }
-      const threadId = task.childThreadId;
-      // Follow-up tasks reuse a child thread; walk its subtree only once.
-      if (stoppedChildThreadIds.has(threadId)) continue;
-      stoppedChildThreadIds.add(threadId);
-=======
     // Those that work for it now. Its records also name threads the user took back, and none that
     // was idle when a captain took it over.
     for (const threadId of yield* orchestrator.listAppOwnedChildThreadIds(input.threadId)) {
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       if (idleChildThreadIds.has(threadId) && !activeChildThreadIds.has(threadId)) continue;
       if (yield* isPrunedWorkerReadOnly(sql, threadId)) continue;
       yield* Effect.gen(function* () {
@@ -3091,9 +3051,7 @@ const make = Effect.gen(function* () {
           walk,
         );
       }).pipe(
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
         ignorePrunedWorkerHistoryError,
-=======
         // The user can take it back at any moment, and then it goes on.
         Effect.catch((error) =>
           orchestrator
@@ -3106,7 +3064,6 @@ const make = Effect.gen(function* () {
               ),
             ),
         ),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         Effect.catch((error) =>
           Effect.logWarning("Unable to stop a delegated task", {
             parentThreadId: input.threadId,
@@ -3138,6 +3095,7 @@ const make = Effect.gen(function* () {
             ? "Stopped with its parent."
             : `Stopped with its parent: ${input.reason}`,
       }).pipe(
+        ignorePrunedWorkerHistoryError,
         Effect.catch((error) =>
           Effect.logWarning("Unable to stop a delegated task", {
             parentThreadId: input.threadId,

@@ -1493,11 +1493,7 @@ it.effect.each([1_700_000_000])(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-it.effect.each(["local", "mixed", "exit"] as const)(
-=======
 it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray"] as const)(
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   "checkpoint authorship uses local evidence or full fallback ($0)",
   (mode) =>
     Effect.gen(function* () {
@@ -1574,8 +1570,6 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray
       const queryDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
             if (input.args.includes("--contains")) {
               searchedRefs.push(String(input.stdin ?? input.args.at(-1)));
             }
@@ -1593,7 +1587,6 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray
                 })),
               );
             }
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             if (!input.args.includes("--walk-reflogs")) return liveProcess.run(input);
             const scope = input.args.includes("--all")
               ? `worktree HEADs${input.args.includes("--branches") ? " and --branches" : ""}`
@@ -1643,12 +1636,9 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray
           mixed: ["HEAD", "refs", "worktree HEADs"],
           // Without an import no remote-tracking ref holds the turn's commits, so none is read.
           exit: ["HEAD"],
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
           "non-UTF-8 refs": ["HEAD", "--remotes", "worktree HEADs and --branches"],
           "pruned ref": ["HEAD", "refs", "worktree HEADs"],
           stray: ["HEAD", "refs", "worktree HEADs"],
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         }[mode],
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),

@@ -116,11 +116,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { type ColorValue, Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
-import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { Button } from "../../ui/Button.tsx";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -1203,9 +1199,8 @@ export const Composer = memo(function Composer(props: {
       : audioSupport;
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-    disabled: !canEdit,
-    ownerKey: draftKey,
+    disabled: !canEdit || savingPaste,
+    ownerKey: composerKey,
     dictationContext: {
       environmentId,
       context: {
@@ -1213,10 +1208,6 @@ export const Composer = memo(function Composer(props: {
         ...(picks.projectId ? { projectId: picks.projectId } : {}),
       },
     },
-=======
-    disabled: !canEdit || savingPaste,
-    ownerKey: composerKey,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     recordingHandler:
       dictationEnabled && acceptsAudio && rawAudioEnabled
         ? (path, { signal, durationMillis }) =>

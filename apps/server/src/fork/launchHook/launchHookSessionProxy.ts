@@ -1905,6 +1905,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         return currentRuntime()?.waitForCloseBeforeReopen ?? supported.waitForCloseBeforeReopen;
       },
       backgroundTasksEndWithProcess: supported.backgroundTasksEndWithProcess,
+      processExit: Effect.suspend(() => currentRuntime()?.processExit ?? Effect.void),
       reportsSteerAcceptance: supported.reportsSteerAcceptance,
       reportsLaunchNoticeReads: supported.reportsLaunchNoticeReads,
       closeSessionOnStop: supported.closeSessionOnStop,

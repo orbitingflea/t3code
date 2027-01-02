@@ -274,7 +274,6 @@ it("keeps local as the default and never reuses consent for an offline or resele
   }
 });
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 it("routes server-model dictation with same-environment context and blocks unavailable models", async () => {
   const unmount = appAtomRegistry.mount(voiceRouteAtom);
   const host = EnvironmentId.make("my-server");
@@ -350,7 +349,7 @@ it("routes server-model dictation with same-environment context and blocks unava
     appAtomRegistry.reset();
   }
 });
-=======
+
 it.each(["before", "after"])(
   "sends a recording whose connection dropped %s the host was checked on the next one",
   async (when) => {
@@ -363,7 +362,7 @@ it.each(["before", "after"])(
       chooseVoiceDestination(host);
       if (when === "before") mocks.fetch.mockRejectedValueOnce(new Error("network lost"));
       else mocks.fetch.mockResolvedValueOnce(readyStatus());
-      const recording = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+      const recording = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!().prepare(options);
       await expect(recording.start!("file:///voice.m4a", options)).resolves.toBeNull();
       appAtomRegistry.set(link(host), null);
       await expect(recording.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
@@ -382,4 +381,3 @@ it.each(["before", "after"])(
     }
   },
 );
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620

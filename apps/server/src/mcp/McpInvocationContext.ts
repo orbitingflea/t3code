@@ -28,11 +28,8 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "issues",
   "background-wait",
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   "bash",
-=======
   "captain",
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 

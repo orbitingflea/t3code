@@ -54,11 +54,7 @@ import {
   REVIEW_LOCAL_FILESYSTEMS,
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
-import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { settleCheckout, startedOnlyGit } from "./settleCheckout.ts";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
 import { REMOVAL_MARK, undoStoppedRemoval } from "./worktreeRemoval.ts";
 
@@ -916,8 +912,6 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
   ).pipe(Effect.provide(layerTest)),
 );
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("settling new worktrees", () => {
   it.effect("shows an edit in a new worktree's first second without Git re-reading its files", () =>
     Effect.scoped(
@@ -1045,8 +1039,6 @@ it.effect(
       }),
     ).pipe(Effect.provide(layerTest)),
 );
-
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 const countHeadReads = Effect.gen(function* () {
   const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
   const headReads = { count: 0 };
@@ -3054,8 +3046,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         expectedText:
           "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry. (authentication_failed)",
       },
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
       {
         label: "an untrusted host key",
         sshMessage: "Host key verification failed.",
@@ -3063,7 +3053,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         expectedText:
           "Git could not verify the remote host's SSH key. Connect with ssh on the server to check the key, then retry. (host_key_unverified)",
       },
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     ])(
       "names $label rather than an unreachable remote",
       ({ sshMessage, expectedReason, expectedText }) =>
@@ -11651,8 +11640,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
     it.effect("says a push could not reach the remote repository", () =>
       Effect.gen(function* () {
         const repo = yield* repoToPush();
@@ -11679,8 +11666,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.deepEqual((yield* repo.driver.pushHooks(inside))?.files, [hook]);
       }),
     );
-
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     it.effect("a hook set up in Git's configuration is approved and turned off like a file", () =>
       Effect.gen(function* () {
         const repo = yield* repoToPush();

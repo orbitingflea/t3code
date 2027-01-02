@@ -1,10 +1,6 @@
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
-=======
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
 import {
   type OrchestrationProjectShell,
   OrchestrationProjectShell as ProjectShellSchema,
@@ -750,13 +746,9 @@ export function shouldPublishShellApplicationEvent(
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   if (isVoiceFastThreadId(event.threadId)) return false;
-  if (event.type === "thread.created") {
-=======
   if (event.type === "thread.created" || event.type === "thread.metadata-updated") {
     // A captain can take over a thread, or give one back.
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     if (event.payload.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(event.threadId);
     } else {

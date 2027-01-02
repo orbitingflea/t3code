@@ -115,8 +115,10 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const recording = phase === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-  const retries = phase === "error" && props.state.retainsRecording === true;
+  // A kept recording or transcript is retried by the next press instead of recording.
+  const retries =
+    (phase === "error" && props.state.retainsRecording === true) ||
+    (!props.rawAudio && props.state.hasRetainedRetry === true);
   const recordingControl =
     props.recordingAction === "cancel"
       ? {
@@ -131,10 +133,6 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           icon: <StopGlyph />,
           onClick: props.onStop,
         };
-=======
-  // A kept recording or transcript is retried by the next press instead of recording.
-  const retries = !props.rawAudio && props.state.hasRetainedRetry === true;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   const label = idle
     ? retries
       ? props.rawAudio
@@ -229,11 +227,8 @@ export function ComposerSpeechControls(
         error={props.state.error}
         errorAction={props.state.errorAction}
         errorCode={props.state.errorCode}
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
         retainsRecording={props.state.retainsRecording === true}
-=======
         hasRetainedRetry={props.state.hasRetainedRetry}
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         disabled={props.disabled ?? false}
         cancelShortcutLabel="Esc"
         onRetry={props.onStart}
@@ -393,11 +388,8 @@ export function ComposerSpeechNotice(props: {
         error={props.state.error}
         errorAction={props.state.errorAction}
         errorCode={props.state.errorCode}
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
         retainsRecording={props.state.retainsRecording === true}
-=======
         hasRetainedRetry={props.state.hasRetainedRetry}
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         disabled={props.disabled ?? false}
         cancelShortcutLabel="Esc"
         onRetry={props.onStart}

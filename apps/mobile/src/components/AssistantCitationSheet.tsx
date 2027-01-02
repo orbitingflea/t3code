@@ -116,7 +116,6 @@ export function AssistantCitationSheet(props: {
           </ListSection>
         ) : null}
         <ListSection>
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
           {isTaskboardCitation(citation) ? null : (
             <ListActionRow
               icon="arrow.up.right"
@@ -124,35 +123,23 @@ export function AssistantCitationSheet(props: {
               onPress={() => {
                 if (commentTooLong) return;
                 close();
-                requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-                openLinkedThread(citation);
+                const { threadRef } = props;
+                const target = citationFromViewedThread(
+                  citation,
+                  threadRef,
+                  threadRef === null
+                    ? []
+                    : (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
+                        ?.projection.visibleTurnItems ?? []),
+                );
+                const key = scopedThreadKey(target);
+                requestThreadMessageJump(key, target.messageId);
+                if (threadRef === null || key !== scopedThreadKey(threadRef)) {
+                  openLinkedThread(target);
+                }
               }}
             />
           )}
-=======
-          <ListActionRow
-            icon="arrow.up.right"
-            label={gt`Go to message`}
-            onPress={() => {
-              if (commentTooLong) return;
-              close();
-              const { threadRef } = props;
-              const target = citationFromViewedThread(
-                citation,
-                threadRef,
-                threadRef === null
-                  ? []
-                  : (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
-                      ?.projection.visibleTurnItems ?? []),
-              );
-              const key = scopedThreadKey(target);
-              requestThreadMessageJump(key, target.messageId);
-              if (threadRef === null || key !== scopedThreadKey(threadRef)) {
-                openLinkedThread(target);
-              }
-            }}
-          />
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           <ListActionRow
             icon="doc.on.doc"
             label={gt`Copy quote`}

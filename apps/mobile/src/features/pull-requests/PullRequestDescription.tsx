@@ -1,4 +1,5 @@
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
+import { splitPullRequestBody } from "@t3tools/client-runtime/pull-request-markdown";
 import {
   PullRequestImageAttachment,
   PullRequestMedia,
@@ -9,18 +10,6 @@ import { T, useGT, useMessages } from "gt-react-native";
 import { useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Platform, ScrollView, View } from "react-native";
 import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-import { pullRequestImageSource } from "./pullRequestMediaSource";
-import { AppText as Text } from "../../components/ui/AppText";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import type { FilePreviewItem } from "../../components/ui/FilePreviewModal";
-import {
-  ChangeRequestContext,
-  PullRequestMarkdown,
-  resolvePullRequestMediaUrl,
-} from "./PullRequestMarkdown";
-import { pullRequestDescriptionAttachments } from "./pullRequestDescriptionContent";
-=======
 import { pullRequestImageSource, resolvePullRequestMediaUrl } from "./pullRequestMediaSource";
 import { markdownReferenceDefinitions, parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -29,7 +18,6 @@ import type { FilePreviewItem } from "../../components/ui/FilePreviewModal";
 import { isBotBadgeImage } from "./botBadgeImages";
 import { ChangeRequestContext, PullRequestMarkdown } from "./PullRequestMarkdown";
 import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
 const COLLAPSED_HEIGHT = 240;
 
@@ -53,16 +41,6 @@ export function PullRequestDescription(props: {
   const changeRequest = useContext(ChangeRequestContext);
   const { themeVariables: colors } = useAppearancePreferences();
   const fadeColor = colors[Platform.OS === "android" ? "--color-sheet-solid" : "--color-screen"];
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-  const attachments = useMemo(
-    () =>
-      pullRequestDescriptionAttachments(props.markdown, messages, (url) =>
-        resolvePullRequestMediaUrl(url, changeRequest),
-      ),
-    [props.markdown, messages, changeRequest],
-  );
-  const gallery: FilePreviewItem[] = attachments
-=======
   const content = useMemo(() => {
     const document = parseMarkdownDocument(props.markdown);
     const resolveUrl = (url: string) => resolvePullRequestMediaUrl(url, changeRequest);
@@ -83,7 +61,6 @@ export function PullRequestDescription(props: {
     };
   }, [props.markdown, messages, changeRequest, mediaContext?.host]);
   const gallery: FilePreviewItem[] = content.attachments
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     .filter((attachment) => attachment.kind === "image")
     .map((attachment) => {
       return {
@@ -137,7 +114,7 @@ export function PullRequestDescription(props: {
           />
         ) : null}
       </View>
-      {attachments.length ? (
+      {content.attachments.length ? (
         <View className="gap-3">
           <PullRequestSectionHeading>
             <T>Attachments</T>
@@ -149,7 +126,7 @@ export function PullRequestDescription(props: {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ gap: 12 }}
           >
-            {attachments.map((attachment) =>
+            {content.attachments.map((attachment) =>
               attachment.kind !== "image" ? (
                 <PullRequestMedia
                   key={attachment.uri}
@@ -165,7 +142,9 @@ export function PullRequestDescription(props: {
                   caption={attachment.caption}
                   source={
                     gallery[
-                      attachments.filter((item) => item.kind === "image").indexOf(attachment)
+                      content.attachments
+                        .filter((item) => item.kind === "image")
+                        .indexOf(attachment)
                     ]!
                   }
                   gallery={gallery}

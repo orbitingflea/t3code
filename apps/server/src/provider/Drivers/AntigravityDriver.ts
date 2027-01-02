@@ -481,21 +481,13 @@ export const AntigravityDriver: ProviderDriver<
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const hostPlatform = yield* HostProcess.Platform;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     const hostEnvironment = yield* HostProcess.Environment;
     const processEnvironment = withHostLaunchHookEnvironment(
       yield* withVendorCliInstallPath(yield* mergeProviderInstanceEnvironment(environment)),
       hostEnvironment,
     );
     const launchHookEnabled = isLaunchHookEnabled(hostEnvironment);
-    const userHome = resolveAntigravityUserHome(
-      hostPlatform,
-      processEnvironment,
-      yield* HostProcess.HomeDirectory,
-    );
-=======
     const userHome = resolveAntigravityUserHome(hostPlatform, processEnvironment, homeDirectory);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
       instanceId,
@@ -889,27 +881,22 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
-      const spawnBaseEnv = antigravitySpawnEnvironment(
-        processEnvironment,
-        host.paths.baseDir,
-        threadEnvironment,
-      );
-=======
       const {
         processEnvironment: threadEnvironment,
         profileMcpLogFile,
         profileMcpCsrfToken,
         ...runtimeInput
       } = input;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+      const spawnBaseEnv = antigravitySpawnEnvironment(
+        processEnvironment,
+        host.paths.baseDir,
+        threadEnvironment,
+      );
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         spawnBaseEnv,
         profileMcpLogFile,
       );
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
       const prepared = yield* prepareForkSpawn({
         executable,
         spawn,
@@ -917,13 +904,11 @@ export const AntigravityDriver: ProviderDriver<
         cwd: runtimeInput.cwd,
         threadSession: options?.threadSession === true,
       });
-=======
       // Kept out of `spawn`: a token of its own in the shared process key would stop all sharing.
       const csrfEnvironment =
         profileMcpCsrfToken === undefined
           ? {}
           : { ANTIGRAVITY_SERVER_CSRF_TOKEN: profileMcpCsrfToken };
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       const { makeAntigravityAcpRuntime, spawnAcpAgent } = yield* loadAcpSupport;
       let sharedLogFile: string | undefined;
       let sharedCsrfToken: string | undefined;
@@ -946,11 +931,7 @@ export const AntigravityDriver: ProviderDriver<
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-        spawn: prepared.spawn,
-=======
-        spawn: { ...spawn, env: { ...spawn.env, ...csrfEnvironment } },
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+        spawn: { ...prepared.spawn, env: { ...prepared.spawn.env, ...csrfEnvironment } },
         profileMcpNames,
         ...(shared === undefined
           ? {}
@@ -967,15 +948,11 @@ export const AntigravityDriver: ProviderDriver<
                   start: startSharedProcess(
                     spawnAcpAgent,
                     // The process outlives this thread, so it must not hold on to its worktree.
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-                    { ...prepared.spawn, cwd: profileDirectory, env: shared.process },
-=======
                     {
-                      ...spawn,
+                      ...prepared.spawn,
                       cwd: profileDirectory,
                       env: { ...shared.process, ...csrfEnvironment },
                     },
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                     profileMcpLogFile,
                     profileMcpCsrfToken,
                   ),

@@ -1,9 +1,5 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Command,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import type { UsageLimitRecoveryReset } from "@t3tools/shared/orchestrationV2ThreadError";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import { limitRecoveryCommand } from "../orchestration-v2/usageLimitRecovery.ts";
@@ -49,14 +45,6 @@ export function nextThreadRetry(thread: LimitedThread) {
     thread.snoozedUntil == null ? -Infinity : DateTime.toEpochMillis(thread.snoozedUntil);
   const atMs = Math.max(base.atMs, snoozedMs);
   return atMs < resetMs ? { atMs, kind: base.kind } : { atMs, kind: "limit-resume" };
-}
-
-/** When the limited run may be continued, given the reset its recovery waits for. */
-export function runRetryAtMs(run: OrchestrationV2Run, recovery: UsageLimitRecoveryReset): number {
-  const resetMs = Date.parse(recovery.resetAt);
-  return recovery.refusedContinuation
-    ? resetMs
-    : nextRetry(run.completedAt ?? run.requestedAt, resetMs, run.userMessageId).atMs;
 }
 
 export function earlyLimitRecoveryCommand(

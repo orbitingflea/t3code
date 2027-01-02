@@ -2,28 +2,14 @@ import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 import { refuseSendToUserForSubagent } from "../../../fork/subagentSendToUserGuard.ts";
-=======
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { dispatchFailure, newCommandId } from "../../threadAccess.ts";
 import { MessageToolkit } from "./tools.ts";
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-const handlers = {
-  send_to_user: McpToolAccess.actsAsCaller((input) =>
-    Effect.succeed({
-      sentMessage: input.message,
-      message: "Shown to the user. Don't repeat it.",
-    }).pipe(Effect.tap(() => refuseSendToUserForSubagent())),
-  ),
-} satisfies McpToolAccess.Handlers<typeof MessageToolkit.tools>;
-=======
 const UNREAD_TEXT_LIMIT = 4_000;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
 /** What the user wrote that no turn has read yet: a steer in flight or a queued message. */
 const unreadFromUser = Effect.fn("MessageToolkit.unreadFromUser")(function* (threadId: ThreadId) {
@@ -56,7 +42,7 @@ const makeHandlers = Effect.sync(() => {
       Effect.succeed({
         sentMessage: input.message,
         message: "Shown to the user. Don't repeat it.",
-      }),
+      }).pipe(Effect.tap(() => refuseSendToUserForSubagent())),
     ),
     message_user: McpToolAccess.actsAsCaller((input) =>
       Effect.gen(function* () {

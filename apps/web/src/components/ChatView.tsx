@@ -4279,7 +4279,6 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   const renderRightPanelSurface = (
     surface: RightPanelSurface,
     visible: boolean,
@@ -4304,7 +4303,14 @@ export default function ChatView(props: ChatViewProps) {
         onCloseSurface={closeRightPanelSurface}
         onCiteAssistantText={canCite ? citeAssistantTextStable : undefined}
         sideChatParentPanel={sideChatParentPanel}
-        onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
+        onBackToSubagents={
+          activeCaptain !== null
+            ? // The captain's own list is the thread details, which closing the panel uncovers.
+              toggleRightPanelStable
+            : subagentsSurfaceAvailable
+              ? addSubagentsSurfaceStable
+              : undefined
+        }
         onOpenInMainView={openSurfaceInMainView}
         terminal={{
           launchContext: activeTerminalLaunchContext ?? null,
@@ -4345,74 +4351,6 @@ export default function ChatView(props: ChatViewProps) {
         }}
       />
     ) : null;
-=======
-  const rightPanelContent = activeThreadRef ? (
-    <ThreadRightPanelSurfaceContent
-      surface={renderedRightPanelSurface}
-      surfaces={renderedRightPanelSurfaces}
-      activeSurfaceId={activeRightPanelSurface?.id ?? null}
-      threadRef={activeThreadRef}
-      serverThreadRef={routeKind === "server" ? routeThreadRef : null}
-      environmentId={activeThread.environmentId}
-      visible={rightPanelOpen}
-      composerDraftTarget={composerDraftTarget}
-      keybindings={keybindings}
-      previewScripts={activeProject ? activeProjectScripts : undefined}
-      workspace={threadWorkspace}
-      filesHead={filesHead}
-      getShortcutContext={getShortcutContextStable}
-      onSendAnnotation={sendPreviewAnnotationStable}
-      onCloseSurface={closeRightPanelSurface}
-      sideChatParentPanel={sideChatParentPanel}
-      onBackToSubagents={
-        activeCaptain !== null
-          ? // The captain's own list is the thread details, which closing the panel uncovers.
-            toggleRightPanelStable
-          : subagentsSurfaceAvailable
-            ? addSubagentsSurfaceStable
-            : undefined
-      }
-      onOpenInMainView={openSurfaceInMainView}
-      terminal={{
-        launchContext: activeTerminalLaunchContext ?? null,
-        keybindings,
-        onAddTerminalContext: addTerminalContextToDraftStable,
-        onSplitTerminal: splitPanelTerminalStable,
-        onSplitTerminalVertical: splitPanelTerminalVerticalStable,
-        onNewTerminal: addTerminalSurfaceStable,
-        onActiveTerminalChange: activatePanelTerminalStable,
-        onCloseTerminal: closePanelTerminalStable,
-        splitShortcutLabel: splitTerminalShortcutLabel ?? undefined,
-        splitVerticalShortcutLabel: splitTerminalVerticalShortcutLabel ?? undefined,
-        newShortcutLabel: newTerminalShortcutLabel ?? undefined,
-        closeShortcutLabel: closeTerminalShortcutLabel ?? undefined,
-      }}
-      pullRequest={{
-        capabilityKnown: pullRequestsCapabilityKnown,
-        supported: supportsPullRequests,
-        projectId: activeThread.projectId,
-        pullRequests: visiblePullRequests,
-        linkedPullRequest: linkedThreadPullRequest,
-        branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
-        onBack:
-          pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
-            ? addPullRequestsSurfaceStable
-            : undefined,
-      }}
-      issuesSupported={serverConfig?.environment.capabilities.issues === true}
-      files={{
-        projectId: activeProject?.id,
-        projectName: activeProject?.title ?? null,
-        workspaceRoot: activeWorkspaceRoot,
-        availableEditors,
-        pendingSurfaceIds: pendingFileSurfaceIds,
-        onOpenFile: openFileSurfaceStable,
-        onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
-        onPendingChange: handleFilePendingChangeStable,
-      }}
-    />
-  ) : null;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   const panelToggleControlProps = {
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
@@ -4781,14 +4719,6 @@ export default function ChatView(props: ChatViewProps) {
                         "in-data-[mobile-composer-route-transition=true]:[view-transition-name:t3-mobile-composer]",
                     )}
                   >
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-                    <ChildThreadApprovals
-                      threadRef={activeThreadRef}
-                      onOpenThread={onOpenRelatedThreadStable}
-                    />
-                    {activeThreadRef === null ? null : (
-                      <ExternalBrowserApprovals threadRef={activeThreadRef} />
-=======
                     {activeCaptain !== null && activeThreadRef !== null ? (
                       <CaptainRequests
                         threadRef={activeThreadRef}
@@ -4801,7 +4731,9 @@ export default function ChatView(props: ChatViewProps) {
                         threadRef={activeThreadRef}
                         onOpenThread={onOpenRelatedThreadStable}
                       />
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+                    )}
+                    {activeThreadRef === null ? null : (
+                      <ExternalBrowserApprovals threadRef={activeThreadRef} />
                     )}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>

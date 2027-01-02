@@ -131,13 +131,9 @@ function ResponseCard({
   leading: boolean;
   trailing: boolean;
 }) {
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-  const { onClick, ...linkProps } = useCitationSourceLinkProps(citation);
+  const { onClick, ...linkProps } = useCitationSourceLinkProps(citation, threadRef);
   // Fork: a Dashboard quote has no message to go to.
   const navigable = !isDashboardCitation(citation);
-=======
-  const linkProps = useCitationSourceLinkProps(citation, threadRef);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   return (
     // One copy boundary for the card and its comment, so a copied card carries the comment once.
     <span

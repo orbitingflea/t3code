@@ -321,7 +321,7 @@ describe("thread actions before a launch has read the config", () => {
     expect(await actions.unsettleThreads([thread])).toBe(1);
     expect(await actions.snoozeThreads([thread], until)).toBe(1);
     expect(await actions.unsnoozeThreads([thread])).toBe(1);
-    const triage = ["settle", "unsettle", "snooze", "unsnooze"];
+    const triage = ["hide", "unhide", "snooze", "unsnooze"];
     expect(actionsSent()).toEqual([...triage, ...triage]);
     expect(state.alerts).toEqual([]);
 

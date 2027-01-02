@@ -2489,12 +2489,8 @@ function acpCompletedTurnShouldTerminalizeTool(
   flavor: Pick<AcpAdapterFlavor, "extractSubagentUpdate" | "toolDaemonOutlivesPrompt">,
 ): boolean {
   const status = toolStatus(tool.status);
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-  if (status !== "pending" && status !== "running") return false;
-  if (flavor.toolDaemonOutlivesPrompt?.(tool) === true) return false;
-=======
   if (status !== "pending" && status !== "running" && status !== "waiting") return false;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+  if (flavor.toolDaemonOutlivesPrompt?.(tool) === true) return false;
   return flavor.extractSubagentUpdate?.(tool) === undefined;
 }
 
@@ -11152,7 +11148,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           yield* Ref.set(activeSelection, null);
           const requestedModel = modelSelection.model;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
           const rejectModel = Effect.fnUntraced(function* (error: EffectAcpErrors.AcpError) {
             if (error._tag !== "AcpRequestError" || error.code !== -32602) {
               return yield* error;
@@ -11170,15 +11165,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               cause: error,
             });
           });
-=======
-          // Invalid params is the agent refusing the value, and the runtime
-          // raises the same code when the session's model option does not offer
-          // it. Other failures, such as sign-in or a lost connection, keep their
-          // own error.
-          const rejectedModel = (error: EffectAcpErrors.AcpError) =>
-            error._tag === "AcpRequestError" && error.code === -32602
-              ? new AcpModelSelectionError({ model: modelSelection.model, cause: error })
-              : error;
           // Returns false when the agent refuses the value.
           const writeOption = Effect.fn("AcpAdapter.writeOption")(function* (
             optionId: string,
@@ -11216,7 +11202,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : undefined;
           const providerWritten =
             providerChoice !== undefined && (yield* writeOption("provider", providerChoice.value));
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           // Returns false when the live catalog does not offer the model yet.
           const applyCatalogModel = Effect.fnUntraced(function* () {
             // Stored catalog choices can expire; explicitly configured custom IDs
@@ -11936,18 +11921,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ?.has("compact") === true) &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-            context.contextUsage = null;
-            yield* Ref.update(contextUsageBySessionId, (current) => {
-              const updated = new Map(current);
-              updated.delete(context.nativeThreadId);
-              return updated;
-            });
-            const summary =
-              flavor.readCompactionSummary === undefined
-                ? undefined
-                : yield* flavor.readCompactionSummary(context.nativeThreadId, context.runtime);
-=======
             const afterTokenCount = compactedTokenCount(
               context.startTokenCount,
               context.contextUsage,
@@ -11960,7 +11933,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return updated;
               });
             }
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+            const summary =
+              flavor.readCompactionSummary === undefined
+                ? undefined
+                : yield* flavor.readCompactionSummary(context.nativeThreadId, context.runtime);
             const nativeItemId = `${context.nativeTurnId}:compaction`;
             yield* emitProviderEvent({
               type: "turn_item.updated",
@@ -11979,14 +11955,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 driver,
                 status: "completed",
                 title: "Context compacted",
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
                 ...(summary ? { summary } : {}),
-=======
                 ...(context.startTokenCount === undefined
                   ? {}
                   : { beforeTokenCount: context.startTokenCount }),
                 ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                 startedAt: context.startedAt,
                 completedAt: now,
                 updatedAt: now,
@@ -13402,26 +13375,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     result.stopReason === "error" ||
                     result.stopReason === "cancelled"
                       ? undefined
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-                      : yield* settle.checkPromptOutcome(result);
+                      : yield* settle.checkPromptOutcome(result, {
+                          hasBackgroundWork: hasLiveWork,
+                        });
                   const effectiveOutcome =
                     outcome !== undefined &&
                     outcome !== "completed" &&
                     outcome.blankReply === true &&
-                    (yield* allowsBlankReply(
-                      context,
-                      [...context.tools.values()].slice(toolsBefore).at(-1),
-                    ))
+                    (yield* allowsBlankReply(context))
                       ? "completed"
-=======
-                      : yield* settle.checkPromptOutcome(result, {
-                          hasBackgroundWork: hasLiveWork,
-                        });
-                  const hiddenFailure =
-                    outcome === "completed" ||
-                    (outcome?.blankReply === true && (yield* allowsBlankReply(context)))
-                      ? undefined
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                       : outcome;
                   const hiddenFailure =
                     promptSettlement !== undefined
@@ -13970,18 +13932,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const promptWireSettled = yield* Deferred.make<void, never>();
             const promptDispatched = yield* Deferred.make<void, never>();
             const promptStarted = yield* Deferred.make<void, never>();
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-            const rememberedContextUsage = (yield* Ref.get(contextUsageBySessionId)).get(
-              requestedSessionId,
-            );
-            const initialNativeMetadata = promptDelivery.resolveInitialMetadataSync(
-=======
             const initialContextUsage =
               (yield* Ref.get(contextUsageBySessionId)).get(requestedSessionId) ??
               turnInput.providerThread.contextUsage ??
               null;
-            const rememberedNativeMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+            const initialNativeMetadata = promptDelivery.resolveInitialMetadataSync(
               requestedSessionId,
               turnInput.providerThread.nativeMetadata,
             );
@@ -14120,32 +14075,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const runningAwaitedTaskIds = new Set(
               (yield* pendingDetachedAwaitedTasks(requestedSessionId)).map((task) => task.taskId),
             );
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
             yield* Ref.set(interruptedToolCallIds, null);
             yield* promptDelivery.commitStartedTurn({
               context,
               sessionId: requestedSessionId,
-=======
-            const knownPendingBackgroundTasks = (yield* knownBackgroundTasks(
-              requestedSessionId,
-              turnInput.providerThread,
-            ))?.filter((task) => task.awaited !== true || runningAwaitedTaskIds.has(task.taskId));
-            // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
-            const goal =
-              goalCommand?.type === "set"
-                ? {
-                    objective: goalCommand.objective,
-                    status: "active" as const,
-                    startedAt: DateTime.formatIso(startedAt),
-                  }
-                : previousProviderThread !== undefined
-                  ? previousProviderThread.goal
-                  : isContinuationTurn || turnInput.restartContinuationOfRunId !== undefined
-                    ? turnInput.providerThread.goal
-                    : null;
-            const activeProviderThread: OrchestrationV2ProviderThread = {
-              ...resolvedProviderThread,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               providerSessionId: input.providerSessionId,
               startedAt,
               goalCommand,
@@ -14920,8 +14853,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // A process-bound flavor's release settles its work, and its process can be shared.
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-            : {}),
+            : { processExit: Deferred.await(runtimeClosed) }),
           isRolloverSafe: Effect.sync(() => rollover?.isSafeNow?.() ?? false),
           ...makeAcpIdlePinStateProbe({
             tracker: idlePinTracker,
@@ -14930,9 +14862,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             runtimeRestartRequired,
             activeSessionId,
           }),
-=======
-            : { processExit: Deferred.await(runtimeClosed) }),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>

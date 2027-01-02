@@ -138,11 +138,7 @@ export function branchBadgeLabel(
 
 type NewTaskFlowContextValue = {
   readonly activeNewTask: { readonly pendingKey: string | null } | null;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-  readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly pickedEnvironmentId: EnvironmentId | null;
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
@@ -969,11 +965,7 @@ export function NewTaskFlowProvider(
 
   const value = {
     activeNewTask,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-    projectScopes,
     pickedEnvironmentId: flowState.pickedEnvironmentId,
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     selectedEnvironmentId,
     selectedProjectKey,
     selectedModelKey,

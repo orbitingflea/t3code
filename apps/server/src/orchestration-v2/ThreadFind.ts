@@ -828,27 +828,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           } else {
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-            const segments =
+            const { count: _count, ...entry } = documentFor(decoded, 0);
+            rendered =
               (decoded.item.type === "user_message" &&
                 isSilentTriggerMessageId(decoded.item.messageId)) ||
               (decoded.item.type === "assistant_message" &&
                 row.emptyText &&
                 embeddedResultRunIds.has(decoded.item.runId))
-                ? []
-                : key.text.length <= 32_768
-                  ? yield* Cache.get(textCache.text, key)
-                  : yield* largeSegments(key);
-            rendered = { ...documentFor(decoded, 0), segments, sourceLength: key.text.length };
-=======
-            const { count: _count, ...entry } = documentFor(decoded, 0);
-            rendered =
-              decoded.item.type === "assistant_message" &&
-              row.emptyText &&
-              embeddedResultRunIds.has(decoded.item.runId)
                 ? { ...entry, segments: [], sourceLength: key.text.length }
                 : yield* render(entry, key);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           }
           const hits = countSegments(rendered.segments, input.query);
           const document = {

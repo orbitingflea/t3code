@@ -3949,8 +3949,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
   it.effect.each([
     { newer: "origin" },
     { newer: "upstream" },
@@ -4141,8 +4139,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(providerCalls.some((call) => call.operation === "listChangeRequests")).toBe(false);
       }),
   );
-
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   // regression: a Source PR synced from a fork names its head only by Source's pull ref, and the
   // same number on a GitHub checkout's origin is an unrelated pull request
   it.effect("fetches a Source pull ref head from Source in a GitHub checkout's worktree", () =>
@@ -4690,6 +4686,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     { localBranch: "rewritten", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "wrong-ref", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "checkout-race", expectedHead: "pull request", isOnPullRequestHead: true },
+    { localBranch: "deleted-worktree", expectedHead: "pull request", isOnPullRequestHead: true },
   ] as const)(
     "moves an existing PR branch into a new worktree only when nothing is lost ($localBranch)",
     ({ localBranch, expectedHead, isOnPullRequestHead }) =>
@@ -4779,6 +4776,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           reference: "88",
           mode: "worktree",
         });
+        const unmountedPath = NodePath.join(yield* makeTempDir("t3code-git-manager-"), "unmounted");
+        if (localBranch === "deleted-worktree") {
+          const deleted = yield* prepare;
+          NodeFS.rmSync(deleted.worktreePath as string, { recursive: true });
+          yield* runGit(repoDir, ["worktree", "add", "-b", "unmounted", unmountedPath]);
+          NodeFS.renameSync(unmountedPath, `${unmountedPath}-away`);
+        }
         const preparing = yield* Effect.forkChild(prepare);
         if (localBranch === "checkout-race") {
           yield* Deferred.await(gate.reached);
@@ -4797,8 +4801,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           (yield* runGit(result.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
         ).toBe(head);
         expect(result).toMatchObject({ branch: "feature/pr-existing", isOnPullRequestHead });
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
         if (localBranch === "deleted-worktree") {
           NodeFS.renameSync(`${unmountedPath}-away`, unmountedPath);
           expect((yield* runGit(unmountedPath, ["branch", "--show-current"])).stdout.trim()).toBe(
@@ -4815,7 +4817,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           expect((yield* runGit(moved, ["show", ":existing.txt"])).stdout).toBe("staged");
           expect(Result.isFailure(retry)).toBe(true);
         }
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       }),
   );
 

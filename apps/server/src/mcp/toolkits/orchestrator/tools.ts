@@ -99,11 +99,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-    "Start one child agent with `task` (root human history attached for reference; `includeRootContext:false` omits). Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
-=======
-    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Another project: `target.projectId` (`t3_project_list`). Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+    "Start one child agent with `task` (root human history attached for reference; `includeRootContext:false` omits). Separate checkout or PR per child: `isolation:'worktree'`. Another project: `target.projectId` (`t3_project_list`). Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,

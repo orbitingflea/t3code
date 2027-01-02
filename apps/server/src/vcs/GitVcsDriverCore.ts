@@ -8326,6 +8326,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           !pathsToAdd.some((relativePath) => relativePath.endsWith("/")) &&
           (yield* Cache.get(indexWithoutGitlinks, {
             root: cwd,
+            index: indexPath,
             stamp: indexStamp,
             modesOnly: yield* gitAtLeast(cwd, 38),
           }).pipe(Effect.orElseSucceed(() => false)))
@@ -10106,10 +10107,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       env?: NodeJS.ProcessEnv,
       probeEol = true,
     ) {
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
-      const result = yield* executeGitWithStableDiagnostics(
-=======
       const args = [
         // The rewrite that reveals stale entries, which a user can turn off for their own index.
         ...(env ? ["-c", "diff.autoRefreshIndex=true"] : []),
@@ -10119,8 +10116,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--numstat",
         "-z",
       ];
-      const result = yield* executeGit(
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+      const result = yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.getReviewDiffPreview.stat",
         cwd,
         [...args, ref, "--", ...pathArgs],
@@ -11858,11 +11854,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     input: VcsCreateWorktreeInput,
     options: GitVcsDriver.CreateWorktreeOptions | undefined,
     resolveCommonDir: ReturnType<typeof readGitCommonDir>,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-    skipPostCreateBackground = false,
-=======
     resumedPath?: string,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+    skipPostCreateBackground = false,
   ) {
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
@@ -12144,13 +12137,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : stockCheckout.pipe(Effect.as(null))
         ).pipe(
           Effect.tap(sparseCheckout),
-          Effect.tap(
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
-            fastCheckout
-              ? checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers)
-              : Effect.void,
-          ),
           // Before anyone is told of the folder, so that nothing else writes to it.
           Effect.tap(
             tracePath === undefined
@@ -12163,7 +12149,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
           ),
           Effect.tap(
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             onWorktreeClaimed
               ? Effect.uninterruptible(
                   onWorktreeClaimed(worktreePath).pipe(
@@ -12363,7 +12348,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const detached = { cwd, refName: commitSha, path: folder };
       // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
       const ahead = { ...options, submodules: "none" } as const;
-      yield* createWorktree(detached, ahead, readGitCommonDir(cwd), true).pipe(
+      yield* createWorktree(detached, ahead, readGitCommonDir(cwd), undefined, true).pipe(
         Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
         Effect.andThen(
           Effect.gen(function* () {

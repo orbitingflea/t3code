@@ -244,11 +244,8 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
   // A reconnect changes the route; only a new choice ends the recording.
   get.subscribe(voiceRouteAtom, () => session.controller.connectionChanged());
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   get.subscribe(voiceGrantAtom, () => {
     if (!session.getSnapshot().rawAudio) session.controller.cancel();
   });

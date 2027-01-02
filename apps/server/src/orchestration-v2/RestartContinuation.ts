@@ -10,7 +10,6 @@ import {
   idleCompactionLevelOf,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
-  isNativeMaintenanceCommand,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -23,11 +22,8 @@ import type {
 } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 import { isCompactCommand, isNativeMaintenanceCommand } from "./CommandPolicy.ts";
-=======
 import { originalTaskId } from "./captain.ts";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { isPromptCacheWarm } from "./IdleCompaction.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {

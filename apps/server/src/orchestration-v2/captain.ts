@@ -416,7 +416,7 @@ export const readRunsForCaptain = Effect.fn("Captain.readRunsForCaptain")(functi
       (run) =>
         run.status === "queued" ||
         isActiveRun(run) ||
-        delegatedTaskAwaitsWork([run], { subagents, providerThreads: [] }),
+        delegatedTaskAwaitsWork([run], { subagents, providerThreads: [], backgroundJobs: [] }),
     )
     .toSorted(
       (a, b) =>

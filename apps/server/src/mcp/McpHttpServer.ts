@@ -2299,7 +2299,6 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
   });
 });
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 const layerVoiceToolLimit = McpServer.visibility(
   Effect.succeed(({ target }: McpServer.MiddlewareOptions) =>
     Effect.map(Effect.serviceOption(McpInvocationContext.McpInvocationContext), (scope) => {
@@ -2311,7 +2310,9 @@ const layerVoiceToolLimit = McpServer.visibility(
       );
     }),
   ),
-=======
+  { global: true },
+);
+
 const isCaptain = Effect.map(
   Effect.serviceOption(McpInvocationContext.McpInvocationContext),
   Option.exists((scope) => scope.capabilities.has("captain")),
@@ -2327,7 +2328,6 @@ const layerCaptainCalls = McpServer.middleware()(
             ? Effect.fail(new McpSchema.InvalidParams({ message: CAPTAIN_TOOL_REFUSAL }))
             : effect,
         ),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   { global: true },
 );
 
@@ -2354,7 +2354,7 @@ const layerDeferredListing = McpServer.visibility(
       ) {
         return false;
       }
-      if (Option.exists(scope, ({ capabilities }) => capabilities.has("captain"))) {
+      if (scope?.capabilities.has("captain")) {
         return CAPTAIN_TOOLS.has(target);
       }
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
@@ -2383,11 +2383,8 @@ export const layerToolSearch = Layer.mergeAll(
   servedToolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   Layer.effectDiscard(registerToolCall()),
   layerDeferredListing,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   layerVoiceToolLimit,
-=======
   layerCaptainCalls,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 ).pipe(Layer.provide(layerToolExposure));
 
 /**

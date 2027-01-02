@@ -703,6 +703,7 @@ it.effect(
                 Effect.map((projection) => ({ threadId, projection, resumed: true })),
               );
             },
+            admitChild: () => Effect.undefined,
             checkWorktreeBase: () => Effect.void,
             isNonGitProject: () => Effect.succeed(false),
             childWorktreeRepositories: () => Effect.undefined,

@@ -86,7 +86,6 @@ interface CompactToolOutput {
   homeWidgetId?: string;
 }
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 const SPOKEN_INTERRUPT_REASONS: ReadonlySet<string> = new Set([
   "barge_in",
   "manual_stop",
@@ -133,12 +132,12 @@ function readSpokenMessageResult(value: unknown): SpokenCallMessageResult | unde
     cutoffCharIndex,
     ...(interruptReason === undefined ? {} : { interruptReason }),
   };
-=======
+}
+
 /** MCP servers can send empty `structuredContent` beside the real result in `content`. */
 export function nonEmptyStructuredContent(value: unknown): unknown {
   if (Array.isArray(value)) return value.length === 0 ? undefined : value;
   return Predicate.isObject(value) && Object.keys(value).length === 0 ? undefined : value;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {

@@ -483,15 +483,10 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
   return input.threads
     .filter((thread) => {
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
       if (isVoiceFastThreadId(thread.id)) return false;
-      // Publishing a waiting subagent republishes its top-level thread.
-      if (subagentUserWait(thread) !== null) return true;
-=======
       // Publishing a waiting subagent republishes its top-level thread. So does a question, which a
       // captain may have left to the user.
       if (subagentUserWait(thread) !== null || subagentQuestion(thread) !== null) return true;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       const project = projectById.get(thread.projectId);
       if (!project) {
         return false;
@@ -934,10 +929,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               held.runId !== latestRunId &&
               thread.value.latestRunQuiet === true
             ? held.state
-            : thread.value.settledOverride === "settled"
+            : thread.value.settledOverride === "settled" || thread.value.lastHiddenAt !== undefined
               ? resolveAgentAwarenessRelayPublishSnapshot({
                   environmentId,
-                  thread: Option.some({ ...thread.value, settledOverride: null }),
+                  thread: Option.some({
+                    ...thread.value,
+                    settledOverride: null,
+                    lastHiddenAt: undefined,
+                  }),
                   project,
                   pendingSubagentRequest: null,
                 }).state
@@ -974,57 +973,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           shell: describeThreadShellForAwareness(thread),
         });
       }
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      if (nowMs < deadline) {
-        return;
-      }
-      yield* Effect.logInfo("agent activity deferred publish confirmed", {
-        environmentId,
-        threadId,
-        reason: snapshot.reason,
-        statePhase: snapshot.state?.phase ?? null,
-        shell: describeThreadShellForAwareness(thread),
-      });
-      // Settled or hidden during the hold, not resumed: alert the current completion, then clear the card
-      // on a new window. Only these may hide it; queued or silent runs also project to null.
-      const unsettled =
-        snapshot.state === null &&
-        heldCompletions.has(threadId) &&
-        Option.isSome(thread) &&
-        (thread.value.settledOverride === "settled" || thread.value.lastHiddenAt !== undefined)
-          ? resolveAgentAwarenessRelayPublishSnapshot({
-              environmentId,
-              thread: Option.some({
-                ...thread.value,
-                settledOverride: null,
-                lastHiddenAt: undefined,
-              }),
-              project,
-              pendingSubagentRequest: null,
-            })
-          : null;
-      if (unsettled?.state?.phase === "completed") {
-        const completion = unsettled.state;
-        yield* setPendingRemoval(threadId, true);
-        yield* publishState({
-          projectId: unsettled.projectId,
-          state: completion,
-          reason: unsettled.reason,
-        }).pipe(withRelayClientTracing);
-        heldCompletions.delete(threadId);
-        heartbeatDueByWorkingThread.delete(threadId);
-        publishedWaitsByThread.delete(threadId);
-        publishConfirmDeadlines.set(threadId, nowMs + 5_000);
-        yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-          new Map(publishedStates).set(
-            threadId,
-            agentAwarenessPublishIdentity(completion, null, threadShell?.latestRunId),
-          ),
-        );
-        yield* schedulePublishConfirm(threadId);
-        return;
-=======
-
       if (completion !== null && held !== undefined && Option.isSome(thread)) {
         const wait = yield* phoneAlertWait(thread.value, held, nowMs);
         if (wait === "read") {
@@ -1068,7 +1016,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           return;
         }
         snapshot = { ...snapshot, state: alert };
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       }
     } else {
       endConfirmation();

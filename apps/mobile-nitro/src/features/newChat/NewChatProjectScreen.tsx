@@ -26,22 +26,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 import { type NewChatDraft, newChatDraftAtom, retargetNewChatDraft } from "../../state/newChat.ts";
 import {
   readNewThreadProject,
   scratchEnvironmentSnapshotAtom,
   selectNitroScratchCandidates,
 } from "../../state/newThreadProject.ts";
-=======
-import {
-  type NewChatDraft,
-  newChatDraftAtom,
-  selectNewChatProject,
-  updateNewChat,
-} from "../../state/newChat.ts";
-import { readNewThreadProject } from "../../state/newThreadProject.ts";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -226,7 +216,6 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     retargetNewChatDraft({
       draft: props.draft,
       fromEnvironmentId: environmentId,
@@ -234,9 +223,6 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       toProjectId: project.id,
       patch: { baseBranch: null, repositories: null },
     });
-=======
-    selectNewChatProject(project.environmentId, project.id);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     navigation.goBack();
   };
   const startScratch = async () => {

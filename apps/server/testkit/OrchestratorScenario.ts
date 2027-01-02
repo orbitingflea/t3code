@@ -224,7 +224,6 @@ function scenarioCommands(scenario: OrchestratorV2Scenario): ReadonlyArray<Orche
   );
 }
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 const findPendingRuntimeRequest = (projection: OrchestrationV2ThreadProjection) =>
   projection.runtimeRequests.find(
     (request) =>
@@ -235,21 +234,6 @@ const findPendingRuntimeRequest = (projection: OrchestrationV2ThreadProjection) 
           (item) => item.type === "user_input_request" && item.requestId === request.id,
         )),
   );
-=======
-const findPendingRuntimeRequest = (projection: OrchestrationV2ThreadProjection) => {
-  const pending = projection.runtimeRequests.find((request) => request.status === "pending");
-  // Providers can publish the request before its questions. Filtering shared fixture
-  // answers by question id is only possible after the corresponding item commits.
-  if (
-    pending?.kind === "user_input" &&
-    !projection.turnItems.some(
-      (item) => item.type === "user_input_request" && item.requestId === pending.id,
-    )
-  )
-    return undefined;
-  return pending;
-};
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
 // A run completes before its turn-end checkpoint capture; the scenario settles after both.
 const hasActiveRun = (projection: OrchestrationV2ThreadProjection) =>

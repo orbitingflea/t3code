@@ -96,12 +96,9 @@ export type T3McpToolSummaryAction =
   | "html-preview"
   | "html-render"
   | "send-to-user"
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   | "voice-speak"
   | "dashboard"
-=======
   | "status-update"
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   | "feedback"
   | "tool-search";
 
@@ -506,16 +503,13 @@ const T3_MCP_TOOL_DEFINITIONS = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   voice_speak: tool(["Speak", "Speaking", "Spoke", "aloud"], "voice-speak"),
   voice_release_draft: tool(["Deliver", "Delivering", "Delivered", "a voice draft"], "voice-speak"),
   voice_share_notes: tool(["Share", "Sharing", "Shared", "voice notes"], "voice-speak"),
   dashboard_get: tool(["Read", "Reading", "Read", "the Dashboard"], "dashboard"),
   dashboard_set: tool(["Update", "Updating", "Updated", "the Dashboard"], "dashboard"),
-=======
   message_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   user_status_update: tool(["Update", "Updating", "Updated", "its status"], "status-update"),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
 } satisfies Record<string, T3McpToolDefinition>;

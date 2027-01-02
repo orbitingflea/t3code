@@ -1,13 +1,10 @@
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 import {
   AUTO_HIDE_COPY,
   PHONE_HIDE_COPY,
   SIDEBAR_HIDDEN_COPY,
 } from "@t3tools/client-runtime/fork/copy";
-=======
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";

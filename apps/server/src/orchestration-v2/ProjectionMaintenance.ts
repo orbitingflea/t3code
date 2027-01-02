@@ -820,28 +820,6 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           `);
         }
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-        yield* drain(sql`
-          DELETE FROM orchestration_events
-          WHERE sequence IN (
-            SELECT sequence FROM orchestration_events
-              INDEXED BY idx_orchestration_events_agent_stream_sequence
-            WHERE application_event_version = 2
-              AND aggregate_kind = 'thread'
-              AND stream_id = ${threadId}
-              AND event_type NOT IN ('thread.created', 'thread.deleted')
-              AND NOT (
-                event_type = 'run.updated' AND ${isRunning}
-              )
-              AND sequence NOT IN ${transcriptHead.heldSequences(threadId)}
-            -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
-            ORDER BY sequence DESC
-            LIMIT ${PURGE_BATCH_SIZE}
-          )
-            AND ${stillDeleted}
-          RETURNING 1 AS purged
-        `);
-=======
         const referenced = new Set<number>();
         for (let cursor = Number.MAX_SAFE_INTEGER; ;) {
           const page = yield* sql.withTransaction(
@@ -857,12 +835,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                     event_type = 'run.updated' AND ${isRunning}
                   )
                   AND sequence < ${cursor}
-                  AND sequence < (
-                    SELECT MAX(sequence) FROM orchestration_events
-                    WHERE application_event_version = 2
-                      AND aggregate_kind = 'thread'
-                      AND stream_id = ${threadId}
-                  )
+                  AND sequence NOT IN ${transcriptHead.heldSequences(threadId)}
                   AND ${stillDeleted}
                 ORDER BY sequence DESC
                 LIMIT ${PURGE_BATCH_SIZE}
@@ -877,7 +850,6 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           if (page.sequences.length < PURGE_BATCH_SIZE) break;
           cursor = page.sequences.at(-1) ?? 0;
         }
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         // Settled requests can hold answers, feedback, and titles. A failed one stays as the
         // marker that keeps a deleted thread's worktree, so only its text goes.
         yield* sql`

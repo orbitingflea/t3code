@@ -6173,53 +6173,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       Duration.zero,
     ).pipe(Effect.forkScoped);
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
-    yield* Effect.gen(function* () {
-      for (const [id, shell] of shells) {
-        if (shell.running && shell.unconfirmed === true)
-          yield* confirmShell(id, shell).pipe(Effect.ignoreCause({ log: true }));
-      }
-      const snapshots = yield* lock.withPermit(
-        Effect.sync(() =>
-          [...shells]
-            .filter(([, shell]) => shell.running && shell.unplaced !== true)
-            .map(([id, shell]) => ({
-              id,
-              shell,
-              cursor: shell.cursor,
-              output: shell.output,
-            })),
-        ),
-      );
-      yield* Effect.forEach(
-        snapshots,
-        (snapshot) =>
-          fetchShellOutput(snapshot.id, snapshot).pipe(
-            Effect.flatMap((next) =>
-              lock.withPermit(
-                Effect.gen(function* () {
-                  const shell = shells.get(snapshot.id);
-                  // An exit, Stop, or recovery may have consumed this cursor while the request was in flight.
-                  if (
-                    shell !== snapshot.shell ||
-                    !shell.running ||
-                    shell.cursor !== snapshot.cursor
-                  )
-                    return;
-                  const delta = commitShellOutput(shell, next);
-                  if (needsOutputRow(shell)) yield* emitShell(snapshot.id, "running");
-                  yield* emitShellOutputDelta(snapshot.id, delta, snapshot.cursor === 0);
-                }),
-              ),
-            ),
-            Effect.ignoreCause({ log: true }),
-          ),
-        { concurrency: 4, discard: true },
-      );
-    }).pipe(Effect.repeat(Schedule.spaced("2 seconds")), Effect.forkScoped);
-
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     // External servers outlive T3; stop their turns before losing observation.
     if (connection.external) {
       yield* Effect.addFinalizer(() =>

@@ -1145,6 +1145,7 @@ export const OrchestrationV2Run = Schema.Struct({
   deliverNow: Schema.optional(Schema.Literal(true)),
   /** The sender explicitly asked to steer, so deferred delivery may interrupt and restart a turn. */
   explicitSteer: Schema.optional(Schema.Literal(true)),
+  steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -4854,9 +4855,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   OrchestrationV2SecretDeliveryRecordCommand,
-=======
   /** A captain's question for its user, who answers with a message while its agent goes on. */
   Schema.Struct({
     type: Schema.Literal("captain_question.record"),
@@ -4874,7 +4873,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     runId: RunId,
     status: Schema.NullOr(TrimmedNonEmptyString),
   }),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({
     type: Schema.Literal("feedback_request.record"),

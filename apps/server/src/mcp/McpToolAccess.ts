@@ -492,12 +492,9 @@ const THREAD_ONLY = new Set<unknown>([
   legacyBackgroundStartOnly,
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   nonSubagentThreadsOnly,
   treeChatThreadsOnly,
-=======
   McpInvocationContext.captainsOnly,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 ]);
 
 /**

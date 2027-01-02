@@ -29,11 +29,8 @@ export function VoiceInputErrorPill(props: {
   error: string | null;
   errorAction: "retry" | "settings" | null;
   errorCode?: VoiceInputErrorCode | undefined;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   retainsRecording?: boolean | undefined;
-=======
   hasRetainedRetry?: boolean | undefined;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   disabled?: boolean;
   cancelShortcutLabel?: string | null;
   size?: "default" | "compact" | undefined;
@@ -51,11 +48,7 @@ export function VoiceInputErrorPill(props: {
   const retryText = gt({ context: "verb, retries transcription" })`Retry`;
   const action = openSettings
     ? { label: gt`Open voice settings`, text: gt`Settings` }
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-    : retries
-=======
-    : props.hasRetainedRetry
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+    : retries || props.hasRetainedRetry
       ? {
           label: props.errorCode === "transcription-failed" ? gt`Retry transcription` : retryText,
           text: retryText,

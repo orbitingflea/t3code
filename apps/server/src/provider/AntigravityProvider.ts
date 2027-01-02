@@ -542,34 +542,26 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     const local = !options.shouldProbeUsage || (yield* options.shouldProbeUsage);
-    yield* SubscriptionRef.update(metadata, (state) => ({
-      ...state,
-      draft: {
-        ...state.draft,
-        // Always allocate a fresh auth object so in-flight email reads detect this revocation.
-        auth:
-          state.draft.auth.status === "unauthenticated"
-            ? { ...state.draft.auth }
-            : { ...state.draft.auth, email: undefined },
-        usageLimits: local ? denied : undefined,
-      },
-    }));
-    yield* (yield* Deferred.await(applyUsageLimits))(
-      local
-        ? { ...denied, clearEmail: true }
-        : { checkedAt, windows: [], clear: true, clearEmail: true },
-    );
-=======
     const changed = yield* SubscriptionRef.modify(metadata, (state) => {
-      if (state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
-      // The address is read with usage access, so it goes with it.
-      const { email: _email, ...auth } = state.draft.auth;
-      return [true, { ...state, draft: { ...state.draft, auth, usageLimits: denied } }] as const;
+      if (local && state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
+      // Always allocate a fresh auth object so in-flight email reads detect this revocation.
+      const auth =
+        state.draft.auth.status === "unauthenticated"
+          ? { ...state.draft.auth }
+          : { ...state.draft.auth, email: undefined };
+      return [
+        true,
+        { ...state, draft: { ...state.draft, auth, usageLimits: local ? denied : undefined } },
+      ] as const;
     });
-    if (changed) yield* (yield* Deferred.await(managedProvider)).applyUsageLimits(denied);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+    if (changed) {
+      yield* (yield* Deferred.await(managedProvider)).applyUsageLimits(
+        local
+          ? { ...denied, clearEmail: true }
+          : { checkedAt, windows: [], clear: true, clearEmail: true },
+      );
+    }
   });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
@@ -999,11 +991,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   return {
     snapshot: {
       ...managed,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      getSnapshot,
-      refresh: Effect.flatMap(managed.refresh, reconcileUsageAccess),
-      streamChanges: Stream.mapEffect(managed.streamChanges, reconcileUsageAccess),
-=======
       // The registry applies snapshots by arrival. A reading returned before the stream publishes
       // it would be replaced by the older one on the next session update.
       getSnapshot: Effect.zipWith(getSnapshot, managed.getSnapshot, (current, published) =>
@@ -1013,7 +1000,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           ? { ...current, usageLimits: published.usageLimits }
           : current,
       ),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+      refresh: Effect.flatMap(managed.refresh, reconcileUsageAccess),
+      streamChanges: Stream.mapEffect(managed.streamChanges, reconcileUsageAccess),
       // A revoked grant clears limits without a health check, which can hang. Each read launches
       // agy, so only a user's refresh skips the interval, and it joins a read already running.
       refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({
@@ -1042,9 +1030,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.andThen(
         DateTime.now.pipe(
           Effect.flatMap((now) =>
-            Deferred.await(applyUsageLimits).pipe(
-              Effect.flatMap((apply) =>
-                apply({ checkedAt: DateTime.formatIso(now), windows: [], clear: true }),
+            Deferred.await(managedProvider).pipe(
+              Effect.flatMap((managed) =>
+                managed.applyUsageLimits({
+                  checkedAt: DateTime.formatIso(now),
+                  windows: [],
+                  clear: true,
+                }),
               ),
             ),
           ),

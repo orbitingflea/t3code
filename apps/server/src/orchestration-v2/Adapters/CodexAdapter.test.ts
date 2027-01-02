@@ -1298,7 +1298,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   it.effect("keeps disabled MCP servers off when shell switching cannot read config", () =>
     Effect.gen(function* () {
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
       const scenario = "codex-bash-config-error";
       let failRead = false;
       const { controller, thread } = yield* openCodexHarness({
@@ -1307,7 +1306,65 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           onRequest: (method, _params, _ctrl, fallback) =>
             failRead && method === "config/read"
               ? Effect.fail(new CodexError.CodexAppServerProcessExitedError({ code: 17, pid: 52 }))
-=======
+              : fallback(),
+        },
+      });
+      yield* offerT3Bash(scenario);
+      failRead = true;
+      const before = controller.requests().length;
+      const result = yield* Effect.exit(thread.startTurn("reload"));
+      assert.isTrue(Exit.isFailure(result));
+      assert.isFalse(
+        controller
+          .requests()
+          .slice(before)
+          .some(
+            ({ method }) =>
+              method === "thread/unsubscribe" ||
+              method === "thread/resume" ||
+              method === "turn/start",
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { name: "composer", options: { creationSource: "web" }, expected: "user" },
+    {
+      name: "a task created by the user",
+      options: { scheduledTaskId: ScheduledTaskId.make("scheduled-test") },
+      expected: "automation",
+    },
+    {
+      name: "a task created through MCP",
+      options: {
+        createdBy: "agent",
+        creationSource: "mcp",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-mcp-test"),
+      },
+      expected: "automation",
+    },
+    {
+      name: "a message from an MCP tool",
+      options: { createdBy: "agent", creationSource: "mcp" },
+      expected: "agent",
+    },
+    {
+      name: "a message from another thread",
+      options: {
+        createdBy: "agent",
+        creationSource: "server",
+        senderThreadId: ThreadId.make("sender"),
+      },
+      expected: "agent",
+    },
+    {
+      name: "provider continuation",
+      options: { createdBy: "agent", creationSource: "provider" },
+      expected: undefined,
+    },
+  ] as const)("reports the Codex turn trigger for $name", ({ options, expected }) =>
+    Effect.gen(function* () {
       const { thread, controller } = yield* openCodexHarness();
       const turn = yield* thread.startTurn("Hello", options);
       yield* turn.awaitTerminal();
@@ -1563,26 +1620,33 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                     }),
                   ),
                 })
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               : fallback(),
         },
       });
-      yield* offerT3Bash(scenario);
-      failRead = true;
-      const before = controller.requests().length;
-      const result = yield* Effect.exit(thread.startTurn("reload"));
-      assert.isTrue(Exit.isFailure(result));
-      assert.isFalse(
-        controller
-          .requests()
-          .slice(before)
-          .some(
-            ({ method }) =>
-              method === "thread/unsubscribe" ||
-              method === "thread/resume" ||
-              method === "turn/start",
-          ),
-      );
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      const steered = yield* turn.steer("then run $zebra-probe").pipe(Effect.result);
+      const needsOwnTurn = (text: string) =>
+        adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
+      assert.isTrue(yield* needsOwnTurn("then run $zebra-probe"));
+      assert.isFalse(yield* needsOwnTurn("then check $HOME/cache"));
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+
+      // Either the skill is bound to the steer, or the steer is declined and runs as its own turn.
+      const steers = controller.requests().filter((request) => request.method === "turn/steer");
+      if (steered._tag === "Failure") {
+        assert.equal(steered.failure._tag, "ProviderAdapterSteerDeclinedError");
+        assert.lengthOf(steers, 0);
+      } else {
+        const params = steers[0]?.params as
+          | { readonly input: ReadonlyArray<{ readonly type: string }> }
+          | undefined;
+        assert.isTrue(
+          params?.input.some((item) => item.type === "skill"),
+          "the steer carried the skill mention as plain text",
+        );
+      }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -3096,8 +3160,6 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
   it.effect("keeps a compaction Codex starts after Stop from ending the next message", () =>
     Effect.gen(function* () {
       const asked = yield* Deferred.make<void>();
@@ -3393,7 +3455,6 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   // regression: #55308 a hook warning's terminal colour codes reached the work row label verbatim
   it.effect("strips terminal escapes from a completed hook's warning", () =>
     Effect.gen(function* () {

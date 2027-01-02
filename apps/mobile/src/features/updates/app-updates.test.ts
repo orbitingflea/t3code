@@ -32,10 +32,10 @@ vi.mock("../voice-input/voiceDestination", async () => {
   return {
     cloudVoiceKeysAtom: vi.fn(),
     disconnectedVoiceDestinationAtom: Atom.make(null),
-    voiceGrantAtom: Atom.make(null),
+    voiceGrantAtom: Atom.make({ destination: { kind: "server-model" } }),
     voiceSpeechStatusAtom: vi.fn(),
     voiceRouteAtom: Atom.make({
-      transcriber: {
+      transcriber: () => ({
         prepare: async () => ({
           locale: "en-US",
           transcribe: () => {
@@ -44,7 +44,7 @@ vi.mock("../voice-input/voiceDestination", async () => {
             return transcription.promise;
           },
         }),
-      },
+      }),
     }),
   };
 });

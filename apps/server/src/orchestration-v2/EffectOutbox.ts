@@ -562,14 +562,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 AND active.effect_type != 'thread-title.generate'
               )
             )
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-            -- A conversation-only rewind touches no files, and a capture that finishes after it
-            -- finds its run rolled back and discards its written refs.
-=======
             -- Switching providers and stopping before the new turn starts can leave a detach
             -- and a child stop ahead of a conversation-only rewind. None needs the snapshot.
             -- Keep them ordered with each other and leave account handoffs in sequence.
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             AND NOT (
               active.effect_type = 'checkpoint.capture'
               AND (

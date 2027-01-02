@@ -3335,20 +3335,15 @@ export function makeClaudeQueryOptions(input: {
   if (requestThinkingSummaries && extraArgs["thinking-display"] === undefined) {
     extraArgs["thinking-display"] = "summarized";
   }
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   const pluginRoot = input.environment?.T3CODE_CLAUDE_PLUGIN_ROOT?.trim();
-  const pluginDirectories = [
-    ...(input.settings === undefined
-      ? []
-      : claudeLaunchArgPluginDirectories(input.settings.launchArgs)),
-    ...(pluginRoot ? [pluginRoot] : []),
-  ];
-=======
-  const pluginDirectories =
-    input.settings === undefined || input.captain
-      ? []
-      : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+  const pluginDirectories = input.captain
+    ? []
+    : [
+        ...(input.settings === undefined
+          ? []
+          : claudeLaunchArgPluginDirectories(input.settings.launchArgs)),
+        ...(pluginRoot ? [pluginRoot] : []),
+      ];
   // A bare --plugin-dir still reaches Claude, which reports the missing path.
   if (launchArgPluginDir === null) extraArgs["plugin-dir"] = null;
   // Launch arguments would give a captain back what it goes without.
@@ -3618,14 +3613,11 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__html_preview",
   "mcp__t3-code__html_render",
   "mcp__t3-code__send_to_user",
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   ...SPOKEN_CALL_DIRECT_TOOLS.map((name) => `mcp__t3-code__${name}`),
   "mcp__t3-code__voice_share_notes",
   ...CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS,
-=======
   "mcp__t3-code__message_user",
   "mcp__t3-code__user_status_update",
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   "mcp__t3-code__t3_submit_output",
 ];
 
@@ -12924,22 +12916,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
           }
           if (
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-            dropped.appContextOffered !== undefined &&
-            context.appContextOffered === dropped.appContextOffered
-          ) {
-            context.appContextOffered = dropped.appContextBefore;
-          }
-          if (dropped.pdfReservation.delivered && !dropped.pdfReservation.refunded) {
-            dropped.pdfReservation.refund();
-            yield* persistAttachmentBudget(context.nativeThreadId);
-          }
-          const held =
-            context.pendingSteers.size === 0
-              ? ClaudeSteer.takeHeldResult(context, isClaudeActiveSteeringAbortResult)
-              : undefined;
-          if (held !== undefined) {
-=======
             lifecycle === null ||
             !context.pendingSteers.has(lifecycle.uuid) ||
             (lifecycle.state !== "cancelled" &&
@@ -12951,8 +12927,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           )
             return;
           yield* dropUnreadSteer(context, lifecycle.uuid);
-          if (context.pendingSteers.size === 0 && context.heldResult !== undefined) {
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+          const held =
+            context.pendingSteers.size === 0
+              ? ClaudeSteer.takeHeldResult(context, isClaudeActiveSteeringAbortResult)
+              : undefined;
+          if (held !== undefined) {
             yield* finalizeActiveTurn({
               context,
               ...held,
@@ -12986,10 +12965,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
               : requested;
           input.context.steersClosed = true;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
           // A turn stopped while it waits for a steer still used what its held result reports.
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           if (input.result === undefined) absorbHeldResult(input.context);
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
@@ -17834,24 +17810,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-          const shellPolicy: ClaudeShellPolicy = !usesBash(mcpSession, turnInput.runtimePolicy)
-            ? "unchanged"
-            : queryPolicy.permissionMode === "bypassPermissions"
-              ? "t3"
-              : "native";
-          const mcpOverrides = {
-            shellPolicy,
-            ...claudeMcpQueryOverrides({
-              mcpSession,
-              readOnlySandbox:
-                sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
-              ...(queryPolicy.allowedTools === undefined
-                ? {}
-                : { allowedTools: queryPolicy.allowedTools }),
-            }),
-          };
-=======
           const onPreToolUse: HookCallback = (hookInput) =>
             runPromise(
               Effect.gen(function* () {
@@ -17876,15 +17834,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 };
               }),
             );
-          const mcpOverrides = claudeMcpQueryOverrides({
-            mcpSession,
-            readOnlySandbox:
-              sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
-            ...(queryPolicy.allowedTools === undefined
-              ? {}
-              : { allowedTools: queryPolicy.allowedTools }),
-          });
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+          const shellPolicy: ClaudeShellPolicy = !usesBash(mcpSession, turnInput.runtimePolicy)
+            ? "unchanged"
+            : queryPolicy.permissionMode === "bypassPermissions"
+              ? "t3"
+              : "native";
+          const mcpOverrides = {
+            shellPolicy,
+            ...claudeMcpQueryOverrides({
+              mcpSession,
+              readOnlySandbox:
+                sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
+              ...(queryPolicy.allowedTools === undefined
+                ? {}
+                : { allowedTools: queryPolicy.allowedTools }),
+            }),
+          };
           const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(
             turnInput.runtimePolicy,
           );

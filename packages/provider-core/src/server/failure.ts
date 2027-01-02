@@ -195,11 +195,8 @@ function curatedCauseMessages(cause: unknown): {
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
         case "T3BashUnavailableError":
-=======
         case "CodexStoppedCompactionError":
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         case "ProviderSetupError":
         case "ProviderAdapterThreadInUseError":
         case "ProviderCompactionUnsupportedError":

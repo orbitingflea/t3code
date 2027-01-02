@@ -642,7 +642,9 @@ it("keeps a model test recording when the environment disconnects and reconnects
       },
       prewarm: () => {},
       bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
+      bindError: () => null,
       cancel: () => {},
+      abandon: () => {},
       skipPostProcessing: () => {},
     };
   });

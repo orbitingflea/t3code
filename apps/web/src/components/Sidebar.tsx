@@ -2196,17 +2196,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (projectFolders !== null && dragState?.activeSection !== "pinned") ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   const showsHiddenDrag = isBoringHiddenDrag(projectFolders !== null, dragState);
-  // Over a folder that takes the thread, the lifted row goes home so it does not cover the folder.
-  // The section labels stay, or the folder would move away from the pointer.
-  const rowsAtRest = (isContextDrag && !showsHiddenDrag) || dragState?.overFolder === true;
-=======
   // Over a folder or a captain that takes the thread, the lifted row goes home so it does not cover
   // it. The section labels stay, or the target would move away from the pointer.
   const rowsAtRest =
-    isContextDrag || dragState?.overFolder === true || dragState?.overCaptain === true;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+    (isContextDrag && !showsHiddenDrag) ||
+    dragState?.overFolder === true ||
+    dragState?.overCaptain === true;
   const dragTargetSection = rowsAtRest ? null : (dragState?.targetSection ?? null);
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
@@ -2361,22 +2357,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scroll.outside = true;
     if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-  const hiddenDrag = useBoringHiddenDrag({
-    boring: projectFolders !== null,
-    listRef: threadListRef,
-    draggedKeyRef: contextDragKeyRef,
-    threadByKey,
-    sectionByThreadKey,
-    setDragState,
-  });
-  const moveThreadContextDrag = (point: { x: number; y: number }) => {
-    // Search results cannot reorder, so their context preview starts inside the list.
-    const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
-    const folderMove = contextDrag ? null : hiddenDrag.move(point, resolveFolderMove(point));
-    const overFolder = folderMove?.row != null;
-    const scroll = dragScrollRef.current;
-=======
   // Names the grabbed row, or the first of `moving` when that row itself stays.
   const contextDragTitle = (moving?: ReadonlyArray<EnvironmentThreadShell>) => {
     const dragKey = contextDragKeyRef.current ?? "";
@@ -2398,15 +2378,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scroll.outside = false;
     scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
   };
+  const hiddenDrag = useBoringHiddenDrag({
+    boring: projectFolders !== null,
+    listRef: threadListRef,
+    draggedKeyRef: contextDragKeyRef,
+    threadByKey,
+    sectionByThreadKey,
+    setDragState,
+  });
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
     if (!contextDrag) returnDragToList();
     const captainMove = contextDrag ? null : resolveCaptainMove(point);
     const overCaptain = captainMove !== null;
-    const folderMove = contextDrag || overCaptain ? null : resolveFolderMove(point);
-    const overFolder = folderMove !== null;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+    const folderMove =
+      contextDrag || overCaptain ? null : hiddenDrag.move(point, resolveFolderMove(point));
+    const overFolder = folderMove?.row != null;
     const updateDragState = () =>
       setDragState((current) =>
         current === null ||

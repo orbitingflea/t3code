@@ -341,13 +341,8 @@ export function ComposerDictationButton(props: {
             ? gt`Stop voice input`
             : openSettings
               ? gt`Open microphone settings`
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-              : retriesRecording
-                ? gt`Retry`
-=======
-              : props.state.hasRetainedRetry
+              : retriesRecording || props.state.hasRetainedRetry
                 ? gt`Retry dictation`
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                 : props.rawAudio
                   ? gt`Raw audio`
                   : gt`Start dictation`

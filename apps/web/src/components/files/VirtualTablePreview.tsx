@@ -11,14 +11,10 @@ import {
   createPersistedPositionMemory,
   previewPositionPersistence,
 } from "~/fork/previewPositionStorage";
-import { PreviewPositionKey } from "./previewPosition";
+import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-const savedRowPositions = createPersistedPositionMemory<{
-=======
 const savedColumnPositions = createPositionMemory<number>();
-const savedRowPositions = createPositionMemory<{
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+const savedRowPositions = createPersistedPositionMemory<{
   position: number | "end";
   revealKey: string | null;
 }>(previewPositionPersistence.table);

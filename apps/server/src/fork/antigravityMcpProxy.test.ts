@@ -58,6 +58,7 @@ import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
+import { CaptainClaims } from "../peer/CaptainClaims.ts";
 import { RemoteDelegation } from "../peer/RemoteDelegation.ts";
 import { PreviewManager } from "../preview/Manager.ts";
 import { PreviewBrowser } from "../preview/PreviewBrowser.ts";
@@ -159,6 +160,7 @@ it.effect(
                 }),
               ),
               Layer.mock(AnalyticsService)({}),
+              Layer.mock(CaptainClaims)({}),
               Layer.mock(AssetSigner)({}),
               Layer.mock(BackgroundJobService)({}),
               Layer.mock(DeviceService)({}),

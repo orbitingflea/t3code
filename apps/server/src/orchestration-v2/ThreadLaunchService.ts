@@ -171,16 +171,12 @@ type PreparationInput = Pick<
   | "linkOrigin"
   | "projectCheckStartedAt"
 > & {
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   readonly reusedWorktree?: {
     readonly baseRef: string;
     readonly renameTemporaryBranch?: boolean;
   };
-=======
-  readonly reusedWorktree?: { readonly baseRef: string };
   /** This launch just made the thread's Scratch folder, so it holds no repository yet. */
   readonly newScratchFolder?: boolean;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
 };

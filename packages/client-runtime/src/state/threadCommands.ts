@@ -362,13 +362,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     linkIssue: threadCommand("link-issue", linkThreadIssue),
     unlinkIssue: threadCommand("unlink-issue", unlinkThreadIssue),
     setGroup: threadCommand("set-group", setThreadGroup),
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     hide: threadCommand("hide", hideThread),
     unhide: threadCommand("unhide", unhideThread),
-=======
     setCaptain: threadCommand("set-captain", setThreadCaptain),
     assignCaptain: threadCommand("assign-captain", assignThreadCaptain),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),

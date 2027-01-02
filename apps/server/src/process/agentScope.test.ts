@@ -134,17 +134,13 @@ const withFakeSystemd = <A, E>(
           }
           if (verb === "reset-failed" && manager === "--user") units.delete(unit);
           if (verb !== "show") return output("");
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
           if (failSharedSliceShow && unit === "app-t3code-agents.slice") return output("", 1);
-          const state = units.get(unit);
-=======
           const state =
             manager === "--user"
               ? units.get(unit)
               : manager === "--system"
                 ? systemUnits.get(unit)
                 : undefined;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           return output(
             state === undefined
               ? "LoadState=not-found\nActiveState=inactive\nResult=success\n"

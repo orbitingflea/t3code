@@ -419,20 +419,11 @@ function FormField(props: {
         multiline={props.multiline === true}
         verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-        onBeforeTextChange={(edit) =>
-          props.disabled === true
-            ? edit.text
-            : props.verbatim === true
-              ? plainTypedText(edit.text, edit.proposedText)
-              : edit.proposedText
-        }
-=======
         onBeforeTextChange={({ text, proposedText }) => {
           if (props.disabled === true) return text;
-          return props.resolveEdit?.(text, proposedText) ?? proposedText;
+          const edited = props.resolveEdit?.(text, proposedText) ?? proposedText;
+          return props.verbatim === true ? plainTypedText(text, edited) : edited;
         }}
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
       />
     </View>

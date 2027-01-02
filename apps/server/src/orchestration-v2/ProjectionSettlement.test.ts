@@ -985,7 +985,6 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
   }).pipe(Effect.provide(layerSql)),
 );
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 it.effect(
   "settle script skips writing on reopen, clears held state on unsettle, and runs when parent is deleted",
   () =>
@@ -1470,7 +1469,8 @@ it.effect(
         yield* Deferred.await(raceRetriedRun);
       }).pipe(Effect.provide(dependencies), Effect.scoped);
     }),
-=======
+);
+
 it.effect("auto-settle keeps a watched pull request and its held wake", () =>
   Effect.gen(function* () {
     // Set before the layer builds, or its periodic work replays every tick up to now.
@@ -1533,5 +1533,4 @@ it.effect("auto-settle keeps a watched pull request and its held wake", () =>
       assert.equal(projection.runs.find((run) => run.id === wakeRunId)?.status, "queued");
     }).pipe(Effect.provide(makeMcpTestBaseLayer()));
   }),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 );

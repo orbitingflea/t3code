@@ -11,12 +11,9 @@ import {
   setupProjectScript,
 } from "@t3tools/shared/projectScripts";
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-import * as Cause from "effect/Cause";
-=======
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of one short script.
 import * as NodeCrypto from "node:crypto";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -726,14 +723,11 @@ export const make = Effect.gen(function* () {
             threadId: input.threadId,
             terminalId,
             ...(shellPid === null ? {} : { expectedPid: shellPid }),
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
           };
           const writeInput = {
             ...target,
             // A live line editor takes the whole line as one paste, so line-editor plugins
             // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             data:
               shell === "ready" && completionShell === "posix"
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
@@ -819,35 +813,15 @@ export const make = Effect.gen(function* () {
         ),
       ),
       Effect.tap(({ exitCode, skipped }) => {
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-        if (skipped) return Effect.void;
-        const outcome =
-          exitCode === 0 ? "exited-zero" : exitCode === null ? "shell-exited" : "exited-nonzero";
-        return applyShellDisposition(decideShellDisposition(trigger, outcome));
-=======
         const refusedSettle = trigger === "settle" && skipped === true;
-        if ((exitCode !== 0 && !refusedSettle) || shellPid === null) return Effect.void;
-        // Nothing closes a settle shell later, so a prompt hook still running (a git prompt)
-        // must not fail an idle check and leave it holding the settled worktree.
-        if (trigger === "settle") {
-          return terminalManager
-            .close({ threadId: input.threadId, terminalId, expectedPid: shellPid })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("failed to close settle script terminal", {
-                  ...errorContext,
-                  terminalId,
-                  error: error.message,
-                }),
-              ),
-            );
-        }
-        return terminalManager.closeIdle({
-          threadId: input.threadId,
-          terminalId,
-          expectedPid: shellPid,
-        });
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+        if (skipped && !refusedSettle) return Effect.void;
+        const outcome =
+          exitCode === 0 || refusedSettle
+            ? "exited-zero"
+            : exitCode === null
+              ? "shell-exited"
+              : "exited-nonzero";
+        return applyShellDisposition(decideShellDisposition(trigger, outcome));
       }),
     );
 

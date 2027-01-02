@@ -63,21 +63,14 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
   }, [draft.ownerKey, isFocused]);
 
   const isOwner = global.ownerKey === draft.ownerKey;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   const { state, rawAudio } = resolveVoiceStartMode(global, {
     ownerKey: draft.ownerKey,
     acceptsRawAudio: draft.recordingHandler !== null,
   });
-  const isAvailable = global.isBusy
-    ? isOwner
-    : global.isAvailable || disconnectedDestination !== null || rawAudio;
-=======
-  const state = isOwner ? global.state : IDLE_STATE;
-  const recordsRawAudio = !!draft.recordingHandler && !retriesKeptDictation(global, draft.ownerKey);
+  const recordsRawAudio = rawAudio && !retriesKeptDictation(global, draft.ownerKey);
   const isAvailable = global.isBusy
     ? isOwner
     : global.isAvailable || disconnectedDestination !== null || recordsRawAudio;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useEffect(() => {
@@ -100,17 +93,13 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
       const { rawAudio } = resolveVoiceStartMode(snapshot, {
         ownerKey: captured.ownerKey,
         acceptsRawAudio: captured.recordingHandler !== null,
       });
-      if (!rawAudio && disconnectedDestination !== null) {
-=======
       // A kept recording is retried; choosing another place, as the alert suggests, would discard it.
       const retries = retriesKeptDictation(snapshot, captured.ownerKey);
-      if (!captured.recordingHandler && disconnectedDestination !== null && !retries) {
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+      if (!rawAudio && disconnectedDestination !== null && !retries) {
         // Never another machine or this device: the person chose where their audio goes.
         void showAlert(
           m(msg`${{ environment: disconnectedDestination }} is not connected.`),

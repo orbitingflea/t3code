@@ -1911,7 +1911,6 @@ const layerBase: Layer.Layer<
               cancelledEffectIds: [],
             };
           }
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
           if (storedEvents === undefined) {
             const existing = yield* sql
               .withTransaction(existingCommandResult(input.commandId))
@@ -1920,20 +1919,9 @@ const layerBase: Layer.Layer<
               receipt: existing.receipt,
               storedEvents: existing.storedEvents,
               committed: false,
-              cancelledEffectCount: 0,
+              cancelledEffectIds: [],
             };
           }
-=======
-          const existing = yield* sql
-            .withTransaction(existingCommandResult(input.commandId))
-            .pipe(NodeSqliteClient.readOnly);
-          return {
-            receipt: existing.receipt,
-            storedEvents: existing.storedEvents,
-            committed: false,
-            cancelledEffectIds: [],
-          };
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         }
       }
       const result = yield* commitThenPublish(
@@ -2477,15 +2465,11 @@ const layerBase: Layer.Layer<
     );
     yield* threadViewers.onView(coordinator.wakeWorker);
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     const service = EventSinkV2.of({
-=======
-    return EventSinkV2.of({
       flushProviderEvents: (threadIds) => coordinator.barrier(Effect.void, threadIds, "command"),
       drainProviderEvents: coordinator.drain,
       afterProviderCommit: (effect) =>
         Effect.flatMap(inProviderBatch, (batched) => (batched ? sql.afterCommit(effect) : effect)),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       consumeProviderEvents: coordinator.consume,
       commitHookSettled: onCommitted?.settled ?? Effect.void,
       withProviderBatch,

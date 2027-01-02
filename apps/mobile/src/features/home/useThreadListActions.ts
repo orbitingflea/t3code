@@ -613,14 +613,7 @@ export function useThreadListActions(): {
   const unsettleThread = async (
     thread: EnvironmentThreadShell,
     onSucceeded?: (value: unknown) => void,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   ) => (await executeAction("unsettle", thread, undefined, onSucceeded)) === true;
-  const pinThread = async (thread: EnvironmentThreadShell, restoreOrderKey?: string | null) => {
-    if (!checkThreadOperationPermission(m, thread, m(msg("Could not pin thread")))) return false;
-    if (!environmentConfigLoaded(thread.environmentId)) {
-=======
-  ) =>
-    (await executeAction("unsettle", thread, undefined, restoreUnsettledAt, onSucceeded)) === true;
   const pinThread = async (
     thread: EnvironmentThreadShell,
     restoreOrderKey?: string | null,
@@ -631,7 +624,6 @@ export function useThreadListActions(): {
       return false;
     }
     if (!(isUndo ? environmentSupportsTriage : environmentConfigLoaded)(thread.environmentId)) {
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       Dialog.alert(
         m(msg("Could not pin thread")),
         m(
@@ -1001,19 +993,8 @@ export function useThreadListActions(): {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
       }
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      if (!environmentConfigLoaded(thread.environmentId)) {
-        failures.push(PHONE_HIDE_COPY.hideUnsupported);
-=======
       if (!environmentSupportsTriage(thread.environmentId)) {
-        failures.push(
-          m(
-            msg(
-              "This environment's server does not support settling yet. Update the server to use Settle.",
-            ),
-          ),
-        );
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+        failures.push(PHONE_HIDE_COPY.hideUnsupported);
         continue;
       }
       eligible.push(thread);
@@ -1065,19 +1046,8 @@ export function useThreadListActions(): {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
       }
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      if (!environmentConfigLoaded(thread.environmentId)) {
-        failures.push(PHONE_HIDE_COPY.hideUnsupported);
-=======
       if (!environmentSupportsTriage(thread.environmentId)) {
-        failures.push(
-          m(
-            msg(
-              "This environment's server does not support settling yet. Update the server to use Settle.",
-            ),
-          ),
-        );
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+        failures.push(PHONE_HIDE_COPY.hideUnsupported);
         continue;
       }
       eligible.push(thread);

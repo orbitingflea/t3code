@@ -34,6 +34,7 @@ import {
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -983,6 +984,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterError
   >;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
+  /** Joins the write that stores the provider's turn, which then waits until the prompt is taken. */
+  readonly onPromptAccepted?: Effect.Effect<
+    void,
+    EventSink.EventSinkV2Error | IdAllocator.IdAllocatorV2Error | ProjectionStoreV2Error
+  >;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
 }
@@ -1760,6 +1766,7 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        const promptAccepted = yield* Deferred.make<boolean>();
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
@@ -2719,16 +2726,26 @@ export const layer: Layer.Layer<
           const shouldStartProviderTurn = input.shouldStartProviderTurn;
           if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
             rootTurnOwnershipChecked = true;
+            const { onPromptAccepted } = input;
+            // Some providers report the turn before a send that can still be refused.
+            if (onPromptAccepted && !(yield* Deferred.await(promptAccepted))) return;
             // Stop plans under this lock from stored turns. Storing the first turn and rechecking
             // the attempt under it means Stop either saw the turn or already settled the run. A read
             // that keeps failing fails ingestion, but only once the turn is stored: the next start
             // finds the turn by its row and waits for it to stop.
+            const storeTurn = Effect.all([
+              ingestDelivered(event, deliveredEvent),
+              shouldStartProviderTurn().pipe(Effect.retry({ times: 2 }), Effect.exit),
+            ]);
             const [stored, ownership] = yield* threadCommands.withLock(
               input.run.threadId,
-              Effect.all([
-                ingestDelivered(event, deliveredEvent),
-                shouldStartProviderTurn().pipe(Effect.retry({ times: 2 }), Effect.exit),
-              ]),
+              onPromptAccepted === undefined
+                ? storeTurn
+                : eventSink.withProviderBatch(
+                    Effect.tap(storeTurn, ([, ownership]) =>
+                      Exit.isSuccess(ownership) && ownership.value ? onPromptAccepted : Effect.void,
+                    ),
+                  ),
             );
             storedEventCount = stored;
             if (!(yield* ownership)) {
@@ -3464,8 +3481,6 @@ export const layer: Layer.Layer<
               ),
         ).pipe(Effect.ensuring(toolCallEnds.close), Effect.ignoreCause({ log: true }));
         yield* Effect.andThen(shouldStart, startTurn).pipe(
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
           Effect.onExit((exit) =>
             Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)
               ? toolCallEnds.close
@@ -3478,7 +3493,6 @@ export const layer: Layer.Layer<
               Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause),
             ),
           ),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.

@@ -630,12 +630,9 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const selectionCutter = yield* Effect.serviceOption(VoiceSelectionCutter.VoiceSelectionCutter);
-=======
     const readCaptainInstructions = yield* makeReadCaptainInstructions;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1371,50 +1368,7 @@ export const layer: Layer.Layer<
               projection.contextHandoffs,
             )
           : undefined;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      const isRewoundBoundaryHandoff =
-        firstHandoff !== undefined &&
-        (firstHandoff.delivery === undefined || firstHandoff.delivery.status === "pending") &&
-        projection.runs.some(
-          (source) => source.id === firstHandoff.targetRunId && source.status === "rolled_back",
-        );
-      const keptAcceptedAfterFirstHandoff = isRewoundBoundaryHandoff
-        ? keptAcceptedRunsAfter(firstHandoff.coveredRunOrdinals.to)
-        : [];
-      const rewoundHandoff =
-        isRewoundBoundaryHandoff && keptAcceptedAfterFirstHandoff.length === 0
-          ? firstHandoff
-          : undefined;
-      // Slash commands and provider wake-ups defer inline delivery, so keep the rewound handoff pending until a prompt consumes it.
-      const deferredRewoundHandoff =
-        isRewoundBoundaryHandoff &&
-        firstHandoff.delivery === undefined &&
-        keptAcceptedAfterFirstHandoff.every((source) =>
-          deferringMessageIds.has(source.userMessageId),
-        )
-          ? firstHandoff
-          : undefined;
       const uncovered = Recovery.uncovered(projection.contextHandoffs, run);
-      // A server stopped before the prompt went out queues the run again, and the session it had
-      // opened resumes without the unsent history. A later rewind can discard turns that history
-      // quotes, but a range from another thread (a fork source, a merge-back) numbers other runs.
-      const isUnsent = (handoff: OrchestrationV2ContextHandoff) =>
-        handoff.delivery === undefined &&
-        !(
-          handoff.fromProviderThreadIds.some((id) =>
-            projection.providerThreads.some((candidate) => candidate.id === id),
-          ) &&
-          projection.runs.some(
-            (source) =>
-              source.status === "rolled_back" &&
-              source.completedAt !== null &&
-              DateTime.isGreaterThan(source.completedAt, handoff.createdAt) &&
-              source.ordinal >= handoff.coveredRunOrdinals.from &&
-              source.ordinal <= handoff.coveredRunOrdinals.to,
-          )
-        );
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       const isOwnSummary = (handoff: OrchestrationV2ContextHandoff) =>
         handoff.strategy === "full_thread_summary" &&
         handoff.toProviderThreadId === providerThread?.id &&
@@ -2253,7 +2207,6 @@ export const layer: Layer.Layer<
       }
       const session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
       const slashCommand = isSlashCommandMessage(providerMessage);
       const deferInline = defersInlineContext(providerMessage);
       const deliversEarlierHistory =
@@ -2266,10 +2219,8 @@ export const layer: Layer.Layer<
         }
         if (earlierVoice._tag !== "ready") return;
       }
-=======
       const canRewindNatively =
         session.providerSession.capabilities.checkpointing.providerCanRollbackConversation;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
       if (
@@ -2552,10 +2503,6 @@ export const layer: Layer.Layer<
         });
         return undefined;
       });
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      let effectiveHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = handoffs;
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       let resumeFellBack = false;
       const goalDriver =
         session.driver === "codex" ||
@@ -2607,28 +2554,20 @@ export const layer: Layer.Layer<
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       // Added here, not to the stored wake: the snooze can start or end while the wake is queued.
       const wakeSource = providerMessage.notification?.source;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      const baseUserText =
-=======
       const wokenText =
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         wakeSource?.kind === "monitor" &&
         wakeSource.pullRequest !== undefined &&
         projection.thread.snoozedUntil != null &&
         DateTime.formatIso(projection.thread.snoozedUntil) === INDEFINITE_SNOOZE_UNTIL
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-          ? `${request}\n\n${SNOOZED_WAKE_NOTE}`
-          : request;
-      const userText = yield* withDelegatedRootContextForProvider({
+          ? `${askedText}\n\n${SNOOZED_WAKE_NOTE}`
+          : askedText;
+      const baseUserText = yield* withDelegatedRootContextForProvider({
         projectionStore,
         thread: projection.thread,
         message: providerMessage,
-        text: baseUserText,
+        text: wokenText,
         skipAnnotation: goalCommand,
       });
-=======
-          ? `${askedText}\n\n${SNOOZED_WAKE_NOTE}`
-          : askedText;
       const untoldMoves =
         projection.thread.captain == null || plainText
           ? []
@@ -2637,10 +2576,10 @@ export const layer: Layer.Layer<
         projection.thread.captain == null ? null : yield* readCaptainInstructions();
       const notedText =
         projection.thread.captain == null || plainText
-          ? wokenText
+          ? baseUserText
           : withUntoldMoves(
               withCaptainNote(
-                manualResume && wokenText === "" ? RESUME_PROMPT : wokenText,
+                manualResume && baseUserText === "" ? RESUME_PROMPT : baseUserText,
                 providerMessage,
                 captainInstructions,
               ),
@@ -2680,7 +2619,6 @@ export const layer: Layer.Layer<
             );
       const brief = briefFor(providerThread);
       const userText = brief === "" ? notedText : `${notedText}\n\n${brief}`;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
@@ -3286,17 +3224,6 @@ export const layer: Layer.Layer<
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-      // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
-      const prepareRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
-        if (rewoundHandoff !== undefined)
-          return { handoff: rewoundHandoff, turnItem: undefined, events: [] };
-        const recovery = yield* recoveryHandoff;
-        if (recovery === undefined) return { handoff: undefined, turnItem: undefined, events: [] };
-        const { handoff, transferId, createdAt } = recovery;
-        // A session no prompt reached has nothing to recover; its stopped messages still go along.
-        const hadConversation =
-=======
       // A session with no prompts, or only rewound ones, has nothing to recover; its stopped
       // messages still go along.
       const hadConversation = Effect.fnUntraced(function* (through = Infinity) {
@@ -3310,7 +3237,6 @@ export const layer: Layer.Layer<
           records.attempts.filter(({ runId }) => excludedRunIds.has(runId)).map(({ id }) => id),
         );
         return (
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           providerThread.forkedFrom !== null ||
           projection.thread.historyOrigin === "v1_import" ||
           records.providerTurns.some(
@@ -3362,7 +3288,7 @@ export const layer: Layer.Layer<
         } satisfies OrchestrationV2TurnItem;
       });
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
-      const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
+      const prepareRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
         if (rewoundHandoff !== undefined)
           return { handoff: rewoundHandoff, turnItem: undefined, events: [] };
         const recovery = yield* recoveryHandoff;
@@ -4161,7 +4087,7 @@ export const layer: Layer.Layer<
           });
           return;
         }
-        effectiveHandoffs = earlierVoice.handoffs;
+        effectiveHandoffs = [...earlierVoice.handoffs];
       }
       const pendingAttachments = (retry: typeof retryHandoff) =>
         [...retry.userItems, ...handedOffUserItems]
@@ -4525,7 +4451,7 @@ export const layer: Layer.Layer<
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff or a rebuilt summary; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
+          for (const handoff of staleHandoffs) unstoredHandoffIds.add(handoff.id);
           const handoffs = [...effectiveHandoffs, ...retryHandoff.handoffs];
           const tracking = trackDelivery(handoffs, targetThread, (handoff) =>
             persistHandoff(handoff, unstoredHandoffIds.has(handoff.id)).pipe(
@@ -4559,24 +4485,6 @@ export const layer: Layer.Layer<
                             }),
                           ),
                         ),
-=======
-          for (const handoff of staleHandoffs) unstoredHandoffIds.add(handoff.id);
-          const delivery = yield* deliverContextHandoffs({
-            handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
-            deferInline: compact || deferInline,
-            providerThread: targetThread,
-            runId: run.id,
-            budget: deliveryTarget.budget,
-            alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
-            // Injected history would settle the handoff without the files that wait for a prompt.
-            ...(session.injectHistory === undefined || (deferInline && !slashCommand)
-              ? {}
-              : {
-                  inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
-                    session.injectHistory!({
-                      providerThread: targetThread,
-                      ...history,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                     }),
                 persist: tracking.persist,
               }).pipe(Effect.tapError(tracking.failed));
@@ -4938,8 +4846,6 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
       const recordTold = markMovesTold(projectionStore, providerMessage, untoldMoves).pipe(
         Effect.flatMap((events) =>
           events.length === 0 ? Effect.void : eventSink.write({ events }),
@@ -4948,26 +4854,6 @@ export const layer: Layer.Layer<
           Effect.logWarning("Could not record what a captain was told", { threadId, cause }),
         ),
       );
-      // Read last, so a steer edited or cancelled during startup is not sent as it was.
-      const alone = { steers: [], promptText: userText, attachments: promptAttachments };
-      const prompt =
-        attempt.reason === "initial" &&
-        !manualResume &&
-        run.outputSchema === undefined &&
-        run.restartContinuationOfRunId === undefined
-          ? yield* joinWaitingSteers({
-              run,
-              providerMessage,
-              promptText: userText,
-              attachments: promptAttachments,
-              session,
-            }).pipe(
-              Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
-              // The run is already running; left queued, they are steered in once its turn starts.
-              Effect.orElseSucceed(() => alone),
-            )
-          : alone;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       const launch = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -5029,17 +4915,7 @@ export const layer: Layer.Layer<
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
         loadOpenStreamedSteps: runControls.loadOpenStreamedSteps,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
-=======
-        ...(prompt.steers.length === 0 && untoldMoves.length === 0
-          ? {}
-          : {
-              onPromptAccepted: Effect.andThen(
-                prompt.steers.length === 0 ? Effect.void : settleJoinedSteers(run, prompt.steers),
-                recordTold,
-              ),
-            }),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+        ...(untoldMoves.length === 0 ? {} : { onPromptAccepted: recordTold }),
         message: {
           messageId: message.id,
           text: userText,

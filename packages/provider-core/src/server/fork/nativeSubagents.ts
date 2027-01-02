@@ -40,7 +40,7 @@ const subagentLineFor = (provider: string | undefined): string | undefined =>
     ? DELEGATE_ONLY_PROVIDERS[provider as keyof typeof DELEGATE_ONLY_PROVIDERS].subagentLine
     : undefined;
 
-const NATIVE_SUBAGENT_LINE = /^- Subagents: use your native tool.*$/m;
+const NATIVE_SUBAGENT_LINE = /^- Subagents: (?:use )?your native tool.*$/m;
 
 export const orchestrationSectionsFor = (
   sections: ReadonlyArray<string>,

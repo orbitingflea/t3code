@@ -271,6 +271,13 @@ export function isAllowedOnSealedThread(
     case "feedback_request.record":
     case "handoff_request.record":
     case "link_request.record":
+    case "captain_question.record":
+    case "captain_status.record":
+    case "thread.captain-claim.set":
+    case "thread.captain.assign":
+    case "thread.captain.set":
+    case "thread.delegated-from.release":
+    case "thread.linked-thread.set":
     case "thread.voice-transcript.apply":
     case "thread.voice-transcript.retry":
       return false;

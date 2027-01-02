@@ -10,7 +10,6 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ThreadProjection,
-  isNativeMaintenanceCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -80,7 +79,6 @@ export function isProviderSignOutPrompt(message: {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
 }
 
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 export { isCompactCommand };
 
 export function isNativeMaintenanceCommand(message: {
@@ -92,9 +90,6 @@ export function isNativeMaintenanceCommand(message: {
 }): boolean {
   return isCompactCommand(message) || isProviderSignOutPrompt(message);
 }
-
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 /**
  * A goal command sent into active work stops that work when it starts or
  * replaces goal work, or ends a goal that is driving the run.

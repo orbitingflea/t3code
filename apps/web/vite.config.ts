@@ -479,12 +479,12 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     assetsInclude: ["**/*.wasm"],
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     plugins:
       mode === "test"
         ? [desktopFrontendPlugin()]
         : [
             bootstrapTitlePlugin(),
+            configuredHostedAppChannel ? hostedConnectionPlugin() : undefined,
             devCompressionPlugin(),
             desktopFrontendPlugin(),
             chunkCycleGuardPlugin(),
@@ -515,37 +515,6 @@ export default defineConfig(({ command, mode }) => {
             whiteboardBuildPlugin(),
             bundledDev ? bundledDevStableNamesPlugin() : undefined,
           ],
-=======
-    plugins: [
-      bootstrapTitlePlugin(),
-      configuredHostedAppChannel ? hostedConnectionPlugin() : undefined,
-      devCompressionPlugin(),
-      desktopFrontendPlugin(),
-      chunkCycleGuardPlugin(),
-      dropUnreferencedAssetsPlugin(),
-      wholeCjkFontsOnlyPlugin(),
-      builtDev
-        ? undefined
-        : thirdPartyLicensesPlugin({
-            bundleName: "web",
-            configFile: new URL("../../third-party-licenses.config.json", import.meta.url),
-            packageManifests: [
-              { bundle: "web", path: new URL("./package.json", import.meta.url) },
-              { bundle: "server", path: new URL("../server/package.json", import.meta.url) },
-              { bundle: "desktop", path: new URL("../desktop/package.json", import.meta.url) },
-            ],
-          }),
-      tanstackRouter({ autoCodeSplitting: true }),
-      // Precompute before React Compiler, without loading GT's compiler in dev or tests (generaltranslation/gt#3093).
-      command === "build"
-        ? import("@generaltranslation/compiler").then(({ vite }) => vite())
-        : undefined,
-      react({ compiler: true }),
-      tailwindPlugins(bundledDev),
-      warmBundledDevPlugin(),
-      bundledDev ? bundledDevStableNamesPlugin() : undefined,
-    ],
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     optimizeDeps: {
       include: [
         "@clerk/clerk-js",

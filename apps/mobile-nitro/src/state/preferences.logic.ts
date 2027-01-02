@@ -293,12 +293,7 @@ const Preferences = Schema.Struct({
   foldBackgroundUpdates: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   defaultEnvironmentId: Schema.NullOr(EnvironmentId),
-  /** Shows the hidden Labs section. Typing its phrase into settings search sets this. */
-  hiddenSettingsUnlocked: Schema.Boolean,
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   /** The model and options last picked for a new chat, which the next one starts on. */
@@ -387,11 +382,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   boringSidebarEnabled: false,
   foldBackgroundUpdates: false,
   labsWarningAccepted: false,
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   defaultEnvironmentId: null,
-  hiddenSettingsUnlocked: false,
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
   lastModelSelection: null,
@@ -599,14 +590,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.labsWarningAccepted,
       DEFAULT_PREFERENCES.labsWarningAccepted,
     ),
-<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     defaultEnvironmentId: fieldOr(Schema.NullOr(EnvironmentId), record.defaultEnvironmentId, null),
-    hiddenSettingsUnlocked: boolOr(
-      record.hiddenSettingsUnlocked,
-      DEFAULT_PREFERENCES.hiddenSettingsUnlocked,
-    ),
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     useLastProjectForNewThreads: boolOr(
       record.useLastProjectForNewThreads,
       DEFAULT_PREFERENCES.useLastProjectForNewThreads,
