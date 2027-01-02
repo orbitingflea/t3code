@@ -397,8 +397,10 @@ export function createHistoryAccountCanonicalizer(
     }
   };
 
+  const isSelected = limitSourceFilter(presentations ?? new Map());
   for (const [environmentId, presentation] of presentations ?? []) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
       registerSource({ ...source, environmentId, scopeKey: `${environmentId}:${source.id}` });
     }
   }

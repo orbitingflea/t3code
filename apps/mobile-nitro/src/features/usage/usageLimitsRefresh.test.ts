@@ -1,5 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import type { LimitSourcePresentations } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -104,5 +106,46 @@ it("skips an automatic refresh inside the throttle window without touching the o
   await refreshEnvironmentLimits(registry, new Map(), a, { automatic: true });
   expect(failures([a])).toEqual([a]);
   await refreshEnvironmentLimits(registry, new Map(), a);
+  expect(failures([a])).toEqual([]);
+});
+
+it("retries immediately when pool coverage is lost after a failed full refresh", async () => {
+  const a = EnvironmentId.make("mobile-limits-coverage-loss-a");
+  const b = EnvironmentId.make("mobile-limits-coverage-loss-b");
+  const poolSource = (coversWholePool: boolean) => ({
+    id: UsageLimitSourceId.make("pool"),
+    kind: "pool" as const,
+    label: "Pool",
+    checkedAt: "2026-12-30T12:00:00.000Z",
+    poolId: "shared",
+    coversWholePool,
+    accounts: [],
+  });
+  const alone: LimitSourcePresentations = new Map([
+    [
+      a,
+      {
+        connection: { phase: "connected" },
+        serverConfig: { usageLimitSources: [poolSource(false)] },
+      },
+    ],
+  ]);
+  const covered: LimitSourcePresentations = new Map([
+    ...alone,
+    [
+      b,
+      {
+        connection: { phase: "connected" },
+        serverConfig: { usageLimitSources: [poolSource(true)] },
+      },
+    ],
+  ]);
+  const { registry, failures } = setup(() => Promise.resolve(failure));
+  failures([a]);
+  await refreshEnvironmentLimits(registry, alone, a, { automatic: true });
+  expect(failures([a])).toEqual([a]);
+  state.refresh = () => Promise.resolve(success);
+  await refreshEnvironmentLimits(registry, covered, a, { automatic: true });
+  await refreshEnvironmentLimits(registry, alone, a, { automatic: true });
   expect(failures([a])).toEqual([]);
 });

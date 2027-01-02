@@ -443,6 +443,64 @@ describe("pools", () => {
     ]);
   });
 
+  it("excludes covered pool sources before resolving account workspace identity", () => {
+    const poolSource = (
+      id: string,
+      workspaceId: string,
+      coversWholePool: boolean,
+      usedPercent: number,
+    ) => ({
+      ...source,
+      id: UsageLimitSourceId.make(id),
+      kind: "pool" as const,
+      poolId: "shared-pool",
+      coversWholePool,
+      accounts: [
+        {
+          id: "acct-1",
+          driver: ProviderDriverKind.make("codex"),
+          email: "same@example.com",
+          workspaceId,
+          usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent }] },
+        },
+      ],
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          connection: { phase: "connected" },
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [poolSource("hub-a", "ws-current", true, 40)],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("env-b"),
+        {
+          entry: { target: { label: "Desktop" } },
+          connection: { phase: "connected" },
+          serverConfig: {
+            providers: [
+              provider({
+                instanceId: ProviderInstanceId.make("codex"),
+                auth: { status: "authenticated", email: "same@example.com" },
+                usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 40 }] },
+              }),
+            ],
+            usageLimitSources: [poolSource("hub-b", "ws-stale", false, 80)],
+          },
+        },
+      ],
+    ]);
+    const accounts = collectLimitAccounts(input);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.email).toBe("same@example.com");
+    expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(40);
+  });
+
   it("keeps email-less hub identity per remote origin and per localhost machine", () => {
     const seat = {
       id: "claude-team-seat.json",

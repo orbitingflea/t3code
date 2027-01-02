@@ -352,12 +352,15 @@ export function limitAccountKeyResolver(
   presentations: LimitPresentations,
   extraSources: ReadonlyArray<UsageLimitSourceSnapshot> = [],
 ) {
+  const isSelected = limitSourceFilter(presentations);
   return accountKeyResolver([
     ...[...presentations.values()].flatMap((presentation) => [
       ...(presentation.serverConfig?.providers ?? [])
         .filter((provider) => provider.enabled)
         .map(nativeReport),
-      ...(presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => source.accounts),
+      ...(presentation.serverConfig?.usageLimitSources ?? [])
+        .filter(isSelected)
+        .flatMap((source) => source.accounts),
     ]),
     ...extraSources.flatMap((source) => source.accounts),
   ]);
