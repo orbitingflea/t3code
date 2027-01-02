@@ -316,6 +316,46 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("never follows a peer's redirect on MCP calls", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const received = yield* Ref.make<ReadonlyArray<string>>([]);
+      const elsewhere = yield* serveRaw((request) =>
+        Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
+          Effect.as(HttpServerResponse.empty({ status: 404 })),
+        ),
+      );
+      const front = yield* serveRaw((request) =>
+        request.url.startsWith("/.well-known/t3/environment")
+          ? HttpClient.get(`${b.url}${request.url}`).pipe(
+              Effect.flatMap((response) => response.text),
+              Effect.map((body) =>
+                HttpServerResponse.text(body, { contentType: "application/json" }),
+              ),
+              Effect.provide(FetchHttpClient.layer),
+              Effect.orDie,
+            )
+          : Effect.succeed(
+              HttpServerResponse.empty({
+                status: 307,
+                headers: { location: `${elsewhere}${request.url}` },
+              }),
+            ),
+      );
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      yield* a.sql`
+        UPDATE peer_environment_links SET urls_json = ${JSON.stringify([front])}
+      `;
+      const failed = yield* probe(a).pipe(Effect.flip);
+      expect(failed.message).toContain("HTTP 307");
+      expect(yield* Ref.get(received)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("never sends a link's token to an address that stops answering as that peer", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -373,6 +413,32 @@ const LOOPBACK = [{ address: "127.0.0.1", family: 4 }];
 
 /** The served peer's address under another host name, which the test's resolver decides. */
 const underName = (peer: ServedPeer, host: string) => peer.url.replace("127.0.0.1", host);
+
+it.effect("resolves MCP call hostnames through PeerNameLookup", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const lookedUp: Array<string> = [];
+      const a = yield* makeA(laptop).pipe(
+        Effect.provideService(PeerNameLookup.Resolver, {
+          concurrent: 4,
+          lookup: (host) => {
+            lookedUp.push(host);
+            return Promise.resolve(LOOPBACK);
+          },
+        }),
+      );
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      yield* a.sql`
+        UPDATE peer_environment_links
+        SET urls_json = ${JSON.stringify([underName(b, "box-mcp.tailnet.ts.net")])}
+      `;
+      expect((yield* probe(a)).caller).toContain("Laptop");
+      expect(lookedUp).toContain("box-mcp.tailnet.ts.net");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 /** One more link, listed under `label`, to an environment whose only address is `url`. */
 const linkAlso = (a: Effect.Success<ReturnType<typeof makeA>>, url: string, label: string) => a.sql`

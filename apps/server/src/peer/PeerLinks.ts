@@ -110,6 +110,8 @@ export class PeerLinks extends Context.Service<
   {
     /** Why links are off here, when a managed policy switches them off; links stay unlinkable. */
     readonly disabled?: string | undefined;
+    /** HTTP client for linked-peer calls: never follows redirects and resolves names through PeerNameLookup. */
+    readonly httpClient: Effect.Effect<HttpClient.HttpClient>;
     readonly link: (input: PeerLinkCreateInput) => Effect.Effect<PeerLink, PeerLinkError>;
     /**
      * Links like `link`, except that a machine whose link has not expired is
@@ -340,11 +342,23 @@ const make = Effect.gen(function* () {
     Effect.sync(() => PeerNameLookup.makeFetch(peerNames.lookup)),
     (made) => Effect.promise(() => made.close()),
   );
+  const buildContext = yield* Effect.context<never>();
+  const buildInit = Context.getOrUndefined(buildContext, FetchHttpClient.RequestInit);
+  const buildFetch = Context.getOrUndefined(buildContext, FetchHttpClient.Fetch);
+  const hasCustomBuildFetch = buildFetch !== undefined && buildFetch !== globalThis.fetch;
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
-    response.pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch),
-    ),
+    Effect.flatMap(Effect.context<never>(), (context) => {
+      const callInit = Context.getOrUndefined(context, FetchHttpClient.RequestInit);
+      const callFetch = Context.getOrUndefined(context, FetchHttpClient.Fetch);
+      const withRedirect = Effect.provideService(response, FetchHttpClient.RequestInit, {
+        ...buildInit,
+        ...callInit,
+        redirect: "manual",
+      });
+      return hasCustomBuildFetch || (callFetch !== undefined && callFetch !== globalThis.fetch)
+        ? withRedirect
+        : Effect.provideService(withRedirect, FetchHttpClient.Fetch, peerFetch.fetch);
+    }),
   );
 
   const clientFor = (origin: string) =>
@@ -1000,6 +1014,7 @@ const make = Effect.gen(function* () {
 
   return PeerLinks.of({
     disabled,
+    httpClient: Effect.succeed(peerHttpClient),
     link,
     linkUnlessLinked,
     list,

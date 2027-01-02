@@ -30,9 +30,11 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -61,6 +63,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
+import * as PeerNameLookup from "./PeerNameLookup.ts";
 import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
@@ -170,11 +173,11 @@ const makeLaptop = Effect.gen(function* () {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
   const relay = yield* PeerThreadRelay.layer.pipe(
     Layer.provide(Layer.succeedContext(linking)),
-    Layer.provide(FetchHttpClient.layer),
     Layer.build,
   );
   return {
     links: Context.get(linking, PeerLinks.PeerLinks),
+    sql: Context.get(linking, SqlClient.SqlClient),
     relay: Context.get(relay, PeerThreadRelay.PeerThreadRelay),
   };
 });
@@ -541,6 +544,69 @@ it.effect("streams linked text ticks as text-delta when the client opts in", () 
         offset: prefix.length,
         chunk,
       });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("uses PeerNameLookup and refuses redirects when reading a linked thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const received = yield* Ref.make<ReadonlyArray<string>>([]);
+      const redirectTo = yield* Ref.make<string | null>(null);
+      const elsewhere = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
+        Effect.flatMap((server) =>
+          Effect.gen(function* () {
+            yield* HttpServer.serve(
+              Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+                Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
+                  Effect.as(HttpServerResponse.empty({ status: 404 })),
+                ),
+              ),
+            ).pipe(Layer.build);
+            const address = (yield* HttpServer.HttpServer).address;
+            if (address._tag === "UnixPathAddress") return yield* Effect.die("expected TCP");
+            return `http://127.0.0.1:${address.port}`;
+          }).pipe(Effect.provideContext(server)),
+        ),
+      );
+      const redirectMiddleware = HttpRouter.middleware(
+        (httpEffect) =>
+          Effect.gen(function* () {
+            const target = yield* Ref.get(redirectTo);
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            if (target !== null && request.url.startsWith(PEER_LINK_THREAD_STREAM_ROUTE)) {
+              return HttpServerResponse.empty({
+                status: 307,
+                headers: { location: `${target}${request.url}` },
+              });
+            }
+            return yield* httpEffect;
+          }),
+        { global: true },
+      );
+      const b = yield* serveBox({ routes: redirectMiddleware });
+      const lookedUp: Array<string> = [];
+      const a = yield* makeLaptop.pipe(
+        Effect.provideService(PeerNameLookup.Resolver, {
+          concurrent: 4,
+          lookup: (host) => {
+            lookedUp.push(host);
+            return Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+          },
+        }),
+      );
+      yield* linkTo(a.links, b, "read-only");
+      const aliasUrl = b.url.replace("127.0.0.1", "box-relay.tailnet.ts.net");
+      yield* a.sql`
+        UPDATE peer_environment_links SET urls_json = ${JSON.stringify([aliasUrl])}
+      `;
+      expect(yield* a.relay.item({ ...input, itemId: boxItem })).toEqual({ item: null });
+      expect(lookedUp).toContain("box-relay.tailnet.ts.net");
+
+      yield* Ref.set(redirectTo, elsewhere);
+      const redirected = yield* a.relay.subscribe(input).pipe(Stream.runHead, Effect.flip);
+      expect(redirected).toMatchObject({ reason: "unreachable", label: "Box" });
+      expect(yield* Ref.get(received)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
