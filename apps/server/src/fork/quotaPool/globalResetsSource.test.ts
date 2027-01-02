@@ -322,86 +322,106 @@ describe("globalResetsSource", () => {
     }),
   );
 
-  it.effect("serves stale predictions while revalidating and deduplicates forced refreshes", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW_MS);
-      const gate = yield* Deferred.make<void>();
-      let round = 0;
-      let calls = 0;
-      const mockClient = HttpClient.make((request) =>
-        Effect.gen(function* () {
-          calls += 1;
-          if (round > 0) yield* Deferred.await(gate);
-          if (request.url.includes("codex-resets.com")) {
+  it.effect(
+    "serves stale predictions while revalidating and warms only within the active window",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const gate = yield* Deferred.make<void>();
+        let round = 0;
+        let calls = 0;
+        const mockClient = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            calls += 1;
+            if (round === 1) yield* Deferred.await(gate);
+            if (request.url.includes("codex-resets.com")) {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  JSON.stringify({
+                    data: {
+                      scheduled_reset: {
+                        scheduled_for: "2026-12-30T08:00:00.000Z",
+                        text:
+                          round === 0
+                            ? "Initial reset"
+                            : round === 1
+                              ? "Updated reset"
+                              : "Warmed reset",
+                      },
+                    },
+                  }),
+                  { status: 200 },
+                ),
+              );
+            }
             return HttpClientResponse.fromWeb(
               request,
-              new Response(
-                JSON.stringify({
-                  data: {
-                    scheduled_reset: {
-                      scheduled_for: "2026-12-30T08:00:00.000Z",
-                      text: round === 0 ? "Initial reset" : "Updated reset",
-                    },
-                  },
-                }),
-                { status: 200 },
-              ),
+              new Response(JSON.stringify({ data: { scheduled_reset: null } }), { status: 200 }),
             );
-          }
-          return HttpClientResponse.fromWeb(
-            request,
-            new Response(JSON.stringify({ data: { scheduled_reset: null } }), { status: 200 }),
-          );
-        }),
-      );
+          }),
+        );
 
-      const source = yield* makeGlobalResetsSource.pipe(
-        Effect.provideService(HttpClient.HttpClient, mockClient),
-      );
-      const first = yield* source.getGlobalResets({});
-      expect(first.predictions[0]?.summary).toBe("Initial reset");
-      expect(calls).toBe(3);
+        const source = yield* makeGlobalResetsSource.pipe(
+          Effect.provideService(HttpClient.HttpClient, mockClient),
+        );
+        yield* source.warmIfActive;
+        expect(calls).toBe(0);
 
-      round = 1;
-      yield* TestClock.adjust("6 minutes");
-      const stale = yield* source.getGlobalResets({});
-      expect(stale.predictions[0]?.summary).toBe("Initial reset");
+        const first = yield* source.getGlobalResets({});
+        expect(first.predictions[0]?.summary).toBe("Initial reset");
+        expect(calls).toBe(3);
 
-      yield* Deferred.succeed(gate, undefined);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-      const updated = yield* source.getGlobalResets({});
-      expect(updated.predictions[0]?.summary).toBe("Updated reset");
-      expect(calls).toBe(6);
+        round = 1;
+        yield* TestClock.adjust("6 minutes");
+        const stale = yield* source.getGlobalResets({});
+        expect(stale.predictions[0]?.summary).toBe("Initial reset");
 
-      const forceGate = yield* Deferred.make<void>();
-      round = 2;
-      yield* TestClock.adjust("30 seconds");
-      const forcedClient = HttpClient.make((request) =>
-        Effect.gen(function* () {
-          calls += 1;
-          yield* Deferred.await(forceGate);
-          return HttpClientResponse.fromWeb(
-            request,
-            new Response(JSON.stringify({ data: { scheduled_reset: null } }), { status: 200 }),
-          );
-        }),
-      );
-      const forceSource = yield* makeGlobalResetsSource.pipe(
-        Effect.provideService(HttpClient.HttpClient, forcedClient),
-      );
-      const callsBeforeForce = calls;
-      const pending = yield* Effect.all(
-        [
-          forceSource.getGlobalResets({ force: true }),
-          forceSource.getGlobalResets({ force: true }),
-        ],
-        { concurrency: "unbounded" },
-      ).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      yield* Deferred.succeed(forceGate, undefined);
-      yield* Fiber.join(pending);
-      expect(calls - callsBeforeForce).toBe(3);
-    }).pipe(Effect.scoped),
+        yield* Deferred.succeed(gate, undefined);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        const updated = yield* source.getGlobalResets({});
+        expect(updated.predictions[0]?.summary).toBe("Updated reset");
+        expect(calls).toBe(6);
+
+        round = 2;
+        yield* TestClock.adjust("6 minutes");
+        yield* source.warmIfActive;
+        expect(calls).toBe(9);
+        expect((yield* source.getGlobalResets({})).predictions[0]?.summary).toBe("Warmed reset");
+
+        yield* TestClock.adjust("12 minutes");
+        yield* source.warmIfActive;
+        expect(calls).toBe(9);
+
+        const forceGate = yield* Deferred.make<void>();
+        round = 2;
+        yield* TestClock.adjust("30 seconds");
+        const forcedClient = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            calls += 1;
+            yield* Deferred.await(forceGate);
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ data: { scheduled_reset: null } }), { status: 200 }),
+            );
+          }),
+        );
+        const forceSource = yield* makeGlobalResetsSource.pipe(
+          Effect.provideService(HttpClient.HttpClient, forcedClient),
+        );
+        const callsBeforeForce = calls;
+        const pending = yield* Effect.all(
+          [
+            forceSource.getGlobalResets({ force: true }),
+            forceSource.getGlobalResets({ force: true }),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(forceGate, undefined);
+        yield* Fiber.join(pending);
+        expect(calls - callsBeforeForce).toBe(3);
+      }).pipe(Effect.scoped),
   );
 });

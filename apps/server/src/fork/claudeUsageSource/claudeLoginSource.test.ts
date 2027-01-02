@@ -149,11 +149,8 @@ const redeemClaudeReset = (claim: {
       readFileString: (filePath: string, encoding?: string) =>
         Effect.suspend(() => {
           if (filePath === accountConfigFile) accountConfigReads += 1;
-          if (
-            managedSettingsJson !== undefined &&
-            filePath === "/etc/claude-code/managed-settings.json"
-          ) {
-            return Effect.succeed(managedSettingsJson);
+          if (filePath === "/etc/claude-code/managed-settings.json") {
+            return Effect.succeed(managedSettingsJson ?? "{}");
           }
           return fs.readFileString(filePath, encoding);
         }),

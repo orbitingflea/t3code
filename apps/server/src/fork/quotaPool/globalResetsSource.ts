@@ -8,6 +8,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -22,6 +23,7 @@ const CACHE_TTL_MS = 5 * 60_000;
 const STALE_MAX_AGE_MS = 24 * 60 * 60_000;
 const RETRY_COOLDOWN_MS = 60_000;
 const FORCE_COOLDOWN_MS = 15_000;
+const ACTIVE_WARM_WINDOW_MS = 12 * 60_000;
 const MAX_SUMMARY_CHARS = 160;
 
 interface ResetTrackerEndpoint {
@@ -205,6 +207,7 @@ export const makeGlobalResetsSource = Effect.gen(function* () {
     retryCooldownMs: RETRY_COOLDOWN_MS,
     forceCooldownMs: FORCE_COOLDOWN_MS,
   });
+  const lastRequestedAtRef = yield* Ref.make(Number.NEGATIVE_INFINITY);
 
   const fetchTracker = Effect.fn("GlobalResetsSource.fetchTracker")(function* (
     tracker: ResetTrackerEndpoint,
@@ -271,6 +274,7 @@ export const makeGlobalResetsSource = Effect.gen(function* () {
   const getGlobalResets = Effect.fn("GlobalResetsSource.getGlobalResets")(function* (
     input: GetQuotaGlobalResetsInput = {},
   ): Effect.fn.Return<GetQuotaGlobalResetsResult> {
+    yield* Ref.set(lastRequestedAtRef, yield* Clock.currentTimeMillis);
     const predictions = yield* cache.get(CACHE_KEY, fetchPredictions, { force: input.force });
     const nowMs = yield* Clock.currentTimeMillis;
     return {
@@ -279,5 +283,11 @@ export const makeGlobalResetsSource = Effect.gen(function* () {
     };
   });
 
-  return { getGlobalResets };
+  const warmIfActive = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (nowMs - (yield* Ref.get(lastRequestedAtRef)) >= ACTIVE_WARM_WINDOW_MS) return;
+    yield* cache.warm(CACHE_KEY, fetchPredictions);
+  });
+
+  return { getGlobalResets, warmIfActive };
 });

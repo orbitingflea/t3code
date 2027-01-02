@@ -1,9 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -1052,59 +1055,100 @@ describe("quotaPoolApi", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("does not poll public global reset trackers in the background after a request", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW_S * 1000);
-      let trackerCalls = 0;
+  it.effect(
+    "warms global resets only for active foreground clients and stops once requests cease",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_S * 1000);
+        let trackerCalls = 0;
 
-      const httpLayer = Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.sync(() => {
-            trackerCalls += 1;
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({ data: { scheduled_reset: null } }),
-            );
-          }),
-        ),
-      );
-
-      const settingsLayer = ServerSettings.layerTest({ usageLimitSources: {} });
-      const policyLayer = BackgroundPolicy.layer.pipe(
-        Layer.provide(
-          Layer.merge(
-            Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()),
-            settingsLayer,
+        const httpLayer = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              trackerCalls += 1;
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({ data: { scheduled_reset: null } }),
+              );
+            }),
           ),
-        ),
-      );
+        );
 
-      const testEnv = Layer.mergeAll(
-        httpLayer,
-        settingsLayer,
-        emptySecretResolver,
-        policyLayer,
-        serverConfigLayer,
-      );
+        const settingsLayer = ServerSettings.layerTest({ usageLimitSources: {} });
+        const policyLayer = BackgroundPolicy.layer.pipe(
+          Layer.provide(
+            Layer.merge(
+              Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()),
+              settingsLayer,
+            ),
+          ),
+        );
 
-      const layer = QuotaForecastService.layer.pipe(Layer.provide(testEnv));
-      yield* Effect.gen(function* () {
-        const forecast = yield* QuotaForecastService.QuotaForecastService;
+        const testEnv = Layer.mergeAll(
+          httpLayer,
+          settingsLayer,
+          emptySecretResolver,
+          policyLayer,
+          serverConfigLayer,
+          Layer.succeed(HostProcess.Environment, {}),
+        );
 
-        yield* forecast.getGlobalResets({});
-        expect(trackerCalls).toBe(3);
+        const layer = QuotaForecastService.layer.pipe(Layer.provideMerge(testEnv));
+        yield* Effect.gen(function* () {
+          const forecast = yield* QuotaForecastService.QuotaForecastService;
+          const policy = yield* BackgroundPolicy.BackgroundPolicy;
 
-        yield* TestClock.adjust("10 minutes");
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        expect(trackerCalls).toBe(3);
+          yield* forecast.getGlobalResets({});
+          expect(trackerCalls).toBe(3);
 
-        yield* TestClock.adjust("1 hour");
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        expect(trackerCalls).toBe(3);
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.scoped),
+          // With no connected foreground clients, background warming must not poll public trackers.
+          yield* TestClock.adjust("12 minutes");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(trackerCalls).toBe(3);
+
+          const renewForegroundLease = Effect.gen(function* () {
+            yield* policy.reportClientActivity(
+              AuthSessionId.make("session-1"),
+              RpcClientId.make(1),
+              {
+                clientId: "client-1",
+                clientKind: "web",
+                visible: true,
+                focused: true,
+                recentlyInteracted: true,
+                scopes: [],
+                ttlMs: 120_000,
+                observedAt: yield* DateTime.now,
+              },
+            );
+          });
+
+          // An active foreground client request restarts warming so the next 10m poll sees fresh data.
+          yield* renewForegroundLease;
+          yield* forecast.getGlobalResets({});
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(trackerCalls).toBe(6);
+
+          for (let step = 0; step < 4; step += 1) {
+            yield* renewForegroundLease;
+            yield* TestClock.adjust("90 seconds");
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+          }
+          expect(trackerCalls).toBe(9);
+
+          // Once client requests stop (e.g. global resets disabled), warming stops after the active window.
+          for (let step = 0; step < 8; step += 1) {
+            yield* renewForegroundLease;
+            yield* TestClock.adjust("90 seconds");
+            yield* Effect.yieldNow;
+            yield* Effect.yieldNow;
+          }
+          expect(trackerCalls).toBe(9);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped),
   );
 });
