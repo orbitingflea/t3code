@@ -454,9 +454,6 @@ const TELEMETRY_TIER_RANK = { off: 0, minimal: 1, full: 2 } as const satisfies R
   TelemetryTier,
   number
 >;
-/** The tier that collects less. */
-export const lowerTelemetryTier = (a: TelemetryTier, b: TelemetryTier): TelemetryTier =>
-  TELEMETRY_TIER_RANK[a] <= TELEMETRY_TIER_RANK[b] ? a : b;
 export const isTelemetryTierBelow = (a: TelemetryTier, b: TelemetryTier): boolean =>
   TELEMETRY_TIER_RANK[a] < TELEMETRY_TIER_RANK[b];
 

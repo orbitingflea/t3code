@@ -1,7 +1,12 @@
 import { TelemetryLockedError, type ServerTelemetryStatus } from "@t3tools/contracts/server";
-import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
+import type {
+  ServerSettings as ServerSettingsValue,
+  ServerSettingsPatch,
+  TelemetryTier,
+} from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -13,36 +18,76 @@ export const DISABLED_TELEMETRY_STATUS: ServerTelemetryStatus = {
   lockedBy: "environment",
 };
 
+const disabledTelemetryStatus = (configuredTier: TelemetryTier = "off"): ServerTelemetryStatus => ({
+  effectiveTier: "off",
+  configuredTier,
+  lockedBy: "environment",
+});
+
 const disabledTelemetryLockedError = () =>
   new TelemetryLockedError({
     lockedBy: "environment",
     effectiveTier: "off",
   });
 
-export const disabledAnalyticsLayer: Layer.Layer<AnalyticsService.AnalyticsService> = Layer.succeed(
+export const disabledAnalyticsLayer: Layer.Layer<AnalyticsService.AnalyticsService> = Layer.effect(
   AnalyticsService.AnalyticsService,
-  AnalyticsService.AnalyticsService.of({
-    status: Effect.succeed(DISABLED_TELEMETRY_STATUS),
-    statusChanges: Stream.make(DISABLED_TELEMETRY_STATUS),
-    record: Effect.fn("AnalyticsService.record")(() => Effect.succeed(false)),
-    recordError: Effect.fn("AnalyticsService.recordError")(() => Effect.succeed(false)),
-    setTier: Effect.fn("AnalyticsService.setTier")(() =>
-      Effect.fail(disabledTelemetryLockedError()),
-    ),
-    flush: Effect.void,
-    recordOwners: Effect.fn("AnalyticsService.recordOwners")(() => Effect.void),
-    watchOwners: Effect.fn("AnalyticsService.watchOwners")(() => Effect.void),
+  Effect.gen(function* () {
+    const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const status = Option.match(settings, {
+      onNone: () => Effect.succeed(DISABLED_TELEMETRY_STATUS),
+      onSome: (service) =>
+        service.getSettings.pipe(
+          Effect.map((saved) => disabledTelemetryStatus(saved.telemetryTier)),
+          Effect.orElseSucceed(() => DISABLED_TELEMETRY_STATUS),
+        ),
+    });
+    const statusChanges = Option.match(settings, {
+      onNone: () => Stream.make(DISABLED_TELEMETRY_STATUS),
+      onSome: (service) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const changes = yield* service.subscribeChanges;
+            const initial = yield* status;
+            return Stream.concat(
+              Stream.make(initial),
+              Stream.map(changes, (saved) => disabledTelemetryStatus(saved.telemetryTier)),
+            ).pipe(Stream.changesWith((a, b) => a.configuredTier === b.configuredTier));
+          }),
+        ),
+    });
+    return AnalyticsService.AnalyticsService.of({
+      status,
+      statusChanges,
+      record: Effect.fn("AnalyticsService.record")(() => Effect.succeed(false)),
+      recordError: Effect.fn("AnalyticsService.recordError")(() => Effect.succeed(false)),
+      setTier: Effect.fn("AnalyticsService.setTier")(() =>
+        Effect.fail(disabledTelemetryLockedError()),
+      ),
+      flush: Effect.void,
+      recordOwners: Effect.fn("AnalyticsService.recordOwners")(() => Effect.void),
+      watchOwners: Effect.fn("AnalyticsService.watchOwners")(() => Effect.void),
+    });
   }),
 );
 
 function sanitizeForkServerSettings(settings: ServerSettingsValue): ServerSettingsValue {
-  if (settings.agentFeedback.mode === "off" && settings.telemetryTier === "off") {
+  if (settings.agentFeedback.mode === "off") {
     return settings;
   }
   return {
     ...settings,
     agentFeedback: { mode: "off" },
-    telemetryTier: "off",
+  };
+}
+
+function sanitizeForkSettingsPatch(patch: ServerSettingsPatch): ServerSettingsPatch {
+  if (patch.agentFeedback === undefined) {
+    return patch;
+  }
+  return {
+    ...patch,
+    agentFeedback: { mode: "off" },
   };
 }
 
@@ -55,17 +100,19 @@ function wrapForkDisabledUpstreamSettings(
     updateSettings: (patch, guard) =>
       Effect.map(
         service.updateSettings(
-          {
-            ...patch,
-            ...(patch.agentFeedback !== undefined ? { agentFeedback: { mode: "off" } } : {}),
-            ...(patch.telemetryTier !== undefined ? { telemetryTier: "off" } : {}),
-          },
+          sanitizeForkSettingsPatch(patch),
           guard ? (current) => guard(sanitizeForkServerSettings(current)) : undefined,
         ),
         sanitizeForkServerSettings,
       ),
     updateProviderInstance: (mutation, patch) =>
-      Effect.map(service.updateProviderInstance(mutation, patch), sanitizeForkServerSettings),
+      Effect.map(
+        service.updateProviderInstance(
+          mutation,
+          patch === undefined ? undefined : sanitizeForkSettingsPatch(patch),
+        ),
+        sanitizeForkServerSettings,
+      ),
     updateProjectMcpServer: (projectId, name, server) =>
       Effect.map(
         service.updateProjectMcpServer(projectId, name, server),
