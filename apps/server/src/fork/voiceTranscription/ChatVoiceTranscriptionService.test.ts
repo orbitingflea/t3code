@@ -2633,6 +2633,120 @@ it.effect(
 );
 
 it.effect(
+  "waits for and delivers an earlier missed voice transcript after a completed provider wake-up on a non-audio model",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-wakeup-missed-" });
+      const threadId = ThreadId.make("thread-voice-wakeup-missed");
+      const projectId = ProjectId.make("project-voice-wakeup-missed");
+      const clip = makeVoiceAttachment("thread-voice-wakeup-missed-clip", "Voice.wav");
+      const transcribeStarted = yield* Deferred.make<void>();
+      const releaseTranscribe = yield* Deferred.make<void>();
+      const voiceCheckStarted = yield* Deferred.make<void>();
+      let checkingThirdRun = false;
+
+      const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+
+      const layer = makeEndToEndVoiceLayer({
+        name: "voice-wakeup-missed",
+        baseDir,
+        audioTurns,
+        nonAudioTurns,
+        onGetProviders: () =>
+          checkingThirdRun
+            ? Deferred.succeed(voiceCheckStarted, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        transcribeVoice: () =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(transcribeStarted, undefined);
+            yield* Deferred.await(releaseTranscribe);
+            return "Update the parser tests";
+          }),
+        onAudioStartTurn: () => Effect.void,
+        onNonAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        yield* writeVoiceAttachmentFile(clip);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:wakeup-missed-1"),
+          threadId,
+          messageId: MessageId.make("msg-wakeup-missed-1"),
+          text: "[Voice](t3-context://v1/file/file_wm1)",
+          attachments: [clip],
+          context: makeVoiceContext([{ contextId: "file_wm1", attachment: clip }]),
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        yield* Deferred.await(transcribeStarted);
+        const { runs: runsAfterFirst } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        yield* failVoiceRun(threadId, runsAfterFirst[0]!, "wakeup-missed-1");
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:wakeup-missed-2"),
+          threadId,
+          messageId: MessageId.make("msg-wakeup-missed-2"),
+          text: "Background job finished.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "agent",
+          creationSource: "provider",
+        });
+        yield* worker.drain();
+        const { runs: runsAfterWakeUp } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const wakeUpRun = runsAfterWakeUp.find((run) => run.ordinal === 2)!;
+        yield* waitForRunStatus(threadId, wakeUpRun.id, (run) => run.status === "completed");
+        yield* Queue.take(nonAudioTurns);
+        yield* worker.drain();
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:wakeup-missed-3"),
+          threadId,
+          messageId: MessageId.make("msg-wakeup-missed-3"),
+          text: "also run lint",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const { runs: runsAfterThird } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const thirdRun = runsAfterThird.find((run) => run.ordinal === 3)!;
+        checkingThirdRun = true;
+        const thirdStartFiber = yield* worker.drain().pipe(Effect.forkChild);
+
+        yield* Deferred.await(voiceCheckStarted);
+        yield* runSiblingTurn(projectId, "wakeup-missed", nonAudioTurns);
+        assert.isTrue(Option.isNone(yield* Queue.poll(nonAudioTurns)));
+
+        yield* Deferred.succeed(releaseTranscribe, undefined);
+        yield* Fiber.join(thirdStartFiber);
+        yield* waitForRunStatus(threadId, thirdRun.id, (run) => run.status === "completed");
+
+        const delivered = yield* Queue.take(nonAudioTurns);
+        assert.include(delivered.message.text, "Update the parser tests");
+        assert.notInclude(delivered.message.text, VOICE_TRANSCRIPTION_PENDING_MARKER);
+        assert.deepStrictEqual(delivered.message.attachments, []);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
   "fails loudly when an earlier missed-run voice transcript failed on same-provider retry and recovers on manual resume",
   () =>
     Effect.gen(function* () {
