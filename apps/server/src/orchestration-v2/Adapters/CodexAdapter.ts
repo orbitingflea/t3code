@@ -5370,10 +5370,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             oversizedAudio ||= audio.size > codexAudioFileBudget;
             audioBytes += audio.size;
             // A recording's name gives its duration; the size of an M4A does not.
-            decodedAudioBytes += Math.max(
-              audio.decoded,
-              (voiceMessageDuration(attachment) ?? 0) * 48_000,
-            );
+            decodedAudioBytes +=
+              extension === ".m4a"
+                ? Math.max(audio.decoded, (voiceMessageDuration(attachment) ?? 0) * 48_000)
+                : audio.decoded;
             inputItems.push({ type: "localAudio", path });
           }
           // Send audio natively only when every clip and the request as a whole fit Codex's limits.

@@ -3555,6 +3555,120 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("uses WAV headers instead of voice filename estimates for Voice.wav attachments", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      // 23 MiB of 48 kHz stereo PCM16 (192,000 B/s) decodes to ~5.75 MiB at 24 kHz mono PCM16,
+      // so two clips decode to ~11.5 MiB (well within Codex's 64 MiB decoded budget), even though
+      // treating them as 16 kHz mono WAVs would overestimate them at ~69 MiB.
+      const dataBytes = 23 * 1024 * 1024;
+      const clips = [
+        {
+          type: "file" as const,
+          id: "voice-stereo-1",
+          name: "Voice.wav",
+          mimeType: "audio/wav",
+          sizeBytes: dataBytes + 44,
+        },
+        {
+          type: "file" as const,
+          id: "voice-stereo-2",
+          name: "Voice 2.wav",
+          mimeType: "audio/wav",
+          sizeBytes: dataBytes + 44,
+        },
+      ];
+      const header = Buffer.alloc(44);
+      header.write("RIFF", 0, "latin1");
+      header.writeUInt32LE(dataBytes + 36, 4);
+      header.write("WAVE", 8, "latin1");
+      header.write("fmt ", 12, "latin1");
+      header.writeUInt32LE(16, 16);
+      header.writeUInt16LE(1, 20);
+      header.writeUInt16LE(2, 22);
+      header.writeUInt32LE(48_000, 24);
+      header.writeUInt32LE(192_000, 28);
+      header.writeUInt16LE(4, 32);
+      header.writeUInt16LE(16, 34);
+      header.write("data", 36, "latin1");
+      header.writeUInt32LE(dataBytes, 40);
+      for (const clip of clips) {
+        const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+        yield* fs.writeFile(path, header);
+        yield* fs.truncate(path, dataBytes + 44);
+      }
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-wav-header-beats-voice-estimate",
+        attachmentsDir,
+        models: Effect.succeed([
+          {
+            slug: CODEX_TEST_MODEL_SELECTION.model,
+            name: "Test model",
+            isCustom: false,
+            capabilities: null,
+            supportsAudioInput: true,
+          },
+        ]),
+      });
+      yield* thread.turn("", { attachments: clips });
+      const turnStart = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
+      assert.lengthOf(
+        (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+        2,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("skips over-budget native M4A voice recordings using filename duration", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      // Minimal audio-only MP4 box sequence (ftyp + moov/hdlr(soun)) that fits easily on disk
+      // while its recording filename declares 1,500s (~72 MB decoded > 64 MiB budget).
+      const box = (type: string, body: Buffer) => {
+        const out = Buffer.alloc(8 + body.length);
+        out.writeUInt32BE(out.length, 0);
+        out.write(type, 4, "latin1");
+        body.copy(out, 8);
+        return out;
+      };
+      const ftyp = box("ftyp", Buffer.from("M4A \0\0\0\0M4A ", "latin1"));
+      const hdlr = box("hdlr", Buffer.concat([Buffer.alloc(8), Buffer.from("soun", "latin1")]));
+      const m4a = Buffer.concat([ftyp, box("moov", hdlr)]);
+      const clip = {
+        type: "file" as const,
+        id: "voice-m4a-over-budget",
+        name: "recording-1788000000000-1500000ms.m4a",
+        mimeType: "audio/mp4",
+        sizeBytes: m4a.length,
+      };
+      const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+      yield* fs.writeFile(path, m4a);
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-m4a-decoded-budget",
+        attachmentsDir,
+        models: Effect.succeed([
+          {
+            slug: CODEX_TEST_MODEL_SELECTION.model,
+            name: "Test model",
+            isCustom: false,
+            capabilities: null,
+            supportsAudioInput: true,
+          },
+        ]),
+      });
+      yield* thread.turn("", { attachments: [clip] });
+      const turnStart = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
+      assert.deepEqual(
+        (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resumes a provider thread without requesting history and reports startup phases", () =>
     Effect.gen(function* () {
       const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
