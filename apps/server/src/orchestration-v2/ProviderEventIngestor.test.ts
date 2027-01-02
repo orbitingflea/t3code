@@ -440,4 +440,119 @@ describe("ProviderEventIngestor steer placement", () => {
         assert.isBelow(earlierItem.ordinal, promotedItem.ordinal);
       }).pipe(Effect.provide(layer)),
   );
+
+  it.effect(
+    "marks a steer's recorded captain moves told atomically when the read receipt completes it",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const now = yield* DateTime.now;
+        const childThreadId = ThreadId.make("thread:moved-child");
+        const runId = RunId.make("run:steer-captain-moves:1");
+        const providerThreadId = ProviderThreadId.make("provider-thread:steer-captain-moves");
+        const providerTurnId = ProviderTurnId.make("turn:steer-captain-moves:1");
+        const steerMsg = MessageId.make("msg:steer-captain-moves");
+        const moveItemId = TurnItemId.make("turn-item:captain-move:1");
+        const steerItemId = idAllocator.derive.userTurnItem({ messageId: steerMsg });
+        const driver = ProviderDriverKind.make("codex");
+
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:captain-move-notice"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: moveItemId,
+                threadId,
+                runId: null,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                type: "system_notice",
+                status: "completed",
+                title: null,
+                message: "Took over login",
+                captainThread: {
+                  threadId: childThreadId,
+                  title: "login",
+                  taken: true,
+                  told: false,
+                },
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make("event:steer-with-captain-moves"),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                id: steerItemId,
+                threadId,
+                runId,
+                nodeId: null,
+                providerThreadId,
+                providerTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                type: "user_message",
+                status: "pending",
+                title: null,
+                createdBy: "user",
+                creationSource: "web",
+                messageId: steerMsg,
+                inputIntent: "steer",
+                text: "take care of login",
+                attachments: [],
+                captainMoveIds: [moveItemId],
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+
+        const stored = yield* ingestor.ingestNormalized({
+          providerSessionId: ProviderSessionId.make("provider-session:steer-captain-moves"),
+          providerInstanceId: instanceId,
+          threadId,
+          runId,
+          event: {
+            type: "steer.updated",
+            driver,
+            threadId,
+            runId,
+            messageId: steerMsg,
+            status: "completed",
+          },
+        });
+
+        assert.strictEqual(stored.length, 2);
+        const completedSteer = yield* projections.getTurnItem({ threadId, itemId: steerItemId });
+        const moveNotice = yield* projections.getTurnItem({ threadId, itemId: moveItemId });
+        if (completedSteer?.type !== "user_message") {
+          assert.fail(`expected user_message, got ${completedSteer?.type}`);
+        }
+        assert.strictEqual(completedSteer.status, "completed");
+        assert.isUndefined(completedSteer.captainMoveIds);
+        if (moveNotice?.type !== "system_notice") {
+          assert.fail(`expected system_notice, got ${moveNotice?.type}`);
+        }
+        assert.strictEqual(moveNotice.captainThread?.told, true);
+      }).pipe(Effect.provide(layer)),
+  );
 });

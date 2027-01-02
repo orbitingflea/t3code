@@ -44,6 +44,7 @@ import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { markMovesTold } from "./captain.ts";
 import { isDelegatedResultItem, isUnreadSteer } from "./NotificationMailbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -967,7 +968,19 @@ export const layer: Layer.Layer<
                 return [];
               }
               const occurredAt = yield* DateTime.now;
-              const { steerDropped: _, ...baseItem } = item;
+              const { steerDropped: _, captainMoveIds, ...baseItem } = item;
+              const toldEvents =
+                !droppedUnread &&
+                status === "completed" &&
+                captainMoveIds !== undefined &&
+                captainMoveIds.length > 0
+                  ? yield* markMovesTold(
+                      projections,
+                      { id: input.event.messageId, threadId: item.threadId },
+                      captainMoveIds,
+                      occurredAt,
+                    )
+                  : [];
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
@@ -976,6 +989,9 @@ export const layer: Layer.Layer<
                     ? { ...baseItem, steerDropped: true as const, updatedAt: occurredAt }
                     : {
                         ...baseItem,
+                        ...(status === "pending" && captainMoveIds !== undefined
+                          ? { captainMoveIds }
+                          : {}),
                         status,
                         completedAt: status === "pending" ? null : occurredAt,
                         updatedAt: occurredAt,
@@ -984,6 +1000,7 @@ export const layer: Layer.Layer<
                   nodeId: item.nodeId,
                   occurredAt,
                 }),
+                ...toldEvents,
               ];
             }
             case "background_work.updated":

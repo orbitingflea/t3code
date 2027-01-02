@@ -5,6 +5,7 @@ import {
   isCompactCommand,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
+  restartContinuationSourceRunId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
   type ThreadCaptain,
@@ -398,14 +399,43 @@ export function selectCaptainConversation(
   return shown;
 }
 
+function continuationRunIds(
+  rows: ReadonlyArray<Row>,
+  sourceRunId: Row["item"]["runId"],
+): ReadonlySet<Row["item"]["runId"]> {
+  const reached = new Set<Row["item"]["runId"]>();
+  if (sourceRunId === null) return reached;
+  const nextBySource = new Map<string, Array<Row["item"]["runId"]>>();
+  for (const { item } of rows) {
+    if (item.type !== "user_message" || item.runId === null) continue;
+    const fromRunId = restartContinuationSourceRunId(item.messageId);
+    if (fromRunId === undefined) continue;
+    const list = nextBySource.get(fromRunId) ?? [];
+    list.push(item.runId);
+    nextBySource.set(fromRunId, list);
+  }
+  const queue: Array<string> = [sourceRunId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const next of nextBySource.get(current) ?? []) {
+      if (next === null || reached.has(next)) continue;
+      reached.add(next);
+      queue.push(next);
+    }
+  }
+  return reached;
+}
+
 function isCompactedCommand(rows: ReadonlyArray<Row>, message: Row["item"]): boolean {
   if (message.type !== "user_message" || !isCompactCommand(message)) return false;
+  const continuedRuns = continuationRunIds(rows, message.runId);
   return rows.some(
     ({ item }) =>
       item.type === "compaction" &&
       item.status === "completed" &&
-      item.runId === message.runId &&
-      item.ordinal > message.ordinal,
+      item.automatic !== true &&
+      ((item.runId === message.runId && item.ordinal > message.ordinal) ||
+        (item.runId !== null && continuedRuns.has(item.runId))),
   );
 }
 

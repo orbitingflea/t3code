@@ -10467,7 +10467,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         item.runId === command.steerFollowUpOfRunId &&
         item.status === "pending"
       ) {
-        const { steerDropped: _, ...unread } = item;
+        const { steerDropped: _, captainMoveIds: _captainMoveIds, ...unread } = item;
         yield* emit(
           events,
           command,
@@ -12191,7 +12191,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: message,
       });
       if (existingItem?.type === "user_message") {
-        const { steerDropped: _, ...baseExistingItem } = existingItem;
+        const {
+          steerDropped: _,
+          captainMoveIds: _captainMoveIds,
+          ...baseExistingItem
+        } = existingItem;
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: command.threadId,
@@ -14998,20 +15002,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       last?.type === "system_notice" &&
       last.captainThread?.told === false &&
       last.captainThread.taken !== taken;
-    if (canCancel) {
+    if (canCancel && last !== undefined) {
       const pending = yield* projectionStore
         .getThreadRecords(captainThreadId, ["turnItems"], {
           turnItemTypes: ["user_message", "notification"],
           turnItemStatuses: ["pending"],
         })
         .pipe(mapDispatchError(command));
-      // A pending steer may have already sent `last` to the provider while awaiting a read receipt.
+      // A pending steer that already recorded `last` may have sent it while awaiting a receipt.
       if (
         pending.turnItems.some(
           (item) =>
-            (item.type === "notification" && item.providerTurnId !== null) ||
-            (item.type === "user_message" &&
-              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")),
+            (item.type === "notification" || item.type === "user_message") &&
+            item.steerDropped !== true &&
+            item.captainMoveIds?.includes(last.id) === true,
         )
       ) {
         canCancel = false;
@@ -16067,7 +16071,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      const { steerDropped: _, ...unread } = item;
+      const { steerDropped: _, captainMoveIds: _captainMoveIds, ...unread } = item;
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.parentThreadId,

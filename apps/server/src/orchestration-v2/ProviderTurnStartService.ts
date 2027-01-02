@@ -958,7 +958,13 @@ export const layer: Layer.Layer<
           | Pick<Extract<OrchestrationV2TurnItem, { type: "error" }>, "type" | "title" | "failure">
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "compaction" }>,
-              "type" | "title" | "driver" | "summary" | "beforeTokenCount" | "afterTokenCount"
+              | "type"
+              | "title"
+              | "driver"
+              | "automatic"
+              | "summary"
+              | "beforeTokenCount"
+              | "afterTokenCount"
             >
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
@@ -1166,10 +1172,12 @@ export const layer: Layer.Layer<
           contextUsage: null,
           updatedAt: now,
         };
+        const command = reason === "compaction_command";
         const item = {
           type: "compaction" as const,
           title: "Context compacted",
           driver: input.driver,
+          ...(command ? {} : { automatic: true }),
           ...backgroundCompactionTokenCounts(compaction, usageByRun.at(-1)),
         };
         const signal = "background-compaction";
@@ -1201,7 +1209,6 @@ export const layer: Layer.Layer<
               } satisfies OrchestrationV2DomainEvent;
             }),
         );
-        const command = reason === "compaction_command";
         return yield* writeBeforeStart({
           run,
           rootNode,

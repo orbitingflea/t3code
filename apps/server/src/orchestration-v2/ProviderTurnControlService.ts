@@ -18,6 +18,7 @@ import {
   RunAttemptId,
   ThreadId,
   type NodeId,
+  type TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -159,7 +160,6 @@ export const layer: Layer.Layer<
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
-    const serviceScope = yield* Effect.scope;
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
@@ -437,6 +437,31 @@ export const layer: Layer.Layer<
         const item = yield* steeredItem(input);
         if (item?.status !== "pending") return true;
         const now = yield* DateTime.now;
+        const captainMoveIds =
+          item.type === "user_message" || item.type === "notification"
+            ? item.captainMoveIds
+            : undefined;
+        const payload =
+          item.type === "user_message" || item.type === "notification"
+            ? (() => {
+                const { captainMoveIds: _, ...baseItem } = item;
+                return {
+                  ...baseItem,
+                  status: "completed" as const,
+                  completedAt: now,
+                  updatedAt: now,
+                };
+              })()
+            : { ...item, status: "completed" as const, completedAt: now, updatedAt: now };
+        const toldEvents =
+          captainMoveIds !== undefined && captainMoveIds.length > 0
+            ? yield* markMovesTold(
+                projections,
+                { id: input.messageId, threadId: input.threadId },
+                captainMoveIds,
+                now,
+              )
+            : [];
         const { committed } = yield* eventSink.writeIfTurnItemUnchanged({
           expected: item,
           events: [
@@ -447,8 +472,9 @@ export const layer: Layer.Layer<
               ...(item.runId === null ? {} : { runId: item.runId }),
               ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
               occurredAt: now,
-              payload: { ...item, status: "completed", completedAt: now, updatedAt: now },
+              payload,
             },
+            ...toldEvents,
           ],
         });
         return committed;
@@ -457,54 +483,53 @@ export const layer: Layer.Layer<
       Effect.asVoid,
     );
 
-    const recordMovesTold = (
-      message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">,
-      moves: Effect.Success<ReturnType<typeof readUntoldMoves>>,
-    ) =>
-      moves.length === 0
-        ? Effect.void
-        : markMovesTold(projections, message, moves).pipe(
-            Effect.flatMap((events) =>
-              events.length === 0 ? Effect.void : eventSink.write({ events }),
-            ),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not record what a captain was told", {
-                threadId: message.threadId,
-                cause,
-              }),
-            ),
-          );
-
-    const trackMovesToldOnReceipt = (
-      input: SteerInput,
-      message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">,
-      moves: Effect.Success<ReturnType<typeof readUntoldMoves>>,
-    ) => {
-      if (moves.length === 0) return Effect.void;
-      const release = quiescence.enqueue();
-      return Effect.forkIn(
-        quiescence
-          .busy(
-            Effect.sync(release).pipe(
-              Effect.andThen(awaitSteerReadOrOver(input)),
-              Effect.flatMap((reached) =>
-                reached === "read" ? recordMovesTold(message, moves) : Effect.void,
+    /**
+     * Commits untold captain move ids onto the pending steer item before `steerTurn` runs.
+     * That fences concurrent move cancellations and lets receipt ingestion mark them told
+     * atomically even if `steerTurn` fails or the process restarts before retry.
+     */
+    const recordPendingSteerMoves = Effect.fn("ProviderTurnControlService.recordPendingSteerMoves")(
+      function* (input: SteerInput, moveIds: ReadonlyArray<TurnItemId>) {
+        if (moveIds.length === 0) return { done: true as const, outcome: undefined };
+        const item = yield* steeredItem(input);
+        if (
+          item === null ||
+          item.status !== "pending" ||
+          (item.type !== "user_message" && item.type !== "notification")
+        ) {
+          return { done: true as const, outcome: settledSteerOutcome(item) };
+        }
+        const existing = item.captainMoveIds ?? [];
+        const merged = [...new Set([...existing, ...moveIds])];
+        if (merged.length === existing.length) {
+          return { done: true as const, outcome: undefined };
+        }
+        const now = yield* DateTime.now;
+        const { committed } = yield* eventSink.writeIfTurnItemUnchanged({
+          expected: item,
+          events: [
+            {
+              id: EventId.make(
+                `steer-captain-moves:${input.messageId}:${input.providerTurnId}:${DateTime.toEpochMillis(item.updatedAt)}:${merged.length}`,
               ),
-            ),
-          )
-          .pipe(Effect.ensuring(Effect.sync(release)), Effect.ignoreCause),
-        serviceScope,
-      ).pipe(Effect.asVoid);
-    };
+              type: "turn-item.updated",
+              threadId: input.threadId,
+              ...(item.runId === null ? {} : { runId: item.runId }),
+              ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+              occurredAt: now,
+              payload: { ...item, captainMoveIds: merged, updatedAt: now },
+            },
+          ],
+        });
+        return { done: committed, outcome: undefined };
+      },
+      Effect.repeat({ until: ({ done }) => done }),
+      Effect.map(({ outcome }) => outcome),
+    );
 
     /** Gives the message to the turn, and returns whether a receipt says later that it was read. */
     const deliver = Effect.fn("ProviderTurnControlService.deliverSteer")(function* (
       input: SteerInput,
-      onSentUntoldMoves?: (sent: {
-        readonly message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">;
-        readonly moves: Effect.Success<ReturnType<typeof readUntoldMoves>>;
-        readonly awaitsReceipt: boolean;
-      }) => void,
     ) {
       const context = yield* projections.getProviderControlContext(input.threadId, input);
       if (yield* stopDropsResult(context)) {
@@ -579,14 +604,26 @@ export const layer: Layer.Layer<
           : appendForkPromptContext(projected, message.context, message.id, audioPieces),
       );
       const captain = loaded.context.thread?.captain;
-      const untoldMoves =
+      const initialUntoldMoves =
         captain == null ? [] : yield* readUntoldMoves(projections, input.threadId);
+      let deliverableMoves = initialUntoldMoves;
+      if (initialUntoldMoves.length > 0) {
+        const recordedIds = new Set(initialUntoldMoves.map((move) => move.id));
+        const movesSettled = yield* recordPendingSteerMoves(input, [...recordedIds]);
+        if (movesSettled !== undefined) {
+          return { _tag: "settled", outcome: movesSettled } as const;
+        }
+        // Re-read after fencing so a move cancelled right before recording is not sent.
+        deliverableMoves = (yield* readUntoldMoves(projections, input.threadId)).filter((move) =>
+          recordedIds.has(move.id),
+        );
+      }
       const captainText =
         captain == null
           ? steerText
           : withUntoldMoves(
               withCaptainNote(steerText, deliveryMessage, yield* readCaptainInstructions()),
-              untoldMoves,
+              deliverableMoves,
             );
       const steerInput = {
         threadId: input.threadId,
@@ -623,13 +660,6 @@ export const layer: Layer.Layer<
         loaded.session.value.reportsSteerAcceptance === true ||
           (requeuedIfUnread && loaded.session.value.reportsLaunchNoticeReads === true),
       );
-      if (untoldMoves.length > 0) {
-        onSentUntoldMoves?.({
-          message: deliveryMessage,
-          moves: untoldMoves,
-          awaitsReceipt: receiptFollows,
-        });
-      }
       yield* loaded.session.value.steerTurn(steerInput).pipe(
         Effect.catchTags({
           ProviderAdapterSteerDeclinedError: (cause) =>
@@ -857,19 +887,8 @@ export const layer: Layer.Layer<
           if (ownership !== undefined && !(yield* isOwed(input, ownership))) {
             return "run-end-returns";
           }
-          let sentUntoldMoves:
-            | {
-                readonly message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">;
-                readonly moves: Effect.Success<ReturnType<typeof readUntoldMoves>>;
-                readonly awaitsReceipt: boolean;
-              }
-            | undefined;
           const answered = Effect.gen(function* () {
-            const answer = yield* Effect.result(
-              deliver(input, (sent) => {
-                sentUntoldMoves = sent;
-              }),
-            );
+            const answer = yield* Effect.result(deliver(input));
             if (Result.isSuccess(answer) && answer.success._tag === "settled") {
               return answer.success.outcome;
             }
@@ -913,18 +932,7 @@ export const layer: Layer.Layer<
             ),
             Effect.repeat({ until: isSteerOutcome }),
           );
-          const outcome = yield* Effect.raceFirst(answered, unanswered);
-          if (outcome === "taken" && sentUntoldMoves !== undefined) {
-            const currentSteerItem = sentUntoldMoves.awaitsReceipt
-              ? yield* steeredItem(input).pipe(Effect.orElseSucceed(() => undefined))
-              : undefined;
-            if (!sentUntoldMoves.awaitsReceipt || currentSteerItem?.status === "completed") {
-              yield* recordMovesTold(sentUntoldMoves.message, sentUntoldMoves.moves);
-            } else {
-              yield* trackMovesToldOnReceipt(input, sentUntoldMoves.message, sentUntoldMoves.moves);
-            }
-          }
-          return outcome;
+          return yield* Effect.raceFirst(answered, unanswered);
         },
         (effect, input) =>
           effect.pipe(

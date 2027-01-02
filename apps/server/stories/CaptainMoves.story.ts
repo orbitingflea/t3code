@@ -179,4 +179,45 @@ describe("Spec: what a working captain hears of moved threads", () => {
         ...turnsStarted(2),
       ),
   );
+
+  it.effect("marks moves told when a read receipt arrives after steerTurn fails before retry", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...give(login),
+      Story.when(Thread.queue(captain, "take care of the login thread")),
+      Story.call(Provider.steerTurn, {
+        threadId: captain,
+        text: /^take care of the login thread[\s\S]*assigned these threads[\s\S]*login/,
+      }),
+      Story.fail(Provider.steerTurn, Provider.steerError("transient disconnect")),
+      Story.emit(Provider.steerUpdated(captain, { status: "completed" })),
+      Story.advance("10 seconds"),
+      ...reactorRuns,
+      Story.emit(sent("told", "I have it.")),
+      ...turnEnds,
+      ...turnsStarted(1),
+    ),
+  );
+
+  it.effect("cancels an undone move made while an earlier steer awaits confirmation", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      Story.when(Thread.queue(captain, "keep going")),
+      Story.call(Provider.steerTurn, {
+        threadId: captain,
+        text: /^keep going/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.moveToCaptain(login, captain)),
+      Story.when(Thread.removeFromCaptain(login)),
+      Story.advance("3 seconds"),
+      ...reactorRuns,
+      Story.emit(Provider.steerUpdated(captain, { status: "completed" })),
+      Story.emit(sent("done", "Done.")),
+      ...turnEnds,
+      ...turnsStarted(1),
+    ),
+  );
 });

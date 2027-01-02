@@ -1650,6 +1650,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
     }
   >;
   promptPending?: boolean;
+  readonly manualCompaction?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
   appliedServiceTier?: string;
@@ -3183,6 +3184,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
               readonly hasPrompt?: boolean;
               readonly startSent?: boolean;
+              readonly manualCompaction?: boolean;
             }
           >(),
         );
@@ -3783,6 +3785,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const registerRootTurn = Effect.fn("CodexAdapter.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
           readonly hasPrompt?: boolean;
+          readonly manualCompaction?: boolean;
           readonly nativeTurnId: string;
           readonly startedAt: DateTime.Utc;
           readonly waitForNativeStart?: boolean;
@@ -3802,6 +3805,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const context: ActiveCodexTurnContext = {
             ...(input.waitForNativeStart ? { nativeStartReady: yield* Deferred.make<void>() } : {}),
             ...(input.hasPrompt ? { promptPending: true } : {}),
+            ...(input.manualCompaction ? { manualCompaction: true } : {}),
             input: input.turnInput,
             projectionAppThread: input.turnInput.appThread,
             projectionThreadId: input.turnInput.threadId,
@@ -7270,6 +7274,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ordinal,
               type: "compaction",
               driver: CODEX_PROVIDER,
+              ...(context.manualCompaction === true ? {} : { automatic: true }),
               status,
               ...(status === "completed" && before && latest && latest !== before
                 ? { beforeTokenCount: before.usedTokens, afterTokenCount: latest.usedTokens }
@@ -10944,7 +10949,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   withAppServerDeadline("thread/settings/update"),
                 );
               yield* Ref.update(pendingRootTurns, (current) =>
-                new Map(current).set(threadId, { turnInput }),
+                new Map(current).set(threadId, { turnInput, manualCompaction: true }),
               );
               const compact = client.request("thread/compact/start", { threadId });
               let request: Fiber.Fiber<unknown, unknown> | undefined;

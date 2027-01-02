@@ -220,6 +220,7 @@ interface ActiveTurn {
   before: string | null | undefined;
   compaction: { readonly nativeId: string; readonly startedAt: DateTime.Utc } | undefined;
   compactions: number;
+  manualCompaction: boolean;
   todoPlanId: PlanId | undefined;
   retry:
     | {
@@ -2132,6 +2133,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           nodeId: turn.input.rootNodeId,
           type: "compaction",
           driver,
+          ...(turn.manualCompaction ? {} : { automatic: true }),
           title:
             status === "running"
               ? "Compacting context"
@@ -2331,6 +2333,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       before: undefined,
       compaction: undefined,
       compactions: 0,
+      manualCompaction: false,
       todoPlanId: undefined,
       retry: undefined,
       interrupted: false,
@@ -7336,6 +7339,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       if (bare && text === "/compact") {
         if (!sending()) return;
+        turn.manualCompaction = true;
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid, cutOff);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };

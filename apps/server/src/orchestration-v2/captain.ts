@@ -193,11 +193,12 @@ export const readCompactedAt = Effect.fn("Captain.readCompactedAt")(function* (
 export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
   projections: ProjectionStoreV2["Service"],
   message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">,
-  told: Effect.Success<ReturnType<typeof readUntoldMoves>>,
+  told: ReadonlyArray<TurnItemId | Pick<OrchestrationV2TurnItem, "id">>,
+  occurredAt?: DateTime.Utc,
 ) {
   if (told.length === 0) return [];
-  const ids = new Set(told.map((item) => item.id));
-  const now = yield* DateTime.now;
+  const ids = new Set(told.map((item) => (typeof item === "string" ? item : item.id)));
+  const now = occurredAt ?? (yield* DateTime.now);
   return (yield* readUntoldMoves(projections, message.threadId)).flatMap((item) =>
     ids.has(item.id)
       ? [
@@ -450,7 +451,11 @@ export function hasUnansweredUserMessage(
       }
     } else if (item.type === "dynamic_tool" && sentMessageFromToolItem(item) !== undefined) {
       answered = Math.max(answered, item.ordinal);
-    } else if (item.type === "compaction" && item.status === "completed") {
+    } else if (
+      item.type === "compaction" &&
+      item.status === "completed" &&
+      item.automatic !== true
+    ) {
       compacted = Math.max(compacted, item.ordinal);
     }
   }

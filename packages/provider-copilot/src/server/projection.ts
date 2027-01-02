@@ -518,6 +518,7 @@ export function makeCopilotProjection(options: {
     { id, startedAt }: { readonly id: string; readonly startedAt: DateTime.Utc },
     status: Status,
     result?: CopilotEventOf<"session.compaction_complete">["data"],
+    automatic?: boolean,
   ) {
     const now = yield* DateTime.now;
     const nativeItemId = `${lane.key}:compaction:${id}`;
@@ -534,6 +535,7 @@ export function makeCopilotProjection(options: {
       }),
       type: "compaction",
       driver: COPILOT_PROVIDER,
+      ...(automatic === true ? { automatic: true } : {}),
       ...(summary === undefined ? {} : { summary }),
       ...(result?.preCompactionTokens === undefined
         ? {}

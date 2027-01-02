@@ -226,7 +226,33 @@ describe("Spec: Captains", () => {
       Story.emit(sent("reminded", "Kept release notes.")),
       Story.emit(Provider.turnCompleted(captain)),
       Story.advance("0 seconds"),
-      Story.runs(captain, ["completed", "completed", "completed", "completed"]),
+      // An automatic compaction during an ordinary /compact <instructions> prompt does not count
+      // as answering the command.
+      Story.when(Thread.send(captain, "/compact keep migration notes")),
+      Story.turnStarts(captain, "/compact keep migration notes"),
+      Story.emit(
+        Provider.turnItem(captain, {
+          id: "compaction-automatic-1",
+          type: "compaction",
+          status: "completed",
+          driver: ProviderDriverKind.make("stub"),
+          automatic: true,
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.advance("0 seconds"),
+      Story.turnStarts(captain, /message_user/),
+      Story.emit(sent("reminded-auto", "Kept migration notes.")),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.advance("0 seconds"),
+      Story.runs(captain, [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+      ]),
     );
   });
 
