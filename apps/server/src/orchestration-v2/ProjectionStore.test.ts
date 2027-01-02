@@ -24,6 +24,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -3899,6 +3900,27 @@ it.effect("SQL list older settled threads below a cursor", () =>
     assert.isTrue(step?.lineage.workflowStep);
     assert.deepEqual(yield* list(before, 0, [ProjectId.make("project:b")]), scoped);
     assert.notInclude((yield* list(before, 10)).threadIds, id("step"));
+    const compactionId = voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1"));
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:older:voice-fast-compaction",
+        makeThread(compactionId, now, {
+          projectId: ProjectId.make("project:b"),
+          title: "compaction fork",
+          lineage: {
+            parentThreadId: voiceFastThreadIdOf(id("a")),
+            relationshipToParent: "fork",
+            rootThreadId: id("a"),
+            sideChatContextThreadId: id("a"),
+          },
+          settledOverride: "settled",
+          settledAt: at(6),
+        }),
+      ),
+    );
+    assert.deepEqual(yield* list(before, 2), { threadIds: [id("a"), id("b")], counts: [] });
+    assert.deepEqual(yield* list(before, 0, [ProjectId.make("project:b")]), scoped);
+    assert.notInclude((yield* list(before, 10)).threadIds, compactionId);
   }).pipe(Effect.provide(layerTest)),
 );
 

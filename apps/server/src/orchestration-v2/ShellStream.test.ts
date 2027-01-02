@@ -30,7 +30,6 @@ import {
   dedupeShellEnrichment,
   diffThreadShell,
   guardShellChains,
-  loadOlderSettledThreadsPage,
   loadSubscriberShellSnapshot,
   omitIdleSubagentShells,
   omitOlderSettledShells,
@@ -565,92 +564,69 @@ describe("omitOlderSettledShells", () => {
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect(
-    "excludes voice-fast entries before snapshot index selection and in older settled pages",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const newest = Array.from({ length: 25 }, (_, index) =>
-          row(`new-${index}`, 1 + index / 20),
-        );
-        const settledParent = row("old-voice-parent", 30);
-        const fastSideChat = row(voiceFastThreadIdOf(ThreadId.make("old-voice-parent")), 0, {
-          settledOverride: null,
-          settledAt: null,
+  it.effect("excludes voice-fast entries before snapshot index selection", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const newest = Array.from({ length: 25 }, (_, index) => row(`new-${index}`, 1 + index / 20));
+      const settledParent = row("old-voice-parent", 30);
+      const fastSideChat = row(voiceFastThreadIdOf(ThreadId.make("old-voice-parent")), 0, {
+        settledOverride: null,
+        settledAt: null,
+        lineage: {
+          parentThreadId: settledParent.id,
+          relationshipToParent: "fork",
+          rootThreadId: settledParent.id,
+          sideChat: true,
+        },
+      });
+      const compactionFork = row(
+        voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1")),
+        0,
+        {
           lineage: {
-            parentThreadId: settledParent.id,
+            parentThreadId: fastSideChat.id,
             relationshipToParent: "fork",
             rootThreadId: settledParent.id,
-            sideChat: true,
+            sideChatContextThreadId: settledParent.id,
           },
-        });
-        const compactionFork = row(
-          voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1")),
-          0,
-          {
-            lineage: {
-              parentThreadId: fastSideChat.id,
-              relationshipToParent: "fork",
-              rootThreadId: settledParent.id,
-              sideChatContextThreadId: settledParent.id,
-            },
-          },
-        );
-        const all = [...newest, settledParent, fastSideChat, compactionFork];
-        let requestedIds: ReadonlyArray<ThreadId> | undefined;
-        const { snapshot } = yield* loadSubscriberShellSnapshot({
-          sql,
-          listShellIndex: Effect.succeed(
-            all.map((thread) => ({
-              ...thread,
-              pinnedAt: null,
-              snoozedUntil: null,
-              mayBeLive: false,
-              hasRemoteTasks: false,
-            })),
-          ),
-          readThreads: (threadIds) => {
-            requestedIds = threadIds;
-            return Effect.succeed(
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: all.filter((thread) => threadIds?.includes(thread.id) ?? true),
-                archivedThreads: [],
-              }),
-            );
-          },
-          listProjects: Effect.succeed([]),
-          latestSequence: Effect.succeed(0),
-          options: { omitIdleSubagents: true, omitOlderSettled: true },
-        });
-        expect(requestedIds).not.toContain(fastSideChat.id);
-        expect(requestedIds).not.toContain(compactionFork.id);
-        expect(requestedIds).not.toContain(settledParent.id);
-        expect(snapshot.threads.map((thread) => thread.id)).toEqual(
-          newest.map((thread) => thread.id),
-        );
-        expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 1 }]);
-
-        const page = yield* loadOlderSettledThreadsPage({
-          sql,
-          listThreads: Effect.succeed({
-            threadIds: [settledParent.id, compactionFork.id],
-            counts: [],
-          }),
-          readThreads: () =>
-            Effect.succeed(
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: [settledParent, compactionFork],
-                archivedThreads: [],
-              }),
-            ),
-          latestSequence: Effect.succeed(0),
-        });
-        expect(page.threads.map((thread) => thread.id)).toEqual([settledParent.id]);
-      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+        },
+      );
+      const all = [...newest, settledParent, fastSideChat, compactionFork];
+      let requestedIds: ReadonlyArray<ThreadId> | undefined;
+      const { snapshot } = yield* loadSubscriberShellSnapshot({
+        sql,
+        listShellIndex: Effect.succeed(
+          all.map((thread) => ({
+            ...thread,
+            pinnedAt: null,
+            snoozedUntil: null,
+            mayBeLive: false,
+            hasRemoteTasks: false,
+          })),
+        ),
+        readThreads: (threadIds) => {
+          requestedIds = threadIds;
+          return Effect.succeed(
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: 0,
+              threads: all.filter((thread) => threadIds?.includes(thread.id) ?? true),
+              archivedThreads: [],
+            }),
+          );
+        },
+        listProjects: Effect.succeed([]),
+        latestSequence: Effect.succeed(0),
+        options: { omitIdleSubagents: true, omitOlderSettled: true },
+      });
+      expect(requestedIds).not.toContain(fastSideChat.id);
+      expect(requestedIds).not.toContain(compactionFork.id);
+      expect(requestedIds).not.toContain(settledParent.id);
+      expect(snapshot.threads.map((thread) => thread.id)).toEqual(
+        newest.map((thread) => thread.id),
+      );
+      expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 1 }]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });
 

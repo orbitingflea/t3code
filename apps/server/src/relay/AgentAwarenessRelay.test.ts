@@ -900,13 +900,29 @@ describe("AgentAwarenessRelay", () => {
           sideChatContextThreadId: SECOND_THREAD_ID,
         },
       });
-      const { relay, publications } = yield* makeTestRelay({
+      const { relay, secrets, publications } = yield* makeTestRelay({
         readShell: (threadId) => Effect.succeed(threadId === compactionId ? compactionShell : null),
       });
       yield* relay.publishThread(compactionId);
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
       assert.equal(publications.length, 0);
+
+      yield* secrets.set(
+        AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
+        new TextEncoder().encode(JSON.stringify([compactionId])),
+      );
+      yield* relay.start();
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map((publication) => ({
+          threadId: publication.threadId,
+          state: publication.state,
+        })),
+        [{ threadId: compactionId, state: null }],
+      );
+      assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
     }),
   );
 
