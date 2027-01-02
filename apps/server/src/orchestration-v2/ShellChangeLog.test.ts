@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
@@ -98,6 +99,37 @@ describe("shellReplayFromChanges", () => {
         // The live tail filters with the same set.
         expect(loggedIds).toEqual(replayedIds);
       }
+    }
+  });
+
+  it("omits voice-fast threads from replay without breaking cursors or evicting listed threads", () => {
+    const fast = voiceFastThreadIdOf(ThreadId.make("parent"));
+    const compaction = voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1"));
+    const events: Array<ApplicationStoredEvent> = [
+      created(1, "parent", false),
+      created(2, "other", false),
+      created(3, fast, false),
+      created(4, compaction, false),
+      threadEvent(5, compaction, "run.updated"),
+      threadEvent(6, compaction, "thread.deleted"),
+    ];
+    const log = makeShellChangeLog(2);
+    log.record(events);
+
+    for (const afterSequence of [0, 2, 3, 4, 5, 6]) {
+      const replayedIds = new Set<string>();
+      const expected = coalesceShellApplicationEvents(
+        events
+          .filter(
+            (stored) =>
+              stored.sequence > afterSequence &&
+              shouldPublishShellApplicationEvent(stored, replayedIds),
+          )
+          .map(toShellApplicationEvent),
+      );
+      const changes = log.changesAfter(afterSequence);
+      expect(changes?.throughSequence).toBe(6);
+      expect(shellReplayFromChanges(changes!.changes, afterSequence, new Set())).toEqual(expected);
     }
   });
 });

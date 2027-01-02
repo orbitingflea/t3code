@@ -13,6 +13,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { HIDDEN_THREAD_TAG } from "@t3tools/contracts/fork/sidebarHidden";
+import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadShell,
@@ -159,6 +160,15 @@ describe("startup agent activity", () => {
         }),
         shell({ id: ThreadId.make("idle"), status: "idle" }),
         shell({ id: ThreadId.make("missing-project"), projectId: ProjectId.make("missing") }),
+        shell({
+          id: voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1")),
+          lineage: {
+            rootThreadId: SECOND_THREAD_ID,
+            parentThreadId: voiceFastThreadIdOf(SECOND_THREAD_ID),
+            relationshipToParent: "fork",
+            sideChatContextThreadId: SECOND_THREAD_ID,
+          },
+        }),
       ],
     });
     assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed]);
@@ -875,6 +885,28 @@ describe("AgentAwarenessRelay", () => {
         publications.map((publication) => publication.state?.phase ?? null),
         ["completed", null, "failed"],
       );
+    }),
+  );
+
+  it.effect("never publishes voice-fast compaction forks even without sideChat lineage", () =>
+    Effect.gen(function* () {
+      const compactionId = voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1"));
+      const compactionShell = shell({
+        id: compactionId,
+        lineage: {
+          rootThreadId: SECOND_THREAD_ID,
+          parentThreadId: voiceFastThreadIdOf(SECOND_THREAD_ID),
+          relationshipToParent: "fork",
+          sideChatContextThreadId: SECOND_THREAD_ID,
+        },
+      });
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) => Effect.succeed(threadId === compactionId ? compactionShell : null),
+      });
+      yield* relay.publishThread(compactionId);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 0);
     }),
   );
 
