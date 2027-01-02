@@ -197,6 +197,7 @@ jobs:
           start "Check i18n catalogs" vp run i18n:check
           # Files/dependencies are repo-wide; export checks cover clean workspaces only.
           start "Check unused code" vp run knip:check
+          start "Check architecture boundaries" vp run arch:check
           # Format, lint and type errors in one pass, with the Effect diagnostics.
           start "Format, lint and type check" vpr check
 

@@ -38,6 +38,7 @@
     "knip": "knip --preprocessor ./scripts/knip-schemas.ts",
     "knip:check": "node scripts/knip-check.ts",
     "knip:production": "knip --production --preprocessor ./scripts/knip-schemas.ts",
+    "arch:check": "depcruise --config .dependency-cruiser.mjs --cache node_modules/.cache/dependency-cruiser packages apps/server/src apps/web/src apps/desktop/src apps/browser-extension/src apps/mobile/src apps/mobile-nitro/src infra",
     "lint:mobile": "node scripts/mobile-native-static-check.ts",
     "mobile:install": "node scripts/mobile-native-client.ts ensure",
     "mobile:audit": "node scripts/mobile-audit.ts",
@@ -70,7 +71,9 @@
     "@effect/tsgo": "0.80.0",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
+    "dependency-cruiser": "18.9.1",
     "knip": "6.53.0",
+    "typescript": "~6.0.3",
     "vite-plus": "catalog:"
   },
   "engines": {
