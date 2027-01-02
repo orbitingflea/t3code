@@ -46,7 +46,6 @@ export function SpokenMessageTimelineRow({
         </div>
       ) : null}
       <div
-        data-thread-find-text="true"
         ref={speechMatchesRendered ? readAloudHighlightRoot(readAloudId) : undefined}
         onMouseMove={
           speechMatchesRendered

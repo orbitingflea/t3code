@@ -2578,6 +2578,7 @@ function renderFeedEntry(
     const { spokenMessage } = entry;
     const speaking = spokenMessage.status === "speaking";
     const renderedMarkdown = spokenCallMessageMarkdown(spokenMessage);
+    const speechMatchesRendered = renderedMarkdown === spokenMessage.text;
     const readAloudId = `${props.environmentId}:${props.threadId}:${entry.itemId}`;
     return (
       <View className={speaking ? "mb-1 px-1" : "mb-5 px-1"}>
@@ -2605,8 +2606,8 @@ function renderFeedEntry(
             onUseArtifactTemplate={props.onUseArtifactTemplate}
             renderImage={props.renderMarkdownImage}
             skills={props.skills}
-            readAloudId={readAloudId}
-            readAloudReadable={!speaking && renderedMarkdown === spokenMessage.text}
+            readAloudId={speechMatchesRendered ? readAloudId : undefined}
+            readAloudReadable={!speaking && speechMatchesRendered}
           />
         </MarkdownImageAvailableWidthContext>
         {!speaking && spokenMessage.text.trim().length > 0 ? (

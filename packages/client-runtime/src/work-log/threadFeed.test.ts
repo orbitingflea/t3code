@@ -4671,3 +4671,108 @@ it("treats a normally blocked voice_speak call as a non-failed blocked row", () 
     "Voice speech blocked",
   );
 });
+
+it("does not attach an older streaming reasoning source over a newer spoken reply in zen mode", () => {
+  const runId = RunId.make("run-zen-spoken-preview");
+  const threadId = ThreadId.make("thread-1");
+  const t0 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+  const t1 = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
+  const t2 = DateTime.makeUnsafe("2026-06-20T00:00:02.000Z");
+  const items: Array<OrchestrationV2TurnItem> = [
+    {
+      id: TurnItemId.make("item-user"),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      parentItemId: null,
+      nativeItemRef: null,
+      ordinal: 1,
+      type: "user_message",
+      messageId: MessageId.make("msg-user"),
+      createdBy: "user",
+      creationSource: "web",
+      inputIntent: "turn_start",
+      text: "Check status",
+      attachments: [],
+      status: "completed",
+      title: null,
+      startedAt: t0,
+      completedAt: t0,
+      updatedAt: t0,
+    },
+    {
+      id: TurnItemId.make("item-older-reasoning"),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      parentItemId: null,
+      nativeItemRef: null,
+      ordinal: 2,
+      type: "reasoning",
+      text: "Earlier thought",
+      streaming: true,
+      status: "running",
+      title: null,
+      startedAt: t1,
+      completedAt: null,
+      updatedAt: t1,
+    },
+    {
+      id: TurnItemId.make("item-newer-spoken"),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      parentItemId: null,
+      nativeItemRef: null,
+      ordinal: 3,
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__voice_speak",
+      input: { text: "All tests pass.", afterMessageId: "msg-user" },
+      output: {
+        spokenMessage: {
+          text: "All tests pass.",
+          status: "completed",
+          heardCount: 1,
+          totalSentences: 1,
+          cutoffCharIndex: 15,
+        },
+        message: "Spoken.",
+      },
+      status: "completed",
+      title: null,
+      startedAt: t2,
+      completedAt: t2,
+      updatedAt: t2,
+    },
+  ];
+  const feed = buildThreadFeed(
+    items.map((item, position) => ({
+      position,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    })),
+  );
+  const rows = deriveThreadFeedPresentation(
+    feed,
+    { runId, status: "running", startedAt: "2026-06-20T00:00:00.000Z", completedAt: null },
+    new Set(),
+    new Set(),
+    "2026-06-20T00:00:00.000Z",
+    false,
+    undefined,
+    { toolCallVisibility: "zen", revealedMessageId: null },
+  );
+  const thinking = rows.find((entry) => entry.type === "thinking");
+  expect(thinking?.type).toBe("thinking");
+  if (thinking?.type !== "thinking") return;
+  expect(thinking.label).toBe("All tests pass.");
+  expect(thinking.streamingSource).toBeUndefined();
+});

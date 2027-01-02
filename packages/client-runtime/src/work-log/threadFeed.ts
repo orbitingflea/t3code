@@ -2520,10 +2520,11 @@ function liveAnswerPreview(
           : undefined;
       const line = formatLiveThoughtPreview(entry.message.text);
       if (line === "") {
-        pendingStreamingSource ??= streamingSource;
+        if (latestSpokenLine === null) pendingStreamingSource ??= streamingSource;
         continue;
       }
-      const effectiveSource = pendingStreamingSource ?? streamingSource;
+      const effectiveSource =
+        pendingStreamingSource ?? (latestSpokenLine === null ? streamingSource : undefined);
       return {
         line: latestSpokenLine ?? line,
         ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
@@ -2564,10 +2565,11 @@ function liveAnswerPreview(
           : undefined;
       const line = formatLiveThoughtPreview(activity.workEntry.detail ?? "");
       if (line === "") {
-        pendingStreamingSource ??= streamingSource;
+        if (latestSpokenLine === null) pendingStreamingSource ??= streamingSource;
         continue;
       }
-      const effectiveSource = pendingStreamingSource ?? streamingSource;
+      const effectiveSource =
+        pendingStreamingSource ?? (latestSpokenLine === null ? streamingSource : undefined);
       return {
         line: latestSpokenLine ?? line,
         ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
