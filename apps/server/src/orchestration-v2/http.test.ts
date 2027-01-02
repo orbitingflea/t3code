@@ -565,24 +565,6 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged HTTP shell snaps
   Effect.gen(function* () {
     let allowed = true;
     const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
-    const settledId = ThreadId.make("settled-shell-etag");
-    yield* eventSink.write({
-      events: [
-        {
-          id: EventId.make("create-settled-shell-etag"),
-          type: "thread.created" as const,
-          threadId: settledId,
-          occurredAt: now,
-          payload: {
-            ...thread,
-            id: settledId,
-            lineage: { ...thread.lineage, rootThreadId: settledId },
-            settledOverride: "settled" as const,
-            settledAt: now,
-          },
-        },
-      ],
-    });
 
     const readShell = (query: string, headers?: Record<string, string>) =>
       Effect.promise(() =>
@@ -607,7 +589,8 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged HTTP shell snaps
     expect(initialRaw.eventLogId).toBeTypeOf("string");
     expect(initialRaw.compactShell).toBe(true);
     const initialBody = yield* decodeShellHttp(initialRaw);
-    expect(initialBody.threads).toHaveLength(2);
+    expect(initialBody.threads).toHaveLength(1);
+    expect(initialBody.olderSettled?.before).toBe("1970-01-01T00:00:00.000Z");
 
     for (const ifNoneMatch of [etag!, etag!.replace(/^W\//, ""), `"other", ${etag!}`, "*"]) {
       const unchanged = yield* readShell(query, { "if-none-match": ifNoneMatch });
@@ -631,19 +614,21 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged HTTP shell snaps
     expect(resumable.headers.get("etag")).toBeNull();
     expect(yield* Effect.promise(() => resumable.json())).toEqual({ resumable: true });
 
-    // Writing a new event advances snapshotSequence and invalidates the previous ETag.
-    const nextThreadId = ThreadId.make("next-shell-etag");
+    // Writing a new settled thread advances snapshotSequence and invalidates the previous ETag.
+    const settledId = ThreadId.make("settled-shell-etag");
     yield* eventSink.write({
       events: [
         {
-          id: EventId.make("create-next-shell-etag"),
+          id: EventId.make("create-settled-shell-etag"),
           type: "thread.created" as const,
-          threadId: nextThreadId,
+          threadId: settledId,
           occurredAt: now,
           payload: {
             ...thread,
-            id: nextThreadId,
-            lineage: { ...thread.lineage, rootThreadId: nextThreadId },
+            id: settledId,
+            lineage: { ...thread.lineage, rootThreadId: settledId },
+            settledOverride: "settled" as const,
+            settledAt: now,
           },
         },
       ],
@@ -653,6 +638,7 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged HTTP shell snaps
     expect(updated.headers.get("etag")).not.toBe(etag);
     const updatedBody = yield* decodeShellHttp(yield* Effect.promise(() => updated.json()));
     expect(updatedBody.snapshotSequence).toBeGreaterThan(initialBody.snapshotSequence);
+    expect(updatedBody.olderSettled?.before).toBe(DateTime.formatIso(now));
 
     // Authorization still gates before returning 304.
     allowed = false;

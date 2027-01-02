@@ -383,7 +383,8 @@ function omitOlderSettledShellsWith(
   readonly olderSettled: OrchestrationV2OlderSettledThreads;
 } {
   const nowMs = DateTime.toEpochMillis(input.now);
-  const beforeMs = facts.olderSettledBeforeMs ?? nowMs;
+  // Use epoch 0 when no thread is settled so `olderSettled.before` stays stable across requests.
+  const beforeMs = facts.olderSettledBeforeMs ?? 0;
   const ancestorIds = hiddenChildAncestorIds(input.threads);
   const threads = input.threads.filter(
     (thread) =>
