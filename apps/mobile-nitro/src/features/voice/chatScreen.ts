@@ -9,7 +9,7 @@ import { useIsFocused } from "../../lib/screenState.ts";
 import { currentAppState } from "../../platform/deviceSignals.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { describeChatScreen } from "./chatScreen.logic.ts";
+import { describeChatScreen, resolveMessageTextBounds } from "./chatScreen.logic.ts";
 
 interface Chat {
   readonly ref: ScopedThreadRef;
@@ -71,18 +71,18 @@ function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
   const composer = composers.get(threadKey)?.getFrameInWindow();
   const rows = [...messages].flatMap(([view, message]) => {
     if (message.threadKey !== threadKey) return [];
-    const { y, height } = view.getFrameInWindow();
+    const rowFrame = view.getFrameInWindow();
     // A row that the list has taken off screen measures from its own corner.
-    if (y === 0) return [];
+    if (rowFrame.y === 0) return [];
     const textFrame = textViews.get(messageTextKey(threadKey, message.key))?.getFrameInWindow();
-    const hasTextFrame = textFrame !== undefined && textFrame.y !== 0 && textFrame.height > 0;
+    const { textTop, textBottom } = resolveMessageTextBounds(rowFrame, textFrame);
     return [
       {
         ...message,
-        top: y,
-        bottom: y + height,
-        textTop: hasTextFrame ? textFrame.y : 0,
-        textBottom: hasTextFrame ? textFrame.y + textFrame.height : 0,
+        top: rowFrame.y,
+        bottom: rowFrame.y + rowFrame.height,
+        textTop,
+        textBottom,
       },
     ];
   });
