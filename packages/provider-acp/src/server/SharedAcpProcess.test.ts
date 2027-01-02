@@ -421,4 +421,66 @@ describe("makeSharedAcpProcesses", () => {
         expect(yield* connB.agent.child.isRunning).toBe(false);
       }),
   );
+
+  it.effect(
+    "waits for underlying process exitStatus when session/close fails and stops the shared process",
+    () =>
+      Effect.gen(function* () {
+        const processes = yield* makeSharedAcpProcesses<void>();
+        const agent = yield* makeAgent((message, count) =>
+          message.method === "session/close" ? undefined : answerLikeAnAgent(message, count),
+        );
+        const start = Effect.succeed({ launch: undefined, agent: agent.agent });
+
+        const scopeA = yield* Scope.make();
+        const connA = yield* processes
+          .connect({ key: "agent", start, onSession: () => Effect.void })
+          .pipe(Effect.provideService(Scope.Scope, scopeA));
+        const runtimeA = yield* AcpSessionRuntime.make({
+          spawn: { command: "unused", args: [] },
+          connect: Effect.succeed(connA.agent),
+          cwd: "/a",
+          clientInfo: { name: "test", version: "0" },
+          authMethodId: "test",
+          authenticateEagerly: true,
+          cancelBehavior: "wait-for-prompt",
+        }).pipe(
+          Effect.provideService(Scope.Scope, scopeA),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.die("unused")),
+          ),
+        );
+
+        const scopeB = yield* Scope.make();
+        yield* processes
+          .connect({ key: "agent", start, onSession: () => Effect.void })
+          .pipe(Effect.provideService(Scope.Scope, scopeB));
+
+        yield* runtimeA.start();
+
+        const closingA = yield* Scope.close(scopeA, Exit.void).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const { id } = yield* agent.next("session/close");
+        yield* agent.say({ id, error: { code: -32603, message: "busy" } });
+        yield* Fiber.join(closingA);
+
+        const exitStatusSettled = yield* Deferred.make<ChildProcessSpawner.ExitStatus>();
+        const exitStatusFiber = yield* connA.agent.child.exitStatus.pipe(
+          Effect.tap((status) => Deferred.succeed(exitStatusSettled, status)),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Effect.yieldNow;
+        expect(yield* Deferred.isDone(exitStatusSettled)).toBe(false);
+        expect(yield* connA.agent.child.isRunning).toBe(true);
+
+        yield* agent.end(143);
+        expect(yield* Fiber.join(exitStatusFiber)).toEqual({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(143),
+        });
+        expect(yield* connA.agent.child.isRunning).toBe(false);
+      }),
+  );
 });

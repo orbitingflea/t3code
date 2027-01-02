@@ -29,6 +29,7 @@ interface Connection {
   readonly stdout: Queue.Queue<Uint8Array, Cause.Done>;
   readonly stderr: Queue.Queue<Uint8Array, Cause.Done>;
   readonly ended: Deferred.Deferred<void>;
+  readonly detached: Deferred.Deferred<void>;
   readonly onSession: (sessionId: string) => Effect.Effect<void>;
 }
 
@@ -411,8 +412,12 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         else pending.delete(id);
       }
     }
+    let stoppedProcess = false;
     yield* Effect.gen(function* () {
-      if (connections.size === 0) return yield* stop;
+      if (connections.size === 0) {
+        stoppedProcess = true;
+        return yield* stop;
+      }
       const exited = Effect.exit(child.exitCode).pipe(Effect.as(true));
       // It owns its sessions until the agent has closed them. No answer can open one after that.
       const closing = Effect.gen(function* () {
@@ -436,6 +441,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         if (!Option.getOrElse(confirmed, () => false)) {
           // Stopped work must not go on, so an agent that refuses or ignores this loses its process.
           yield* Effect.logWarning("ACP agent did not close a session; ending its shared process");
+          stoppedProcess = true;
           yield* stop;
         }
         for (const sessionId of sessions) release(connection, sessionId);
@@ -443,6 +449,11 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
       // A session that is still opening runs nothing yet, so Stop need not wait for it.
       yield* opening.length === 0 ? closing : Effect.forkDetach(closing);
     }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() =>
+          stoppedProcess ? Effect.void : Deferred.succeed(connection.detached, undefined),
+        ),
+      ),
       Effect.ensuring(Queue.end(connection.stdout)),
       Effect.ensuring(Queue.end(connection.stderr)),
       Effect.ensuring(Deferred.succeed(connection.ended, undefined)),
@@ -456,6 +467,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         stdout: yield* Queue.unbounded<Uint8Array, Cause.Done>(),
         stderr: yield* Queue.unbounded<Uint8Array, Cause.Done>(),
         ended: yield* Deferred.make<void>(),
+        detached: yield* Deferred.make<void>(),
         onSession,
       };
       if (closed) return undefined;
@@ -464,7 +476,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
       const splitInput = makeLineSplitter();
       const stdout = Stream.fromQueue(connection.stdout);
       const stderr = Stream.fromQueue(connection.stderr);
-      const ended = Deferred.await(connection.ended);
+      const detached = Deferred.await(connection.detached);
       return {
         disconnect: disconnect(connection),
         child: ChildProcessSpawner.makeHandle({
@@ -479,7 +491,19 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
           all: Stream.merge(stdout, stderr),
           exitCode: Effect.raceFirst(
             child.exitCode,
-            ended.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+            detached.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+          ),
+          exitStatus: Effect.raceFirst(
+            child.exitStatus,
+            detached.pipe(
+              Effect.as<ChildProcessSpawner.ExitStatus>({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(0),
+              }),
+            ),
+          ),
+          isRunning: Deferred.isDone(connection.detached).pipe(
+            Effect.flatMap((done) => (done ? Effect.succeed(false) : child.isRunning)),
           ),
           kill: () => disconnect(connection),
         }),
