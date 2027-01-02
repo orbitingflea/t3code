@@ -1300,6 +1300,7 @@ function UserTimelineRow({
                     <InlineAudioPreview
                       key={file.id}
                       name={file.name}
+                      sizeBytes={file.sizeBytes}
                       voiceDuration={voiceMessageDuration(file)}
                       variant={audioOnly ? "bubble" : "chip"}
                       environmentId={ctx.activeThreadEnvironmentId}

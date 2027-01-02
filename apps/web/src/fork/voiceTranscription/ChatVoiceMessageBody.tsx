@@ -128,6 +128,7 @@ export function VoiceTranscriptSegment(props: {
         >
           <InlineAudioPreview
             name={file.name}
+            sizeBytes={file.sizeBytes}
             voiceDuration={voiceMessageDuration(file)}
             variant={!isCompleted && props.bubbleVariant ? "bubble" : "chip"}
             environmentId={props.environmentId}

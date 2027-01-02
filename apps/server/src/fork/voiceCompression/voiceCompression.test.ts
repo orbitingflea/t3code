@@ -11,6 +11,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -28,23 +31,54 @@ const tone = encodeSpeechWav(
   Float32Array.from({ length: 48_000 }, (_, i) => 0.4 * Math.sin((2 * Math.PI * 220 * i) / 16_000)),
 );
 
-const stageRecording = Effect.fn("test.stageRecording")(function* () {
+const stageWav = Effect.fn("test.stageWav")(function* (wav: Uint8Array) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const id = createPendingAttachmentId("wav");
   assert.isNotNull(id);
   yield* fs.makeDirectory(attachmentsDir, { recursive: true });
-  yield* fs.writeFile(path.join(attachmentsDir, `${id}.wav`), tone);
+  yield* fs.writeFile(path.join(attachmentsDir, `${id}.wav`), wav);
   const recording: ChatFileAttachment = {
     type: "file",
     id: ChatAttachmentId.make(id!),
     name: "recording-1788000000000.wav",
     mimeType: "audio/wav",
-    sizeBytes: tone.byteLength,
+    sizeBytes: wav.byteLength,
   };
   return recording;
 });
+
+const stageRecording = () => stageWav(tone);
+
+function makeWav(sampleRate: number, channels: number, pcmBytes: number, extraChunk = false) {
+  const extra = extraChunk ? 12 : 0; // "JUNK" + len(4) + 4 zero bytes
+  const buf = new ArrayBuffer(44 + extra + pcmBytes);
+  const view = new DataView(buf);
+  const writeTag = (offset: number, tag: string) => {
+    for (let i = 0; i < 4; i++) view.setUint8(offset + i, tag.charCodeAt(i));
+  };
+  writeTag(0, "RIFF");
+  view.setUint32(4, buf.byteLength - 8, true);
+  writeTag(8, "WAVE");
+  writeTag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * channels * 2, true);
+  view.setUint16(32, channels * 2, true);
+  view.setUint16(34, 16, true);
+  let offset = 36;
+  if (extraChunk) {
+    writeTag(offset, "JUNK");
+    view.setUint32(offset + 4, 4, true);
+    offset += 12;
+  }
+  writeTag(offset, "data");
+  view.setUint32(offset + 4, pcmBytes, true);
+  return new Uint8Array(buf);
+}
 
 /** An FFmpeg stand-in that writes a file with an MP4 header to its last argument. */
 const makeFakeFfmpeg = Effect.fn("test.makeFakeFfmpeg")(function* (exitCode: number) {
@@ -130,9 +164,93 @@ describe("voice compression", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.live.skipIf(windowsHost)(
+    "keeps non-recorder WAVs unchanged instead of mislabeling duration",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const ffmpeg = yield* makeFakeFfmpeg(0);
+        for (const wav of [
+          makeWav(8_000, 1, 32_000),
+          makeWav(48_000, 2, 32_000),
+          makeWav(16_000, 1, 32_000, true),
+        ]) {
+          const recording = yield* stageWav(wav);
+          const claimed = yield* claimWith(recording, ffmpeg);
+          assert.deepStrictEqual(claimed.attachments, [
+            { ...recording, id: claimed.attachments[0]!.id },
+          ]);
+          assert.strictEqual(claimed.claimedPaths.length, 1);
+          assert.isTrue(claimed.claimedPaths[0]!.endsWith(".wav"));
+          assert.deepStrictEqual(new Uint8Array(yield* fs.readFile(claimed.claimedPaths[0]!)), wav);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.live.skipIf(windowsHost)("removes partial M4A output when the M4A write fails", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const recording = yield* stageRecording();
+      const ffmpeg = yield* makeFakeFfmpeg(0);
+      const failingFs = FileSystem.makeNoop({
+        ...fs,
+        writeFile: (filePath, data, options) =>
+          filePath.startsWith(attachmentsDir) && filePath.endsWith(".m4a")
+            ? fs.writeFile(filePath, data.subarray(0, 8), options).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "FileSystem",
+                      method: "writeFile",
+                      pathOrDescriptor: filePath,
+                      description: "ENOSPC",
+                    }),
+                  ),
+                ),
+              )
+            : fs.writeFile(filePath, data, options),
+      });
+      const claimed = yield* claimWith(recording, ffmpeg).pipe(
+        Effect.provideService(FileSystem.FileSystem, failingFs),
+      );
+
+      assert.deepStrictEqual(claimed.attachments, [
+        { ...recording, id: claimed.attachments[0]!.id },
+      ]);
+      assert.strictEqual(claimed.claimedPaths.length, 1);
+      assert.isTrue(claimed.claimedPaths[0]!.endsWith(".wav"));
+      const files = yield* fs.readDirectory(attachmentsDir);
+      assert.deepStrictEqual(
+        files.filter((file) => file.endsWith(".m4a")),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.live("round-trips a recording through the host's FFmpeg", (context) =>
     Effect.gen(function* () {
-      if ((yield* findVoiceDecoder) === undefined) return context.skip();
+      const ffmpeg = yield* findVoiceDecoder;
+      if (ffmpeg === undefined) return context.skip();
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const checks = [
+        ["encoder=aac", /^Encoder aac\b/m],
+        ["muxer=ipod", /^Muxer ipod\b/m],
+        ["decoder=aac", /^Decoder aac\b/m],
+        ["demuxer=mov", /^Demuxer [^\n]*\bmov\b/m],
+      ] as const;
+      for (const [query, pattern] of checks) {
+        const output = yield* spawner
+          .string(
+            ChildProcess.make(ffmpeg, ["-hide_banner", "-h", query], {
+              stdin: "ignore",
+              stderr: "ignore",
+            }),
+          )
+          .pipe(Effect.orElseSucceed(() => ""));
+        if (!pattern.test(output)) return context.skip();
+      }
       const { compress } = yield* makeVoiceCompressor;
       const decode = yield* makeVoiceDecoder;
       const m4a = Option.getOrThrow(yield* compress(tone));

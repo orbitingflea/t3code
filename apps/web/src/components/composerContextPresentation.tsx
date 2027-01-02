@@ -307,6 +307,7 @@ function FileContextChip(props: {
     return (
       <InlineAudioPreview
         name={record.name}
+        sizeBytes={record.sizeBytes}
         voiceDuration={duration}
         file={record.file}
         environmentId={record.uploadEnvironmentId ?? actions.environmentId ?? undefined}

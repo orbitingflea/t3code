@@ -794,6 +794,7 @@ export function ComposerQueuedAttachmentRow({
               <InlineAudioPreview
                 key={attachment.id}
                 name={attachment.name}
+                sizeBytes={attachment.sizeBytes}
                 voiceDuration={duration}
                 environmentId={environmentId}
                 resource={{

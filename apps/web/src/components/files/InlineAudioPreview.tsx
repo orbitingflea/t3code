@@ -11,6 +11,7 @@ import { useVoiceSource } from "./voiceWaveform";
 
 export function InlineAudioPreview(props: {
   readonly name: string;
+  readonly sizeBytes?: number | undefined;
   readonly environmentId?: EnvironmentId | undefined;
   readonly resource?: AssetResource | undefined;
   readonly voiceDuration?: number | null;
@@ -50,7 +51,7 @@ export function InlineAudioPreview(props: {
       : fileRevision === undefined
         ? asset.url
         : `${asset.url}${asset.url.includes("?") ? "&" : "?"}file-revision=${encodeURIComponent(fileRevision)}`;
-  const source = useVoiceSource(props.name, props.voiceDuration, props.file, src);
+  const source = useVoiceSource(props.name, props.voiceDuration, props.file, src, props.sizeBytes);
   const failed = asset._tag === "Failure" || (source.url !== undefined && failedSrc === source.url);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view

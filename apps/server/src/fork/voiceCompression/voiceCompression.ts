@@ -12,6 +12,44 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
 
 const VOICE_M4A_MIME_TYPE = "audio/mp4";
+const WAV_HEADER_BYTES = 44;
+const RECORDER_SAMPLE_RATE = 16_000;
+const RECORDER_BYTE_RATE = 32_000;
+
+/**
+ * Verifies the 44-byte 16 kHz mono PCM16 WAV header written by `encodeSpeechWav` so
+ * `voiceMessageDuration`'s size-based duration matches the audio payload.
+ */
+const isRecorderWav = Effect.fn("voiceCompression.isRecorderWav")(
+  function* (wavPath: string, sizeBytes: number) {
+    if (sizeBytes <= WAV_HEADER_BYTES || sizeBytes % 2 !== 0) return false;
+    const fs = yield* FileSystem.FileSystem;
+    const file = yield* fs.open(wavPath);
+    if (Number((yield* file.stat).size) !== sizeBytes) return false;
+    const header = yield* file.readAlloc(WAV_HEADER_BYTES, { position: 0n });
+    if (Option.isNone(header) || header.value.length < WAV_HEADER_BYTES) return false;
+    const bytes = header.value;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, WAV_HEADER_BYTES);
+    const dataBytes = sizeBytes - WAV_HEADER_BYTES;
+    return (
+      view.getUint32(0, false) === 0x52494646 && // RIFF
+      view.getUint32(4, true) === sizeBytes - 8 &&
+      view.getUint32(8, false) === 0x57415645 && // WAVE
+      view.getUint32(12, false) === 0x666d7420 && // fmt
+      view.getUint32(16, true) === 16 &&
+      view.getUint16(20, true) === 1 && // PCM
+      view.getUint16(22, true) === 1 && // mono
+      view.getUint32(24, true) === RECORDER_SAMPLE_RATE &&
+      view.getUint32(28, true) === RECORDER_BYTE_RATE &&
+      view.getUint16(32, true) === 2 && // blockAlign
+      view.getUint16(34, true) === 16 && // bitsPerSample
+      view.getUint32(36, false) === 0x64617461 && // data
+      view.getUint32(40, true) === dataBytes
+    );
+  },
+  Effect.scoped,
+  Effect.orElseSucceed(() => false),
+);
 
 /**
  * Encodes recorder WAVs as M4A (AAC). Every failure, including a host without FFmpeg, gives none,
@@ -94,13 +132,14 @@ export const storeCompressedVoice = Effect.fn("voiceCompression.storeCompressedV
     readonly threadId: string;
     readonly attachment: ChatAttachment;
     readonly wavPath: string;
-    /** Receives the file's path before it is written, so cleanup also finds a partial file. */
+    /** Receives the written file's path so caller rollback can remove it. */
     readonly onStore: (path: string) => void;
   }) {
     const { attachment } = input;
     const recordedAt = /^recording-(\d{13})\.wav$/.exec(attachment.name)?.[1];
     const duration = voiceMessageDuration(attachment);
     if (recordedAt === undefined || duration === null) return null;
+    if (!(yield* isRecorderWav(input.wavPath, attachment.sizeBytes))) return null;
     const name = m4aRecordingName("voice.m4a", undefined, duration * 1_000, Number(recordedAt), {
       voiceM4a: "decode",
     });
@@ -123,9 +162,10 @@ export const storeCompressedVoice = Effect.fn("voiceCompression.storeCompressedV
     });
     if (path === null) return null;
     const fs = yield* FileSystem.FileSystem;
-    input.onStore(path);
     return yield* fs.writeFile(path, m4a.value).pipe(
+      Effect.andThen(Effect.sync(() => input.onStore(path))),
       Effect.as(compressed),
+      Effect.onError(() => fs.remove(path, { force: true }).pipe(Effect.ignore)),
       Effect.orElseSucceed(() => null),
       Effect.uninterruptible,
     );
