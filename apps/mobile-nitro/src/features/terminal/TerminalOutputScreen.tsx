@@ -23,6 +23,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
+import { resolveTerminalOutputReturnPopCount } from "./terminalOutputReturn.ts";
 
 /**
  * apps/mobile's TerminalContextSheet: the terminal's captured visible output, one row per line.
@@ -73,10 +74,11 @@ export function TerminalOutputScreen() {
       `${draft}${separator}${formatComposerContextReference(record)} `,
       "append",
     );
-    // Back to the thread, whose composer now holds the chip. Only a full-screen terminal is a route
-    // of its own; the inspector's terminal is part of the thread.
-    const overTerminalRoute = navigation.getState().routes.at(-2)?.name === "ThreadTerminal";
-    navigation.pop(overTerminalRoute ? 2 : 1);
+    // Back to the thread, whose composer now holds the chip (skipping ThreadTerminal and any
+    // intermediate screens such as Files when opened via keyboard shortcut).
+    const popCount = resolveTerminalOutputReturnPopCount(navigation.getState(), threadRef);
+    if (popCount > 0) navigation.pop(popCount);
+    else navigation.goBack();
   };
 
   return (
