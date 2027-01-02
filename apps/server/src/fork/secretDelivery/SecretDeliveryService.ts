@@ -196,7 +196,10 @@ const make = Effect.gen(function* () {
           detail: "Secret file must contain valid UTF-8 text.",
         }),
     });
-    const value = decoded.replace(/(?:\r?\n)+$/, "");
+    // Strip a single trailing newline only from single-line values (e.g. `echo` / `openssl rand`).
+    // Multi-line secrets such as OpenSSH private keys require their final newline verbatim.
+    const withoutFinalNewline = decoded.replace(/\r?\n$/, "");
+    const value = /[\r\n]/.test(withoutFinalNewline) ? decoded : withoutFinalNewline;
     if (value.trim().length === 0) {
       return yield* new SecretDeliveryError({ reason: "empty_file" });
     }

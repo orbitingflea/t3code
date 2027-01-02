@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { isActiveRun } from "../../orchestration-v2/CommandPolicy.ts";
 
 interface DispatchSecretDeliveryInput<EEmit, EProj, EDispatch> {
   readonly command: OrchestrationV2SecretDeliveryRecordCommand;
@@ -43,9 +44,26 @@ export const dispatchSecretDeliveryRecord = Effect.fn(
   const projection = yield* input.projectionStore
     .getRunCardRecords(command.threadId, command.runId, command.nodeId, "secret_delivery")
     .pipe(Effect.mapError(input.onProjectionError));
+  if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) {
+    return yield* Effect.fail(
+      input.onDispatchError(`Thread ${command.threadId} is no longer active.`),
+    );
+  }
   const run = projection.runs.find((candidate) => candidate.id === command.runId);
   if (run === undefined) {
     return yield* Effect.fail(input.onDispatchError(`Run ${command.runId} was not found.`));
+  }
+  const stopped = yield* input.projectionStore
+    .hasRunInterruptRequest(command.threadId, run.id)
+    .pipe(Effect.mapError(input.onProjectionError));
+  if (!isActiveRun(run) || stopped) {
+    return yield* Effect.fail(
+      input.onDispatchError(
+        stopped
+          ? `Run ${command.runId} was stopped.`
+          : `Run ${command.runId} is no longer active (${run.status}).`,
+      ),
+    );
   }
   const existing = projection.turnItems.find((item) => item.id === command.turnItemId);
   if (existing === undefined && run.rootNodeId !== command.nodeId) {

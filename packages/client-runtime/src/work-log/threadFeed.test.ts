@@ -1150,6 +1150,45 @@ describe("buildThreadFeed", () => {
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
   });
 
+  it("summarizes deliver_secret separately from request_secret in grouped work logs", () => {
+    const requestItem: OrchestrationV2TurnItem = {
+      ...base("req-secret", "2026-06-20T00:00:02.000Z", 1),
+      type: "dynamic_tool",
+      title: "mcp__t3-code__request_secret",
+      toolName: "mcp__t3-code__request_secret",
+      input: {},
+      output: {},
+    };
+    const deliverItem: OrchestrationV2TurnItem = {
+      ...base("del-secret", "2026-06-20T00:00:03.000Z", 2),
+      type: "dynamic_tool",
+      title: "mcp__t3-code__deliver_secret",
+      toolName: "mcp__t3-code__deliver_secret",
+      input: {},
+      output: {},
+    };
+    const failedDeliverItem: OrchestrationV2TurnItem = {
+      ...base("del-secret-failed", "2026-06-20T00:00:04.000Z", 3),
+      type: "dynamic_tool",
+      status: "failed",
+      title: "mcp__t3-code__deliver_secret",
+      toolName: "mcp__t3-code__deliver_secret",
+      input: {},
+      output: {},
+    };
+    const activities = buildThreadFeed([
+      projected(requestItem, 0),
+      projected(deliverItem, 1),
+      projected(failedDeliverItem, 2),
+    ]).flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []));
+    const [reqEntry, delEntry, failedDelEntry] = activities.map((a) => a.workEntry);
+    expect(summarizeToolGroup([delEntry!]).summary).toBe("Shared 1 secret");
+    expect(summarizeToolGroup([failedDelEntry!]).summary).toBe("Tried to share 1 secret");
+    expect(summarizeToolGroup([reqEntry!, delEntry!]).summary).toBe(
+      "Asked for 1 secret and shared 1 secret",
+    );
+  });
+
   it("labels a running command without command text by its status", () => {
     const item: OrchestrationV2TurnItem = {
       ...base("commandless", "2026-06-20T00:00:02.000Z", 1),
