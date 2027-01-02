@@ -240,20 +240,24 @@ export function getUserQueuedThreadRuns(
         !isSilentTriggerMessageId(run.userMessageId),
     );
   }
-  const shownElsewhereMessageIds = new Set(
+  const automaticCompletionMessageIds = new Set(
     projection.messages
       .filter(
         (message) =>
-          message.delegatedCompletion !== undefined ||
-          message.notification !== undefined ||
-          message.shownWhileQueued === true,
+          message.delegatedCompletion !== undefined || message.notification !== undefined,
       )
+      .map((message) => message.id),
+  );
+  const shownWhileQueuedMessageIds = new Set(
+    projection.messages
+      .filter((message) => message.shownWhileQueued === true)
       .map((message) => message.id),
   );
   return projection.runs.filter(
     (run) =>
       run.status === "queued" &&
-      !shownElsewhereMessageIds.has(run.userMessageId) &&
+      !automaticCompletionMessageIds.has(run.userMessageId) &&
+      (run.queueHeld === true || !shownWhileQueuedMessageIds.has(run.userMessageId)) &&
       !isSilentTriggerMessageId(run.userMessageId),
   );
 }

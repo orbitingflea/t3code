@@ -1332,8 +1332,12 @@ function groupAdjacentActivities(
   onRestart?: (entryIndex: number, groupedLength: number) => void,
 ): ThreadFeedEntry[] {
   const grouped: ThreadFeedEntry[] = [];
-  const pendingSteers: ThreadFeedEntry[] = [];
-  const standsUnread = createUnreadPlacement();
+  const pendingUnread: Array<{
+    readonly entry: ThreadFeedEntry;
+    readonly flushOnNewTurn: boolean;
+  }> = [];
+  const standsQueued = createUnreadPlacement();
+  const standsSteer = createUnreadPlacement();
   let firstActivityEntry: Extract<RawThreadFeedEntry, { readonly type: "activity" }> | null = null;
   let openGroupActivities: ThreadFeedActivity[] = [];
   const flushGroup = () => {
@@ -1384,41 +1388,62 @@ function groupAdjacentActivities(
       continue;
     }
 
-    if (
-      (entry.type === "message" || entry.type === "spoken-message") &&
-      standsUnread(
-        entry.type === "message"
-          ? {
-              unread: isUnreadMessage(entry.message),
-              itemId: entry.message.projectedItem?.item.id,
-            }
-          : { unread: false, itemId: entry.itemId, answersItemId: entry.answersItemId },
-      )
-    ) {
-      pendingSteers.push(entry);
-      continue;
+    if (entry.type === "message" || entry.type === "spoken-message") {
+      const itemId = entry.type === "message" ? entry.message.projectedItem?.item.id : entry.itemId;
+      const answersItemId = entry.type === "spoken-message" ? entry.answersItemId : null;
+      if (
+        standsQueued({
+          unread: entry.type === "message" && isPendingQueuedMessage(entry.message),
+          itemId,
+          answersItemId,
+        })
+      ) {
+        pendingUnread.push({ entry, flushOnNewTurn: false });
+        continue;
+      }
+      if (
+        standsSteer({
+          unread: entry.type === "message" && isPendingSteerMessage(entry.message),
+          itemId,
+          answersItemId,
+        })
+      ) {
+        pendingUnread.push({ entry, flushOnNewTurn: true });
+        continue;
+      }
     }
     if (
       entry.type === "activity" &&
       isPendingSteerNotificationItem(entry.activity.projectedItem.item)
     ) {
-      pendingSteers.push({
-        type: "activity-group",
-        id: entry.id,
-        createdAt: entry.createdAt,
-        runId: entry.runId,
-        activities: [entry.activity],
+      pendingUnread.push({
+        entry: {
+          type: "activity-group",
+          id: entry.id,
+          createdAt: entry.createdAt,
+          runId: entry.runId,
+          activities: [entry.activity],
+        },
+        flushOnNewTurn: true,
       });
       continue;
     }
     if (entry.type !== "activity") {
       flushGroup();
-      if (pendingSteers.length > 0 && entry.type === "message" && startsNewTurn(entry.message)) {
-        grouped.push(...pendingSteers);
-        pendingSteers.length = 0;
+      if (pendingUnread.length > 0 && entry.type === "message" && startsNewTurn(entry.message)) {
+        const remaining: Array<{
+          readonly entry: ThreadFeedEntry;
+          readonly flushOnNewTurn: boolean;
+        }> = [];
+        for (const pending of pendingUnread) {
+          if (pending.flushOnNewTurn) grouped.push(pending.entry);
+          else remaining.push(pending);
+        }
+        pendingUnread.length = 0;
+        pendingUnread.push(...remaining);
       }
       grouped.push(entry);
-      if (pendingSteers.length === 0) onRestart?.(entryIndex, grouped.length);
+      if (pendingUnread.length === 0) onRestart?.(entryIndex, grouped.length);
       continue;
     }
 
@@ -1453,7 +1478,9 @@ function groupAdjacentActivities(
     }
   }
   flushGroup();
-  grouped.push(...pendingSteers);
+  for (const pending of pendingUnread) {
+    grouped.push(pending.entry);
+  }
   return grouped;
 }
 
@@ -2408,11 +2435,16 @@ function isSteerMessage(message: ThreadFeedMessage): boolean {
   );
 }
 
+function isPendingSteerMessage(message: ThreadFeedMessage): boolean {
+  return message.projectedItem?.item.status === "pending" && isSteerMessage(message);
+}
+
+function isPendingQueuedMessage(message: ThreadFeedMessage): boolean {
+  return message.projectedItem?.item.status === "pending" && message.inputIntent === "queued_turn";
+}
+
 function isUnreadMessage(message: ThreadFeedMessage): boolean {
-  return (
-    message.projectedItem?.item.status === "pending" &&
-    (isSteerMessage(message) || message.inputIntent === "queued_turn")
-  );
+  return isPendingSteerMessage(message) || isPendingQueuedMessage(message);
 }
 
 function isPendingSteerNotificationItem(item: OrchestrationV2TurnItem): boolean {
