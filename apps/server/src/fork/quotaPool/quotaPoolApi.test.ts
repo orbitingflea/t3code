@@ -1433,7 +1433,7 @@ describe("quotaPoolApi", () => {
 
   it.effect("maps ECONNREFUSED cleanly while preserving TLS expiry error codes", () =>
     Effect.gen(function* () {
-      const readWithError = (code: string, message: string) =>
+      const readWithCause = (cause: Error) =>
         makeQuotaPoolApi.pipe(
           Effect.flatMap((api) =>
             api
@@ -1448,7 +1448,7 @@ describe("quotaPoolApi", () => {
                   new HttpClientError.HttpClientError({
                     reason: new HttpClientError.TransportError({
                       request,
-                      cause: Object.assign(new Error(message), { code }),
+                      cause,
                     }),
                   }),
                 ),
@@ -1456,12 +1456,31 @@ describe("quotaPoolApi", () => {
             ),
           ),
         );
+      const readWithError = (code: string, message: string) =>
+        readWithCause(Object.assign(new Error(message), { code }));
 
       const refused = yield* readWithError("ECONNREFUSED", "connect ECONNREFUSED 127.0.0.1:8731");
       expect(Result.isFailure(refused)).toBe(true);
       if (Result.isFailure(refused)) {
         expect(refused.failure.detail).toBe("Could not reach the quota pool.");
         expect(refused.failure.detail).not.toContain("ECONNREFUSED");
+      }
+
+      const connectTimeout = yield* readWithError(
+        "UND_ERR_CONNECT_TIMEOUT",
+        "Connect Timeout Error",
+      );
+      expect(Result.isFailure(connectTimeout)).toBe(true);
+      if (Result.isFailure(connectTimeout)) {
+        expect(connectTimeout.failure.detail).toBe("The connection to the quota pool timed out.");
+      }
+
+      const redirectRejected = yield* readWithCause(
+        new TypeError("fetch failed", { cause: new Error("unexpected redirect") }),
+      );
+      expect(Result.isFailure(redirectRejected)).toBe(true);
+      if (Result.isFailure(redirectRejected)) {
+        expect(redirectRejected.failure.detail).toBe("The quota pool request failed.");
       }
 
       const expired = yield* readWithError("CERT_HAS_EXPIRED", "certificate has expired");
