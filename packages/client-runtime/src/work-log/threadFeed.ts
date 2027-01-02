@@ -192,6 +192,7 @@ export interface ThreadFeedMessage {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2LinkedSender;
+  readonly sender?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageSender;
   readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
   readonly sourceThreadId: ThreadId;
@@ -4007,6 +4008,7 @@ export function buildThreadFeed(
                 ...(item.scheduledTaskId ? { scheduledTaskId: item.scheduledTaskId } : {}),
                 ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
                 ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),
+                ...(item.sender ? { sender: item.sender } : {}),
                 ...(item.idleCompaction ? { idleCompaction: item.idleCompaction } : {}),
                 ...(item.voiceTranscripts ? { voiceTranscripts: item.voiceTranscripts } : {}),
               }

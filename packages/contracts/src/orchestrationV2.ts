@@ -185,6 +185,14 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
+/** Optional identity of the human participant who sent a user message (reserved for multi-user threads). */
+export const OrchestrationV2MessageSender = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  displayName: Schema.optional(TrimmedNonEmptyString),
+  avatarUrl: Schema.optional(TrimmedNonEmptyString),
+});
+export type OrchestrationV2MessageSender = typeof OrchestrationV2MessageSender.Type;
+
 /**
  * A thread that something came from or is about. `environmentId` is absent for a thread in this
  * environment. `title` is its title then, for a client that cannot read the thread itself.
@@ -1918,6 +1926,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+  sender: Schema.optional(OrchestrationV2MessageSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /**
    * The message is the script a provider-native workflow run executes, not prose. Clients show
@@ -2421,6 +2430,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       scheduledTaskId: Schema.optional(ScheduledTaskId),
       senderThreadId: Schema.optional(ThreadId),
       linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+      sender: Schema.optional(OrchestrationV2MessageSender),
       idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
       workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
       freshContext: OrchestrationV2Run.fields.freshContext,
@@ -3876,6 +3886,7 @@ export const OrchestrationV2Command = Schema.Union([
         scheduledTaskId: Schema.optional(ScheduledTaskId),
         senderThreadId: Schema.optional(ThreadId),
         linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+        sender: Schema.optional(OrchestrationV2MessageSender),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
@@ -4153,6 +4164,7 @@ export const OrchestrationV2Command = Schema.Union([
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+    sender: Schema.optional(OrchestrationV2MessageSender),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),

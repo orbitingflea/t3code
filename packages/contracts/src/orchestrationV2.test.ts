@@ -19,6 +19,9 @@ import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2CheckpointScopeJson,
+  OrchestrationV2Command,
+  OrchestrationV2ConversationMessageJson,
+  OrchestrationV2MessageSender,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -828,5 +831,76 @@ describe("checkpoint scope and turn diff repository paths", () => {
     expect(() => decodeScopeJson({ ...scope, cwd: " ", repositoryPath: "/tmp/repo" })).toThrow();
     expect(() => decodeScopeJson({ ...scope, cwd: "/tmp/repo", repositoryPath: "\t" })).toThrow();
     expect(() => decodeRepoDiff({ ...repoDiff, repositoryPath: " " })).toThrow();
+  });
+});
+
+describe("OrchestrationV2MessageSender", () => {
+  const decodeSender = Schema.decodeUnknownSync(OrchestrationV2MessageSender);
+  const decodeCommand = Schema.decodeUnknownSync(OrchestrationV2Command);
+  const decodeMessageJson = Schema.decodeUnknownSync(OrchestrationV2ConversationMessageJson);
+
+  it("round-trips optional human sender identity across commands, messages, and turn items", () => {
+    const sender = decodeSender({
+      id: "user-alice",
+      displayName: "Alice",
+      avatarUrl: "https://example.com/alice.png",
+    });
+    const command = decodeCommand({
+      type: "message.dispatch",
+      commandId: "cmd-sender-1",
+      threadId: "thread-1",
+      messageId: "msg-sender-1",
+      text: "Hello",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      dispatchMode: { type: "start_immediately" },
+      sender,
+    });
+    expect(command.type === "message.dispatch" ? command.sender : undefined).toEqual(sender);
+
+    const message = decodeMessageJson({
+      id: "msg-sender-1",
+      threadId: "thread-1",
+      runId: "run-1",
+      nodeId: null,
+      role: "user",
+      text: "Hello",
+      attachments: [],
+      streaming: false,
+      createdBy: "user",
+      creationSource: "web",
+      createdAt: DateTime.formatIso(now),
+      updatedAt: DateTime.formatIso(now),
+      sender,
+    });
+    expect(message.sender).toEqual(sender);
+
+    const item = decodeOrchestrationV2TurnItemJson({
+      id: "item-sender-1",
+      threadId: "thread-1",
+      runId: "run-1",
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: DateTime.formatIso(now),
+      completedAt: DateTime.formatIso(now),
+      updatedAt: DateTime.formatIso(now),
+      createdBy: "user",
+      creationSource: "web",
+      type: "user_message",
+      messageId: "msg-sender-1",
+      inputIntent: "turn_start",
+      text: "Hello",
+      attachments: [],
+      sender,
+    });
+    expect(item.type === "user_message" ? item.sender : undefined).toEqual(sender);
+    expect(() => decodeSender({ id: "   " })).toThrow();
   });
 });
