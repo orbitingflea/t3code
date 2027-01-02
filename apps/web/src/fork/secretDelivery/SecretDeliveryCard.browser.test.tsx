@@ -183,4 +183,36 @@ describe("SecretDeliveryCard", () => {
       .element(page.getByText("Deploy Token · Available in the original thread"))
       .toBeVisible();
   });
+
+  it("discards revealed values when read access is lost and stays masked when access returns", async () => {
+    const readSecret = vi.fn<SecretDeliveryReadAction>(async () => ({
+      _tag: "Success",
+      value: { values: { "": "sk-secret-123" } },
+    }));
+    const item = makeItem();
+
+    await using screen = await render(
+      <SecretDeliveryCardView item={item} visibility="local" canRead readSecret={readSecret} />,
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Show Deploy Token" }));
+    await expect.element(page.getByLabelText("Deploy Token")).toHaveValue("sk-secret-123");
+
+    await screen.rerender(
+      <SecretDeliveryCardView
+        item={item}
+        visibility="local"
+        canRead={false}
+        readSecret={readSecret}
+      />,
+    );
+    await expect.element(page.getByText("Deploy Token · Private secret")).toBeVisible();
+
+    await screen.rerender(
+      <SecretDeliveryCardView item={item} visibility="local" canRead readSecret={readSecret} />,
+    );
+    const input = page.getByLabelText("Deploy Token");
+    await expect.element(input).toHaveAttribute("type", "password");
+    expect(readSecret).toHaveBeenCalledTimes(1);
+  });
 });

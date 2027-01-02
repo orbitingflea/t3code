@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createSecretDeliveryCardController,
   isSecretDeliveryGoneError,
-  secretDeliveryCardDisplay,
   secretDeliveryCardErrorMessage,
   secretDeliveryDisplay,
   secretDeliveryFailureMessage,
@@ -15,14 +14,11 @@ import {
   secretDeliveryLink,
   secretDeliveryPrivacyLabel,
   secretDeliveryPrivacyNote,
-  secretDeliveryRemainingMs,
   type SecretDeliveryReadAction,
   type SecretDeliveryReadResult,
 } from "./secretDelivery.ts";
 
 const futureIso = IsoDateTime.make("2099-01-02T00:00:00.000Z");
-const nowBefore = Date.parse("2026-01-01T12:00:00.000Z");
-const nowAfter = Date.parse("2099-01-02T00:00:01.000Z");
 
 describe("secretDelivery client-runtime helpers", () => {
   afterEach(() => {
@@ -45,30 +41,22 @@ describe("secretDelivery client-runtime helpers", () => {
   });
 
   it("derives active, expired, inherited, and unprivileged display states", () => {
-    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "local", nowBefore, true)).toEqual({
+    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "local", true, false)).toEqual({
       kind: "active",
       expiresAtMs: Date.parse(futureIso),
     });
-    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "local", nowAfter, true)).toEqual({
+    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "local", true, true)).toEqual({
       kind: "expired",
       label: "Expired",
     });
-    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "inherited", nowBefore, true)).toEqual({
+    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "inherited", true, false)).toEqual({
       kind: "unavailable",
       label: "Available in the original thread",
     });
-    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "local", nowBefore, false)).toEqual({
+    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "local", false, false)).toEqual({
       kind: "unavailable",
       label: "Private secret",
     });
-    expect(secretDeliveryCardDisplay({ expiresAt: futureIso }, "local", true, true)).toEqual({
-      kind: "expired",
-      label: "Expired",
-    });
-    expect(secretDeliveryRemainingMs({ expiresAt: futureIso }, nowBefore)).toBe(
-      Date.parse(futureIso) - nowBefore,
-    );
-    expect(secretDeliveryRemainingMs({ expiresAt: futureIso }, nowAfter)).toBe(0);
   });
 
   it("resolves card copy, display labels, and errors through the provided message resolver", () => {
@@ -78,24 +66,22 @@ describe("secretDelivery client-runtime helpers", () => {
     expect(secretDeliveryPrivacyNote(resolve)).toBe(
       "[i18n:Kept out of chat and model context. Available to view or copy for 24 hours.]",
     );
-    expect(
-      secretDeliveryDisplay({ expiresAt: futureIso }, "local", nowAfter, true, resolve),
-    ).toEqual({
+    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "local", true, true, resolve)).toEqual({
       kind: "expired",
       label: "[i18n:Expired]",
     });
     expect(
-      secretDeliveryDisplay({ expiresAt: futureIso }, "inherited", nowBefore, true, resolve),
+      secretDeliveryDisplay({ expiresAt: futureIso }, "inherited", true, false, resolve),
     ).toEqual({
       kind: "unavailable",
       label: "[i18n:Available in the original thread]",
     });
-    expect(
-      secretDeliveryDisplay({ expiresAt: futureIso }, "local", nowBefore, false, resolve),
-    ).toEqual({
-      kind: "unavailable",
-      label: "[i18n:Private secret]",
-    });
+    expect(secretDeliveryDisplay({ expiresAt: futureIso }, "local", false, false, resolve)).toEqual(
+      {
+        kind: "unavailable",
+        label: "[i18n:Private secret]",
+      },
+    );
     expect(
       secretDeliveryFailureMessage(new SecretDeliveryError({ reason: "expired" }), resolve),
     ).toBe("[i18n:This secret has expired.]");
@@ -255,6 +241,57 @@ describe("secretDelivery client-runtime helpers", () => {
     controller.dispose();
   });
 
+  it("prevents a late revealed copy from clearing a newer reveal's loading or error state", async () => {
+    const controller = createSecretDeliveryCardController({
+      expiresAt: futureIso,
+      copiedResetMs: 0,
+    });
+    const readSuccess: SecretDeliveryReadAction = async () => ({
+      _tag: "Success",
+      value: { values: { "": "sk-secret" } },
+    });
+
+    await controller.toggleReveal("", readSuccess);
+
+    let resolveCopy: ((ok: boolean) => void) | undefined;
+    const copyPromise = controller.copyField(
+      "",
+      readSuccess,
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveCopy = resolve;
+        }),
+    );
+
+    await controller.toggleReveal("", readSuccess);
+
+    let resolveSecondRead: ((result: SecretDeliveryReadResult) => void) | undefined;
+    const secondRevealPromise = controller.toggleReveal(
+      "",
+      () =>
+        new Promise<SecretDeliveryReadResult>((resolve) => {
+          resolveSecondRead = resolve;
+        }),
+    );
+    expect(controller.getSnapshot().loading).toBe(true);
+
+    resolveCopy?.(true);
+    await copyPromise;
+    expect(controller.getSnapshot()).toMatchObject({
+      loading: true,
+      copiedKey: null,
+    });
+
+    const readErr = new SecretDeliveryError({ reason: "read_failed" });
+    resolveSecondRead?.({ _tag: "Failure", cause: Cause.fail(readErr) });
+    await secondRevealPromise;
+    expect(controller.getSnapshot()).toMatchObject({
+      loading: false,
+      error: { kind: "read", failure: readErr },
+    });
+    controller.dispose();
+  });
+
   it("reports read errors and expiration without reporting a clipboard error during masked copy", async () => {
     const expiredController = createSecretDeliveryCardController({
       expiresAt: futureIso,
@@ -299,12 +336,12 @@ describe("secretDelivery client-runtime helpers", () => {
     failedController.dispose();
   });
 
-  it("expires on wall clock and clears cached values", async () => {
+  it("expires on wall clock, clears cached values, and drops reads arriving after the deadline", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.parse("2026-01-01T00:00:00.000Z"));
-    const controller = createSecretDeliveryCardController({
-      expiresAt: IsoDateTime.make("2026-01-01T00:00:10.000Z"),
-    });
+    const expiresAt = IsoDateTime.make("2026-01-01T00:00:10.000Z");
+
+    const controller = createSecretDeliveryCardController({ expiresAt });
     const unsubscribe = controller.subscribe(() => {});
 
     await controller.toggleReveal("", async () => ({
@@ -323,5 +360,34 @@ describe("secretDelivery client-runtime helpers", () => {
     expect(controller.getSnapshot().revealedKeys.size).toBe(0);
     unsubscribe();
     controller.dispose();
+
+    vi.setSystemTime(Date.parse("2026-01-01T00:00:00.000Z"));
+    const lateController = createSecretDeliveryCardController({ expiresAt });
+    let resolveLateRead: ((result: SecretDeliveryReadResult) => void) | undefined;
+    let clipboardSaw: string | null | undefined;
+    const lateCopy = lateController.copyField(
+      "",
+      () =>
+        new Promise<SecretDeliveryReadResult>((resolve) => {
+          resolveLateRead = resolve;
+        }),
+      async (text) => {
+        clipboardSaw = await text;
+        return clipboardSaw !== null;
+      },
+    );
+
+    vi.setSystemTime(Date.parse("2026-01-01T00:00:15.000Z"));
+    resolveLateRead?.({ _tag: "Success", value: { values: { "": "sk-too-late" } } });
+    await lateCopy;
+
+    expect(clipboardSaw).toBeNull();
+    expect(lateController.getSnapshot()).toMatchObject({
+      expired: true,
+      values: null,
+      copiedKey: null,
+      error: null,
+    });
+    lateController.dispose();
   });
 });

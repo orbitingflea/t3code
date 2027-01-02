@@ -1,8 +1,8 @@
 import {
   createSecretDeliveryCardController,
   SECRET_DELIVERY_MASK,
-  secretDeliveryCardDisplay,
   secretDeliveryCardErrorMessage,
+  secretDeliveryDisplay,
   secretDeliveryFields,
   secretDeliveryLink,
   secretDeliveryPrivacyLabel,
@@ -42,11 +42,14 @@ const copySecret: SecretDeliveryCopyAction = async (text) => {
   return tryCopyTextWithHaptic(value, { target: "secret" });
 };
 
-function useSecretDeliveryCard(item: SecretDeliveryItem): {
+function useSecretDeliveryCard(
+  item: SecretDeliveryItem,
+  canInteract: boolean,
+): {
   readonly controller: SecretDeliveryCardController;
   readonly state: SecretDeliveryCardState;
 } {
-  const key = `${item.id}\u0000${item.expiresAt}`;
+  const key = `${item.id}\u0000${item.expiresAt}\u0000${canInteract ? "1" : "0"}`;
   const [entry, setEntry] = useState(() => ({
     key,
     controller: createSecretDeliveryCardController({ expiresAt: item.expiresAt }),
@@ -91,14 +94,11 @@ function SecretDeliveryCardBody(props: {
   const { item } = props;
   const messages = useMessages();
   const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
-  const { controller, state } = useSecretDeliveryCard(item);
-  const display = secretDeliveryCardDisplay(
+  const { controller, state } = useSecretDeliveryCard(
     item,
-    props.visibility,
-    canRead,
-    state.expired,
-    messages,
+    props.visibility === "local" && canRead,
   );
+  const display = secretDeliveryDisplay(item, props.visibility, canRead, state.expired, messages);
 
   if (display.kind !== "active") {
     return (

@@ -56,23 +56,15 @@ export type SecretDeliveryDisplay =
   | { readonly kind: "expired"; readonly label: string }
   | { readonly kind: "unavailable"; readonly label: string };
 
-export function secretDeliveryRemainingMs(
+export function secretDeliveryDisplay(
   item: Pick<SecretDeliveryItem, "expiresAt">,
-  nowMs: number,
-): number {
-  const expiresAtMs = Date.parse(item.expiresAt);
-  if (!Number.isFinite(expiresAtMs)) return 0;
-  return Math.max(0, expiresAtMs - nowMs);
-}
-
-function secretDeliveryStatusDisplay(
-  expiresAtMs: number,
   visibility: "local" | "inherited" | "synthetic",
   canRead: boolean,
   expired: boolean,
-  resolve: M,
+  resolve: M = mSource,
 ): SecretDeliveryDisplay {
-  if (expired) {
+  const expiresAtMs = Date.parse(item.expiresAt);
+  if (expired || !Number.isFinite(expiresAtMs)) {
     return { kind: "expired", label: resolve(msg("Expired")) };
   }
   if (visibility !== "local") {
@@ -82,40 +74,6 @@ function secretDeliveryStatusDisplay(
     return { kind: "unavailable", label: resolve(msg("Private secret")) };
   }
   return { kind: "active", expiresAtMs };
-}
-
-export function secretDeliveryDisplay(
-  item: Pick<SecretDeliveryItem, "expiresAt">,
-  visibility: "local" | "inherited" | "synthetic",
-  nowMs: number,
-  canRead: boolean,
-  resolve: M = mSource,
-): SecretDeliveryDisplay {
-  const expiresAtMs = Date.parse(item.expiresAt);
-  return secretDeliveryStatusDisplay(
-    expiresAtMs,
-    visibility,
-    canRead,
-    !Number.isFinite(expiresAtMs) || nowMs >= expiresAtMs,
-    resolve,
-  );
-}
-
-export function secretDeliveryCardDisplay(
-  item: Pick<SecretDeliveryItem, "expiresAt">,
-  visibility: "local" | "inherited" | "synthetic",
-  canRead: boolean,
-  expired: boolean,
-  resolve: M = mSource,
-): SecretDeliveryDisplay {
-  const expiresAtMs = Date.parse(item.expiresAt);
-  return secretDeliveryStatusDisplay(
-    expiresAtMs,
-    visibility,
-    canRead,
-    expired || !Number.isFinite(expiresAtMs),
-    resolve,
-  );
 }
 
 export function secretDeliveryLink(item: Pick<SecretDeliveryItem, "url" | "reason">) {
@@ -226,7 +184,7 @@ export function createSecretDeliveryCardController(
 
   let disposed = false;
   let sessionGeneration = 0;
-  let copyGeneration = 0;
+  let actionGeneration = 0;
   let stopExpiration = () => {};
   let stopCopiedReset = () => {};
 
@@ -281,16 +239,26 @@ export function createSecretDeliveryCardController(
     });
   };
 
+  const refreshExpired = () => {
+    if (state.expired || expirationStore === null) return;
+    expirationStore.refresh();
+    if (expirationStore.getSnapshot()) {
+      markExpired();
+    }
+  };
+
   const markCopied = (key: string) => {
     clearCopiedReset();
     update({ copiedKey: key, loading: false, error: null });
     if (copiedResetMs > 0) {
-      stopCopiedReset = deadlineStore(deadlineAfter(copiedResetMs)).subscribe(() => {
-        stopCopiedReset = () => {};
+      const unsubscribe = deadlineStore(deadlineAfter(copiedResetMs)).subscribe(() => {
+        if (stopCopiedReset === unsubscribe) stopCopiedReset = () => {};
+        unsubscribe();
         if (!disposed && state.copiedKey === key) {
           update({ copiedKey: null });
         }
       });
+      stopCopiedReset = unsubscribe;
     }
   };
 
@@ -338,8 +306,10 @@ export function createSecretDeliveryCardController(
 
     async toggleReveal(key, readSecret) {
       if (disposed) return;
-      expirationStore?.refresh();
+      refreshExpired();
       if (state.expired || state.loading) return;
+
+      const generation = ++actionGeneration;
 
       if (state.revealedKeys.has(key)) {
         const next = new Set(state.revealedKeys);
@@ -369,12 +339,28 @@ export function createSecretDeliveryCardController(
       try {
         result = await readSecret();
       } catch (failure) {
-        if (disposed || session !== sessionGeneration || state.expired) return;
+        refreshExpired();
+        if (
+          disposed ||
+          session !== sessionGeneration ||
+          state.expired ||
+          generation !== actionGeneration
+        ) {
+          return;
+        }
         update({ loading: false, error: { kind: "read", failure } });
         return;
       }
 
-      if (disposed || session !== sessionGeneration || state.expired) return;
+      refreshExpired();
+      if (
+        disposed ||
+        session !== sessionGeneration ||
+        state.expired ||
+        generation !== actionGeneration
+      ) {
+        return;
+      }
 
       if (result._tag === "Success") {
         const loaded = result.value.values;
@@ -402,11 +388,11 @@ export function createSecretDeliveryCardController(
 
     async copyField(key, readSecret, copySecret) {
       if (disposed) return;
-      expirationStore?.refresh();
+      refreshExpired();
       if (state.expired || state.loading) return;
 
       const session = sessionGeneration;
-      const generation = ++copyGeneration;
+      const generation = ++actionGeneration;
 
       if (state.values !== null) {
         const secret = Object.hasOwn(state.values, key) ? state.values[key] : undefined;
@@ -421,11 +407,12 @@ export function createSecretDeliveryCardController(
         } catch {
           copied = false;
         }
+        refreshExpired();
         if (
           disposed ||
           session !== sessionGeneration ||
           state.expired ||
-          generation !== copyGeneration
+          generation !== actionGeneration
         ) {
           return;
         }
@@ -446,13 +433,25 @@ export function createSecretDeliveryCardController(
         try {
           result = await readSecret();
         } catch (failure) {
-          if (!disposed && session === sessionGeneration && !state.expired) {
+          refreshExpired();
+          if (
+            !disposed &&
+            session === sessionGeneration &&
+            !state.expired &&
+            generation === actionGeneration
+          ) {
             update({ loading: false, error: { kind: "read", failure } });
           }
           return { status: "handled" };
         }
 
-        if (disposed || session !== sessionGeneration || state.expired) {
+        refreshExpired();
+        if (
+          disposed ||
+          session !== sessionGeneration ||
+          state.expired ||
+          generation !== actionGeneration
+        ) {
           return { status: "handled" };
         }
 
@@ -492,11 +491,12 @@ export function createSecretDeliveryCardController(
 
       const readOutcome = await readOutcomePromise;
 
+      refreshExpired();
       if (
         disposed ||
         session !== sessionGeneration ||
         state.expired ||
-        generation !== copyGeneration
+        generation !== actionGeneration
       ) {
         return;
       }

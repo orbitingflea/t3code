@@ -1,8 +1,8 @@
 import {
   createSecretDeliveryCardController,
   SECRET_DELIVERY_MASK,
-  secretDeliveryCardDisplay,
   secretDeliveryCardErrorMessage,
+  secretDeliveryDisplay,
   secretDeliveryFields,
   secretDeliveryPrivacyLabel,
   secretDeliveryPrivacyNote,
@@ -76,11 +76,14 @@ export const writeSecretToClipboard: SecretDeliveryCopyAction = async (text) => 
   return writeTextToClipboard(resolved);
 };
 
-function useSecretDeliveryCard(item: SecretDeliveryItem): {
+function useSecretDeliveryCard(
+  item: SecretDeliveryItem,
+  canInteract: boolean,
+): {
   readonly controller: SecretDeliveryCardController;
   readonly state: SecretDeliveryCardState;
 } {
-  const key = `${item.id}\u0000${item.expiresAt}`;
+  const key = `${item.id}\u0000${item.expiresAt}\u0000${canInteract ? "1" : "0"}`;
   const [entry, setEntry] = useState(() => ({
     key,
     controller: createSecretDeliveryCardController({ expiresAt: item.expiresAt }),
@@ -156,8 +159,11 @@ export function SecretDeliveryCardView(props: {
 }) {
   const { item } = props;
   const messages = useMessages();
-  const { controller, state } = useSecretDeliveryCard(item);
-  const display = secretDeliveryCardDisplay(
+  const { controller, state } = useSecretDeliveryCard(
+    item,
+    props.visibility === "local" && props.canRead,
+  );
+  const display = secretDeliveryDisplay(
     item,
     props.visibility,
     props.canRead,
