@@ -438,6 +438,14 @@ interface PiPromptSend {
   readonly record: PiRpcRecord;
   readonly steer?: ProviderAdapter.ProviderAdapterTurnMessage;
   readonly inlineContextLength?: number;
+  readonly steerAck?: {
+    readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+    readonly deferred: Deferred.Deferred<
+      void,
+      | ProviderAdapter.ProviderAdapterSteerDeclinedError
+      | ProviderAdapter.ProviderAdapterProtocolError
+    >;
+  };
 }
 
 interface PiThreadState {
@@ -736,6 +744,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               pendingPromptResponsesDrained,
               protocolError("Pi session closed while awaiting prompt acknowledgment"),
             );
+          yield* failPendingSteers(
+            pendingPromptResponses,
+            "Pi session closed while awaiting steer acknowledgment",
+          );
+          yield* failPendingSteers(
+            heldPrompts,
+            "Pi session closed while awaiting steer acknowledgment",
+          );
           if (extensionStatusReset !== null)
             yield* Deferred.fail(
               extensionStatusReset.ready,
@@ -787,6 +803,36 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // Whether this adapter turned on the extension's compaction point reports.
       let compactionPointReporting = false;
       const heldPrompts: Array<PiPromptSend> = [];
+      const steerSendPermit = Semaphore.makeUnsafe(1);
+      const declinePendingSteers = (
+        entries: ReadonlyArray<PiPromptSend>,
+        providerTurnId?: OrchestrationV2ProviderTurn["id"],
+      ) =>
+        Effect.forEach(
+          entries,
+          (entry) =>
+            entry.steerAck === undefined ||
+            (providerTurnId !== undefined && entry.providerTurnId !== providerTurnId)
+              ? Effect.void
+              : Deferred.fail(
+                  entry.steerAck.deferred,
+                  new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                    driver: PI_PROVIDER,
+                    providerThreadId: entry.steerAck.providerThreadId,
+                    providerTurnId: entry.providerTurnId,
+                  }),
+                ).pipe(Effect.asVoid),
+          { discard: true },
+        );
+      const failPendingSteers = (entries: ReadonlyArray<PiPromptSend>, message: string) =>
+        Effect.forEach(
+          entries,
+          (entry) =>
+            entry.steerAck === undefined
+              ? Effect.void
+              : Deferred.fail(entry.steerAck.deferred, protocolError(message)).pipe(Effect.asVoid),
+          { discard: true },
+        );
       // Prompts sent before the pump observed compaction_start are rejected
       // after it; they precede every prompt held since.
       let rejectedHeldCount = 0;
@@ -991,7 +1037,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         connection = started.connection;
         // The replaced Pi's compaction never ends, so prompts it held would wait forever.
         yield* sessionEventPermit.withPermits(1)(
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            yield* failPendingSteers(
+              pendingPromptResponses,
+              "Pi connection replaced while awaiting steer acknowledgment",
+            );
+            yield* failPendingSteers(
+              heldPrompts,
+              "Pi connection replaced while awaiting steer acknowledgment",
+            );
             nativeCompacting = false;
             preparedMayBeInstalled = false;
             compactionPointReporting = false;
@@ -2385,6 +2439,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           }
         }
         yield* cancelPendingPrompts(completedAt);
+        yield* declinePendingSteers(pendingPromptResponses, turn.providerTurn.id);
+        yield* declinePendingSteers(heldPrompts, turn.providerTurn.id);
         // Stop or process exit drops Pi's queue, so an unread steer was lost; otherwise Pi read it before settling.
         for (const messageId of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(
@@ -3117,6 +3173,20 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   queued ? "pending" : "completed",
                 );
               }
+              if (pendingPrompt?.steerAck !== undefined) {
+                if (responseTurn !== null) {
+                  yield* Deferred.succeed(pendingPrompt.steerAck.deferred, undefined);
+                } else {
+                  yield* Deferred.fail(
+                    pendingPrompt.steerAck.deferred,
+                    new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                      driver: PI_PROVIDER,
+                      providerThreadId: pendingPrompt.steerAck.providerThreadId,
+                      providerTurnId: pendingPrompt.providerTurnId,
+                    }),
+                  );
+                }
+              }
               // Consumed input may emit no agent_settled; probe idle behind preceding native events.
               if (
                 responseTurn !== null &&
@@ -3135,7 +3205,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (event["success"] !== false) return;
             if (command === "steer" || pendingPrompt?.kind === "steer") {
               // A rejected steer refuses only that message; its target turn keeps running.
-              if (pendingPrompt?.steer !== undefined && responseTurn !== null)
+              const declinedViaAck =
+                pendingPrompt?.steerAck !== undefined
+                  ? yield* Deferred.fail(
+                      pendingPrompt.steerAck.deferred,
+                      new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                        driver: PI_PROVIDER,
+                        providerThreadId: pendingPrompt.steerAck.providerThreadId,
+                        providerTurnId: pendingPrompt.providerTurnId,
+                      }),
+                    )
+                  : false;
+              if (!declinedViaAck && pendingPrompt?.steer !== undefined && responseTurn !== null)
                 yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "cancelled");
               yield* Effect.logWarning("Pi rejected a steer message.", {
                 errorLength: recordString(event, "error")?.length,
@@ -3287,8 +3368,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     turn?.providerTurn.id !== held.providerTurnId ||
                     turn.interrupted ||
                     stopRequested
-                  )
+                  ) {
+                    if (held.steerAck !== undefined) {
+                      yield* Deferred.fail(
+                        held.steerAck.deferred,
+                        new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                          driver: PI_PROVIDER,
+                          providerThreadId: held.steerAck.providerThreadId,
+                          providerTurnId: held.providerTurnId,
+                        }),
+                      );
+                    }
                     continue;
+                  }
                   yield* sendPrompt(held);
                   releasedPromptTurnId = held.providerTurnId;
                 }
@@ -3326,6 +3418,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   pendingPromptResponsesDrained,
                   protocolError("Pi transport closed while awaiting prompt acknowledgment"),
                 );
+              yield* failPendingSteers(
+                pendingPromptResponses,
+                "Pi transport closed while awaiting steer acknowledgment",
+              );
+              yield* failPendingSteers(
+                heldPrompts,
+                "Pi transport closed while awaiting steer acknowledgment",
+              );
               if (extensionStatusReset !== null)
                 yield* Deferred.fail(
                   extensionStatusReset.ready,
@@ -4720,52 +4820,75 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     steerInput.message.attachments,
                   )
                 : null;
-            // prompt with steer atomically queues or starts; fire-and-forget under the permit avoids dialog deadlocks.
+            // Serialize steers and await Pi's prompt response outside sessionEventPermit so
+            // extension dialogs never deadlock and a rejected steer declines before the next sends.
             // /compact uses its RPC, which aborts the agent first.
-            yield* sessionEventPermit.withPermits(1)(
+            yield* steerSendPermit.withPermits(1)(
               Effect.gen(function* () {
-                if (threadState?.activeTurn !== turn) {
-                  return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
+                const steerAck =
+                  compactCommand === null && payload !== null
+                    ? {
+                        providerThreadId: steerInput.providerThread.id,
+                        deferred: yield* Deferred.make<
+                          void,
+                          | ProviderAdapter.ProviderAdapterSteerDeclinedError
+                          | ProviderAdapter.ProviderAdapterProtocolError
+                        >(),
+                      }
+                    : undefined;
+                yield* sessionEventPermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (threadState?.activeTurn !== turn) {
+                      return yield* protocolError(
+                        `Pi turn ${steerInput.providerTurnId} is not active`,
+                      );
+                    }
+                    if (compactCommand !== null) {
+                      turn.manualCompactInFlight = true;
+                      yield* connection.send(compactRpcRecord(compactCommand));
+                      pendingCompactResponses.push({
+                        providerTurnId: turn.providerTurn.id,
+                        kind: "steer",
+                      });
+                      // Pi would refuse a refused /compact again, so it is never sent twice.
+                      yield* emitSteerStatus(turn, steerInput.message.messageId, "completed");
+                    } else if (payload !== null) {
+                      // Only this process holds the prompt until the compaction ends.
+                      if (nativeCompacting)
+                        yield* emitSteerStatus(turn, steerInput.message.messageId, "pending");
+                      yield* sendPrompt({
+                        providerTurnId: turn.providerTurn.id,
+                        kind: "steer",
+                        steer: steerInput.message,
+                        ...(steerAck === undefined ? {} : { steerAck }),
+                        record: {
+                          type: "prompt",
+                          message: payload.message,
+                          streamingBehavior: "steer",
+                          ...(payload.images.length === 0 ? {} : { images: payload.images }),
+                        },
+                      });
+                    }
+                    turn.settleProbeGeneration += 1;
+                  }),
+                );
+                if (steerAck !== undefined) {
+                  yield* Deferred.await(steerAck.deferred);
                 }
-                if (compactCommand !== null) {
-                  turn.manualCompactInFlight = true;
-                  yield* connection.send(compactRpcRecord(compactCommand));
-                  pendingCompactResponses.push({
-                    providerTurnId: turn.providerTurn.id,
-                    kind: "steer",
-                  });
-                  // Pi would refuse a refused /compact again, so it is never sent twice.
-                  yield* emitSteerStatus(turn, steerInput.message.messageId, "completed");
-                } else if (payload !== null) {
-                  // Only this process holds the prompt until the compaction ends.
-                  if (nativeCompacting)
-                    yield* emitSteerStatus(turn, steerInput.message.messageId, "pending");
-                  yield* sendPrompt({
-                    providerTurnId: turn.providerTurn.id,
-                    kind: "steer",
-                    steer: steerInput.message,
-                    record: {
-                      type: "prompt",
-                      message: payload.message,
-                      streamingBehavior: "steer",
-                      ...(payload.images.length === 0 ? {} : { images: payload.images }),
-                    },
-                  });
-                }
-                turn.settleProbeGeneration += 1;
               }),
             );
           },
           (effect, steerInput) =>
             effect.pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterSteerRunError({
-                    driver: PI_PROVIDER,
-                    providerThreadId: steerInput.providerThread.id,
-                    providerTurnId: steerInput.providerTurnId,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                cause._tag === "ProviderAdapterSteerDeclinedError"
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver: PI_PROVIDER,
+                      providerThreadId: steerInput.providerThread.id,
+                      providerTurnId: steerInput.providerTurnId,
+                      cause,
+                    }),
               ),
             ),
         ),

@@ -2898,19 +2898,43 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "reports a steer that Pi rejects as unread",
+    "declines a steer when Pi rejects it before returning so a later steer cannot overtake it",
     Effect.gen(function* () {
-      const { fake, harness, thread } = yield* openPi();
+      const { fake, thread } = yield* openPi();
       const turn = yield* beginTurn(thread, fake);
       fake.setStreaming(true);
       fake.deferNextLifecycle("prompt");
-      const messageId = yield* turn.steer("Rejected steer");
-      const { id } = yield* fake.takeRequest("prompt");
-      yield* fake.emit({ type: "response", command: "prompt", id, success: false, error: "busy" });
-      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
-        messageId,
-        status: "cancelled",
+      const first = yield* turn
+        .steer("First steer")
+        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+      const firstRequest = yield* fake.takeRequest("prompt");
+      assert.isUndefined(first.pollUnsafe());
+
+      const second = yield* turn
+        .steer("Second steer")
+        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+      assert.equal(
+        fake.requestsOf("prompt").filter((req) => req["message"] === "Second steer").length,
+        0,
+      );
+
+      yield* fake.emit({
+        type: "response",
+        command: "prompt",
+        id: firstRequest["id"],
+        success: false,
+        error: "busy",
       });
+      const firstOutcome = yield* Fiber.join(first);
+      assert.equal(firstOutcome._tag, "Failure");
+      if (firstOutcome._tag === "Failure") {
+        assert.equal(firstOutcome.failure._tag, "ProviderAdapterSteerDeclinedError");
+      }
+
+      const secondRequest = yield* fake.takeRequest("prompt");
+      assert.equal(secondRequest["message"], "Second steer");
+      const secondOutcome = yield* Fiber.join(second);
+      assert.equal(secondOutcome._tag, "Success");
     }),
   );
 
@@ -3423,17 +3447,21 @@ describe("PiAdapter", () => {
               active.failure.cause.reason === "previous_turn_active",
           );
           fake.deferNextLifecycle("prompt");
-          yield* firstTurn.steer("Old steer", { messageId: MessageId.make("message:old-steer") });
+          const oldSteer = yield* firstTurn
+            .steer("Old steer", { messageId: MessageId.make("message:old-steer") })
+            .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
           yield* fake.takeRequest("prompt");
           yield* fake.emit(pi.confirm("old-dialog", "Old dialog"));
           yield* harness.awaitRequest();
           yield* firstTurn.interrupt();
-        } else yield* fake.emit(pi.agentStart);
-        yield* fake.emit(pi.settled());
-        assert.equal(
-          (yield* firstTurn.awaitTerminal()).status,
-          interrupted ? "interrupted" : "completed",
-        );
+          yield* fake.emit(pi.settled());
+          assert.equal((yield* firstTurn.awaitTerminal()).status, "interrupted");
+          assert.equal((yield* Fiber.join(oldSteer))._tag, "Failure");
+        } else {
+          yield* fake.emit(pi.agentStart);
+          yield* fake.emit(pi.settled());
+          assert.equal((yield* firstTurn.awaitTerminal()).status, "completed");
+        }
 
         fake.deferNextLifecycle("prompt");
         const next = yield* thread
@@ -4158,7 +4186,10 @@ describe("PiAdapter", () => {
       fake.setCompacting(true);
       yield* fake.emit(pi.compactStart());
       yield* awaitItem(harness, "compaction");
-      const messageId = yield* turn.steer("Steer during compaction");
+      const messageId = MessageId.make("message:steer-during-compaction");
+      const steerFiber = yield* turn
+        .steer("Steer during compaction", { messageId })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
       assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
         messageId,
         status: "pending",
@@ -4171,6 +4202,7 @@ describe("PiAdapter", () => {
         yield* harness.awaitEventOf("steer.updated", (event) => event.status !== "pending"),
         { messageId, status: "completed" },
       );
+      assert.equal(yield* Fiber.join(steerFiber), messageId);
 
       fake.queueState(IDLE_STATE_PATCH);
       yield* fake.emitAll(pi.agentStart, pi.settled());
@@ -4243,7 +4275,9 @@ describe("PiAdapter", () => {
       yield* fake.takeRequest("get_state");
 
       fake.deferNextLifecycle("prompt");
-      yield* turn.steer("Continue after settlement");
+      const steerFiber = yield* turn
+        .steer("Continue after settlement")
+        .pipe(Effect.forkScoped({ startImmediately: true }));
       const steeredPrompt = yield* fake.takeRequest("prompt");
       yield* fake.resolveDeferredState(IDLE_STATE_PATCH);
 
@@ -4263,6 +4297,7 @@ describe("PiAdapter", () => {
         pi.promptAck({ id: steeredPrompt["id"], data: { disposition: "started" } }),
         pi.settled(),
       );
+      yield* Fiber.join(steerFiber);
       yield* fake.takeRequest("get_state");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }),
