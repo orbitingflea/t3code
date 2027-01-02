@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, vi } from "vite-plus/
 import { makeGrpcDispatcher } from "./fork/speechSynthesis/googleChirpGrpc.ts";
 import {
   builtinFetchUsesHttp2,
+  createOutboundFetch,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
   loadUndici,
@@ -156,6 +157,36 @@ describe("trustSystemCertificates", () => {
     });
   });
 
+  it("deduplicates system CAs against default formatting differences and repeated system entries", () => {
+    const defaultRoot = NodeTls.rootCertificates[0]!.trim();
+    const reformattedDefault = `${defaultRoot.replaceAll("\n", "\r\n")}\r\n`;
+    const systemCalls: Array<Parameters<typeof NodeTls.setDefaultCACertificates>[0]> = [];
+
+    trustSystemCertificates({
+      getCACertificates: (type) => {
+        if (type === "system") return [reformattedDefault, `${defaultRoot}\n`];
+        return type === "default" ? [defaultRoot] : [];
+      },
+      setDefaultCACertificates: (certs) => {
+        systemCalls.push(certs);
+      },
+    });
+    expect(systemCalls).toEqual([]);
+
+    trustSystemCertificates({
+      getCACertificates: (type) => {
+        if (type === "system") {
+          return [reformattedDefault, TEST_CERT, TEST_CERT.replaceAll("\n", "\r\n")];
+        }
+        return type === "default" ? [defaultRoot] : [];
+      },
+      setDefaultCACertificates: (certs) => {
+        systemCalls.push(certs);
+      },
+    });
+    expect(systemCalls).toEqual([[defaultRoot, TEST_CERT]]);
+  });
+
   it("skips an expired system CA", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2127, 0, 1) });
     try {
@@ -224,5 +255,45 @@ describe("ignoreMacosTypeOfServiceEinval", () => {
 
     error = { code: "EINVAL" };
     expect(() => prototype.setTypeOfService.call(socket, 0)).toThrow();
+  });
+});
+
+describe("createOutboundFetch", () => {
+  it("defers preparation for plain loopback HTTP and prepares on HTTPS or remote URLs", async () => {
+    let prepareCalls = 0;
+    const seenUrls: string[] = [];
+    const fakeFetch = (async (input: Parameters<typeof globalThis.fetch>[0]) => {
+      seenUrls.push(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      );
+      return new Response("ok");
+    }) as typeof globalThis.fetch;
+
+    const outboundFetch = createOutboundFetch(() => {
+      prepareCalls += 1;
+    }, fakeFetch);
+
+    await outboundFetch("http://127.0.0.1:3773/api/health");
+    await outboundFetch(new URL("http://localhost:3773/api/health"));
+    await outboundFetch(new Request("http://[::1]:3773/api/health"));
+    expect(prepareCalls).toBe(0);
+
+    await outboundFetch("https://127.0.0.1:8443/api/health");
+    expect(prepareCalls).toBe(1);
+
+    await outboundFetch("http://192.168.1.5:3773/api/health");
+    expect(prepareCalls).toBe(2);
+
+    await outboundFetch(new Request("https://api.t3.codes/v1/status"));
+    expect(prepareCalls).toBe(3);
+
+    expect(seenUrls).toEqual([
+      "http://127.0.0.1:3773/api/health",
+      "http://localhost:3773/api/health",
+      "http://[::1]:3773/api/health",
+      "https://127.0.0.1:8443/api/health",
+      "http://192.168.1.5:3773/api/health",
+      "https://api.t3.codes/v1/status",
+    ]);
   });
 });

@@ -45,11 +45,7 @@ import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
-import {
-  extendConnectionAttemptTimeout,
-  keepOutboundFetchOnHttp1,
-  trustSystemCertificates,
-} from "./outboundHttp.ts";
+import { createOutboundFetch, extendConnectionAttemptTimeout } from "./outboundHttp.ts";
 import type { pruneWorkerThreadsCommand } from "./fork/workerThreadPrune/pruneWorkerThreadsCommand.ts";
 import type { pruneThreadsCommand } from "./fork/topLevelThreadPrune/pruneThreadsCommand.ts";
 
@@ -58,6 +54,7 @@ const layerCliRuntime = Layer.mergeAll(
   NodeCrypto.layer,
   NetService.layer,
   FetchHttpClient.layer,
+  Layer.succeed(FetchHttpClient.Fetch, createOutboundFetch()),
 );
 
 const connectPublicConfigMissingMessage =
@@ -440,8 +437,6 @@ export const runCliWith = (
 
 export function runCli() {
   extendConnectionAttemptTimeout();
-  keepOutboundFetchOnHttp1();
-  trustSystemCertificates();
   const args = process.argv.slice(2);
   // A child started over IPC (a service launcher) has no one to answer.
   const interactive =

@@ -52,7 +52,7 @@ import {
   decodeServiceUnit,
   isExactServiceVersion,
 } from "../cloud/serviceProtocol.ts";
-import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
+import { runStagedServicePreflight } from "../cloud/stagedServicePreflight.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";

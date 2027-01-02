@@ -13,6 +13,7 @@ import * as CliError from "effect/cli/CliError";
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
+import { prepareOutboundHttp } from "../outboundHttp.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { runServer } from "../serverStartup.ts";
 import * as AutomaticPort from "./automaticPort.ts";
@@ -48,6 +49,7 @@ const runServerCommand = Effect.fnUntraced(
   ) {
     // First: a supervisor can also stop the server while it is still starting.
     yield* markServerRunning;
+    prepareOutboundHttp();
     const platform = yield* HostProcess.Platform;
     // Before config resolution, which claims a port and creates directories. serverStartup.ts loads
     // the application later, while the login shell runs. Windows has no login shell to wait for, and

@@ -50,7 +50,7 @@ import {
 } from "./pinnedRuntime.ts";
 import { readAlwaysOn } from "./alwaysOn.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
-import { runStagedServicePreflight } from "./servicePreflight.ts";
+import { runStagedServicePreflight } from "./stagedServicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import {
   compareExactServiceVersions,
