@@ -4421,8 +4421,11 @@ it.effect(
       const blockerClip = makeVoiceAttachment("voice-fast-cancel-blocker");
       const cancelledClip = makeVoiceAttachment("voice-fast-cancel-1");
       const laterClip = makeVoiceAttachment("voice-fast-cancel-2");
+      const inFlightClip = makeVoiceAttachment("voice-fast-cancel-3");
       const blockerStarted = yield* Deferred.make<void>();
       const releaseBlocker = yield* Deferred.make<void>();
+      const inFlightStarted = yield* Deferred.make<void>();
+      const releaseInFlight = yield* Deferred.make<void>();
       let transcribeCalls = 0;
 
       const layer = makeTestLayer("voice-fast-cancel", baseDir, () =>
@@ -4435,7 +4438,10 @@ it.effect(
             return "Blocker words";
           }
           if (call === 2) return "Cancelled parent clip words";
-          return "Later clip words";
+          if (call === 3) return "Later clip words";
+          yield* Deferred.succeed(inFlightStarted, undefined);
+          yield* Deferred.await(releaseInFlight);
+          return "In-flight parent clip words";
         }),
       );
 
@@ -4457,9 +4463,11 @@ it.effect(
           createdBy: "system",
           creationSource: "server",
         });
-        yield* Effect.forEach([blockerClip, cancelledClip, laterClip], writeVoiceAttachmentFile, {
-          discard: true,
-        });
+        yield* Effect.forEach(
+          [blockerClip, cancelledClip, laterClip, inFlightClip],
+          writeVoiceAttachmentFile,
+          { discard: true },
+        );
 
         const slowContext = (contextId: string, attachment: ChatFileAttachment) => {
           const base = makeVoiceContext([{ contextId, attachment }]);
@@ -4591,6 +4599,60 @@ it.effect(
           "pending",
         );
         assert.strictEqual(transcribeCalls, 3);
+
+        const inFlightMsgId = MessageId.make("msg-fast-cancel-3");
+        const fastInFlightMsgId = voiceFastMessageIdOf(inFlightMsgId);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:fast-cancel:parent-3"),
+          threadId: parentThreadId,
+          messageId: inFlightMsgId,
+          text: "[Voice](t3-context://v1/file/file_3)",
+          attachments: [inFlightClip],
+          context: slowContext("file_3", inFlightClip),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* Deferred.await(inFlightStarted);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:fast-cancel:fast-3"),
+          threadId: fastThreadId,
+          messageId: fastInFlightMsgId,
+          text: "[Voice](t3-context://v1/file/file_3)",
+          attachments: [inFlightClip],
+          context: makeVoiceContext([{ contextId: "file_3", attachment: inFlightClip }]),
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const parentInFlightRun = (yield* projections.getThreadRecords(parentThreadId, [
+          "runs",
+        ])).runs.find((run) => run.userMessageId === inFlightMsgId)!;
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd:fast-cancel:cancel-parent-3"),
+          threadId: parentThreadId,
+          runId: parentInFlightRun.id,
+        });
+        for (let i = 0; i < 10; i += 1) yield* Effect.yieldNow;
+        assert.strictEqual(transcribeCalls, 4);
+
+        yield* Deferred.succeed(releaseInFlight, undefined);
+        const fastThird = yield* waitForVoiceMessage(
+          fastThreadId,
+          fastInFlightMsgId,
+          (message) => message.voiceTranscripts?.[inFlightClip.id]?.status === "completed",
+        );
+        assert.strictEqual(
+          fastThird.voiceTranscripts?.[inFlightClip.id]?.transcript,
+          "In-flight parent clip words",
+        );
+        assert.strictEqual(transcribeCalls, 4);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

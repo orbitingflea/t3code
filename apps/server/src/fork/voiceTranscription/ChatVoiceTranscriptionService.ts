@@ -35,6 +35,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -105,6 +106,9 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadQueues = yield* KeyedLock.makeRunner<ThreadId>();
   const recordingSlots = yield* Semaphore.make(MAX_CONCURRENT_RECORDINGS);
+  const inFlight = new Set<string>();
+  const recordingKey = (threadId: ThreadId, messageId: MessageId, attachmentId: string) =>
+    `${threadId}\0${messageId}\0${attachmentId}`;
 
   const isWanted = (threadId: ThreadId, message: OrchestrationV2ConversationMessage) =>
     message.runId === null || parseTreeChatVoiceNodeId(message.id) !== null
@@ -129,6 +133,12 @@ const make = Effect.gen(function* () {
     const parentMessage = Option.getOrUndefined(messages)?.get(parentMessageId);
     const entry = parentMessage?.voiceTranscripts?.[attachmentId];
     if (parentMessage === undefined || entry === undefined || entry.status === "completed") {
+      return entry;
+    }
+    if (
+      entry.status === "pending" &&
+      inFlight.has(recordingKey(parentThreadId, parentMessageId, attachmentId))
+    ) {
       return entry;
     }
     if (!(yield* isWanted(parentThreadId, parentMessage))) return undefined;
@@ -213,51 +223,72 @@ const make = Effect.gen(function* () {
         selections.length > 0 && selections.every((selection) => selection.atMs !== undefined)
           ? selections.map((selection) => selection.atMs!)
           : undefined;
-      const outcome: VoiceMessageTranscriptApplyOutcome =
-        sharedOutcome(parentEntry) ??
-        // A recording sent again, as to a fast voice agent's new session, is not heard again.
-        ordered
-          .map((earlier) => sharedOutcome(earlier.voiceTranscripts?.[attachmentId]))
-          .find((settled) => settled?.status === "completed") ??
-        (yield* transcriber.transcribeAttachment({
-          attachment,
-          prompt: buildVoiceTranscriptionPrompt(context),
-          selections:
-            timedSelectionTimesMs === undefined
-              ? undefined
-              : {
-                  timesMs: timedSelectionTimesMs,
-                  timedPrompt: buildVoiceTranscriptionPrompt(context, { timed: true }),
-                },
-          logContext: { threadId, messageId: message.id, attachmentId },
-          projectId: projection.value.thread.projectId,
-          isWanted: isWanted(threadId, message),
-        }));
+      const key = recordingKey(threadId, message.id, attachmentId);
+      const { applied, outcome } = yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          inFlight.add(key);
+        }),
+        () =>
+          Effect.gen(function* () {
+            const resolved: VoiceMessageTranscriptApplyOutcome =
+              sharedOutcome(parentEntry) ??
+              // A recording sent again, as to a fast voice agent's new session, is not heard again.
+              ordered
+                .map((earlier) => sharedOutcome(earlier.voiceTranscripts?.[attachmentId]))
+                .find((settled) => settled?.status === "completed") ??
+              (yield* transcriber.transcribeAttachment({
+                attachment,
+                prompt: buildVoiceTranscriptionPrompt(context),
+                selections:
+                  timedSelectionTimesMs === undefined
+                    ? undefined
+                    : {
+                        timesMs: timedSelectionTimesMs,
+                        timedPrompt: buildVoiceTranscriptionPrompt(context, { timed: true }),
+                      },
+                logContext: { threadId, messageId: message.id, attachmentId },
+                projectId: projection.value.thread.projectId,
+                isWanted: isWanted(threadId, message),
+              }));
 
-      const applied = yield* random.uuidV4().pipe(
-        // The orchestrator answers a failed command's id with the same failure, so every attempt
-        // needs its own.
-        Effect.flatMap((attemptId) =>
-          threads.dispatch({
-            type: "thread.voice-transcript.apply",
-            commandId: CommandId.make(`voice-transcript-apply:${attemptId}`),
-            threadId,
-            messageId: message.id,
-            attachmentId,
-            attempt,
-            outcome,
+            const persisted = yield* random.uuidV4().pipe(
+              // The orchestrator answers a failed command's id with the same failure, so every attempt
+              // needs its own.
+              Effect.flatMap((attemptId) =>
+                threads.dispatch({
+                  type: "thread.voice-transcript.apply",
+                  commandId: CommandId.make(`voice-transcript-apply:${attemptId}`),
+                  threadId,
+                  messageId: message.id,
+                  attachmentId,
+                  attempt,
+                  outcome: resolved,
+                }),
+              ),
+              Effect.retry(STORE_RETRY),
+              Effect.as(true),
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to persist chat voice transcription update", {
+                  threadId,
+                  messageId: message.id,
+                  attachmentId,
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+            return { applied: persisted, outcome: resolved };
           }),
-        ),
-        Effect.retry(STORE_RETRY),
-        Effect.as(true),
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to persist chat voice transcription update", {
-            threadId,
-            messageId: message.id,
-            attachmentId,
-            cause,
-          }).pipe(Effect.as(false)),
-        ),
+        (_, exit) =>
+          Effect.sync(() => {
+            inFlight.delete(key);
+          }).pipe(
+            Effect.andThen(
+              !(Exit.isSuccess(exit) && exit.value.applied) &&
+                extractLiveVoiceContext(message.context)?.duplex?.track === "slow"
+                ? wakeFastThread(threadId, message.id)
+                : Effect.void,
+            ),
+          ),
       );
 
       if (applied && outcome.status === "completed" && message.runId !== null) {
@@ -411,7 +442,7 @@ const make = Effect.gen(function* () {
     return { retried: result.storedEvents.length > 0 };
   });
 
-  const wakeFastThread = (threadId: ThreadId, userMessageId?: MessageId) => {
+  const wakeFastThread = (threadId: ThreadId, userMessageId?: MessageId): Effect.Effect<void> => {
     if (isVoiceFastThreadId(threadId)) return Effect.void;
     const fastThreadId = voiceFastThreadIdOf(threadId);
     const shouldWake =
@@ -429,7 +460,7 @@ const make = Effect.gen(function* () {
               ),
             );
     return shouldWake.pipe(
-      Effect.orElseSucceed(() => false),
+      Effect.orElseSucceed(() => true),
       Effect.flatMap((wake) => (wake ? transcribePending(fastThreadId) : Effect.void)),
     );
   };
