@@ -578,10 +578,10 @@ const layerBase: Layer.Layer<
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
       outcomes: ReadonlyArray<RunOutcome>,
     ) {
+      yield* publishStoredEvents(events, outcomes);
       if (effects.length > 0) {
         yield* effectOutbox.notifyAvailable(EffectOutbox.lanesForEffects(effects), effects.length);
       }
-      yield* publishStoredEvents(events, outcomes);
     });
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
@@ -1426,13 +1426,13 @@ const layerBase: Layer.Layer<
         }).pipe(Effect.withTracerEnabled(false)),
         ({ publish }) =>
           Effect.gen(function* () {
+            yield* publish;
             if (input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(
                 EffectOutbox.lanesForEffects(input.effects),
                 input.effects.length,
               );
             }
-            yield* publish;
           }),
       );
       return committed;
@@ -1601,13 +1601,13 @@ const layerBase: Layer.Layer<
               if (result.cancelledEffectIds.length > 0) {
                 yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
               }
+              yield* result.publish;
               if (input.effects !== undefined && input.effects.length > 0) {
                 yield* effectOutbox.notifyAvailable(
                   EffectOutbox.lanesForEffects(input.effects),
                   input.effects.length,
                 );
               }
-              yield* result.publish;
             }),
         );
         // A completion needs this same writer. Outside the transaction wait for just one
@@ -2090,13 +2090,13 @@ const layerBase: Layer.Layer<
         (result) =>
           Effect.gen(function* () {
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
+            if (result.committed) yield* result.publish;
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(
                 EffectOutbox.lanesForEffects(input.effects),
                 input.effects.length,
               );
             }
-            if (result.committed) yield* result.publish;
           }),
         "command",
       );
@@ -2471,7 +2471,10 @@ const layerBase: Layer.Layer<
       afterProviderCommit: (effect) =>
         Effect.flatMap(inProviderBatch, (batched) => (batched ? sql.afterCommit(effect) : effect)),
       consumeProviderEvents: coordinator.consume,
-      commitHookSettled: onCommitted?.settled ?? Effect.void,
+      commitHookSettled:
+        onCommitted?.settled === undefined
+          ? Effect.void
+          : publishLane.withPermits(1)(Effect.void).pipe(Effect.andThen(onCommitted.settled)),
       withProviderBatch,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(

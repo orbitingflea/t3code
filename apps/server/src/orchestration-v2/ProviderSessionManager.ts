@@ -3582,7 +3582,7 @@ export const layerWithOptions = (
                         ),
                   ),
                 ),
-                run,
+                () => eventSink.commitHookSettled.pipe(Effect.andThen(run())),
                 (_, exit) =>
                   Exit.isFailure(exit)
                     ? observeActivity(
@@ -3746,8 +3746,6 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               prepareTextCache(input.message.attachments).pipe(
-                // Agent hooks read the files the commit hook writes as soon as the prompt arrives.
-                Effect.andThen(eventSink.commitHookSettled),
                 Effect.andThen(agentFeedbackMode),
                 Effect.flatMap((mode) =>
                   runtime.startTurn({

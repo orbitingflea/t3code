@@ -160,12 +160,18 @@ const userMessageEvent = (
   now: DateTime.Utc,
   input: {
     readonly id: string;
+    readonly eventId?: string;
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly scheduledTaskId?: ScheduledTaskId;
+    readonly delegatedCompletion?: {
+      readonly parentRunId: RunId;
+      readonly generation: number;
+      readonly taskIds: ReadonlyArray<NodeId>;
+    };
   },
 ): Extract<OrchestrationV2DomainEvent, { readonly type: "message.updated" }> => ({
-  id: EventId.make(`evt-${input.id}`),
+  id: EventId.make(input.eventId ?? `evt-${input.id}`),
   type: "message.updated",
   threadId: input.threadId,
   occurredAt: now,
@@ -181,6 +187,9 @@ const userMessageEvent = (
     createdBy: "user",
     creationSource: "web",
     ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
+    ...(input.delegatedCompletion === undefined
+      ? {}
+      : { delegatedCompletion: input.delegatedCompletion }),
     createdAt: now,
     updatedAt: now,
   },
@@ -733,6 +742,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
       const personFirst = RunId.make("run-1");
       const scheduled = RunId.make("run-2");
       const personLater = RunId.make("run-3");
+      const delegatedWake = RunId.make("run-4");
+      const queuedOtherProvider = RunId.make("run-5");
 
       // Closing the layer drains the file writes, so each case replays the thread from the start.
       const expectTurn = Effect.fnUntraced(function* (
@@ -745,17 +756,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           yield* sink.write({
             events: [
               threadCreatedEvent("evt-watch-thread", makeThread(threadId, now), now),
-              ...[personFirst, scheduled, personLater].map((runId, index) =>
-                runEvent(
-                  `evt-${runId}`,
-                  "run.created",
-                  makeRun(threadId, runId, now, {
-                    ordinal: index + 1,
-                    userMessageId: MessageId.make(`msg-${runId}`),
-                    providerThreadId: ProviderThreadId.make("pt-watch"),
-                  }),
-                  now,
-                ),
+              runEvent(
+                `evt-${personFirst}`,
+                "run.created",
+                makeRun(threadId, personFirst, now, {
+                  ordinal: 1,
+                  userMessageId: MessageId.make(`msg-${personFirst}`),
+                  providerThreadId: ProviderThreadId.make("pt-watch"),
+                }),
+                now,
+              ),
+              runEvent(
+                `evt-${scheduled}`,
+                "run.created",
+                makeRun(threadId, scheduled, now, {
+                  ordinal: 2,
+                  status: "running",
+                  userMessageId: MessageId.make(`msg-${scheduled}`),
+                  providerThreadId: ProviderThreadId.make("pt-watch"),
+                }),
+                now,
+              ),
+              runEvent(
+                `evt-${personLater}`,
+                "run.created",
+                makeRun(threadId, personLater, now, {
+                  ordinal: 3,
+                  status: "queued",
+                  userMessageId: MessageId.make(`msg-${personLater}`),
+                  providerThreadId: ProviderThreadId.make("pt-watch"),
+                }),
+                now,
+              ),
+              runEvent(
+                `evt-${delegatedWake}`,
+                "run.created",
+                makeRun(threadId, delegatedWake, now, {
+                  ordinal: 4,
+                  userMessageId: MessageId.make(`msg-${delegatedWake}`),
+                  providerThreadId: ProviderThreadId.make("pt-watch"),
+                }),
+                now,
+              ),
+              runEvent(
+                `evt-${queuedOtherProvider}`,
+                "run.created",
+                makeRun(threadId, queuedOtherProvider, now, {
+                  ordinal: 5,
+                  status: "queued",
+                  userMessageId: MessageId.make("msg-steer"),
+                  providerThreadId: ProviderThreadId.make("pt-other"),
+                }),
+                now,
               ),
               userMessageEvent(now, { id: "msg-run-1", threadId, runId: personFirst }),
               userMessageEvent(now, {
@@ -763,6 +815,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
                 threadId,
                 runId: scheduled,
                 scheduledTaskId,
+              }),
+              userMessageEvent(now, {
+                id: "msg-run-4",
+                threadId,
+                runId: delegatedWake,
+                delegatedCompletion: {
+                  parentRunId: personFirst,
+                  generation: 1,
+                  taskIds: [NodeId.make("node-1")],
+                },
               }),
             ],
           });
@@ -786,16 +848,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           }),
           now,
         );
-      const personWrites = (id: string, runId: RunId) =>
-        userMessageEvent(now, { id, threadId, runId });
+      const personWrites = (id: string, runId: RunId, eventId?: string) =>
+        userMessageEvent(now, {
+          id,
+          threadId,
+          runId,
+          ...(eventId === undefined ? {} : { eventId }),
+        });
       const queued = personWrites("msg-run-3", personLater);
       const steer = personWrites("msg-steer", scheduled);
+      const declinedSteerSameProvider = personWrites(
+        "msg-steer",
+        personLater,
+        "evt-steer-declined-same",
+      );
+      const declinedSteerOtherProvider = personWrites(
+        "msg-steer",
+        queuedOtherProvider,
+        "evt-steer-declined-other",
+      );
+      const scheduledSteerOnDelegatedWake = userMessageEvent(now, {
+        id: "msg-sched-steer",
+        threadId,
+        runId: delegatedWake,
+        scheduledTaskId,
+      });
 
       yield* expectTurn(false, [startTurn(1)]);
       yield* expectTurn(true, [startTurn(1), startTurn(2)]);
       yield* expectTurn(true, [startTurn(2), queued]);
       yield* expectTurn(false, [startTurn(2), steer]);
+      yield* expectTurn(true, [startTurn(2), steer, declinedSteerSameProvider]);
+      yield* expectTurn(true, [startTurn(2), steer, declinedSteerOtherProvider]);
       yield* expectTurn(false, [startTurn(2), queued, startTurn(3)]);
+      yield* expectTurn(false, [scheduledSteerOnDelegatedWake, startTurn(4)]);
     }),
   );
 
@@ -807,6 +893,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         const threadId = ThreadId.make("thread-hook-order");
         const order: Array<string> = [];
         const hookEvents: Array<string> = [];
+        const pausePub = yield* Deferred.make<void>();
+        const releasePub = yield* Deferred.make<void>();
+        let gateNextPublish = false;
 
         const observedEventStore = Layer.effect(
           EventStore.EventStoreV2,
@@ -814,20 +903,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             EventStore.EventStoreV2.of({
               ...store,
               publishCommitted: (events) =>
-                Effect.sync(() => {
+                Effect.gen(function* () {
                   for (const stored of events) {
                     if ("event" in stored) order.push(`pub:${stored.event.id}`);
                   }
-                }).pipe(Effect.andThen(store.publishCommitted(events))),
+                  if (gateNextPublish) {
+                    gateNextPublish = false;
+                    yield* Deferred.succeed(pausePub, undefined);
+                    yield* Deferred.await(releasePub);
+                  }
+                  return yield* store.publishCommitted(events);
+                }),
             }),
           ),
         ).pipe(Layer.provide(EventStore.layerFromOrchestrationEventStore));
+
+        const observedOutbox = Layer.effect(
+          EffectOutbox.EffectOutboxV2,
+          Effect.map(EffectOutbox.EffectOutboxV2, (outbox) =>
+            EffectOutbox.EffectOutboxV2.of({
+              ...outbox,
+              notifyAvailable: (lanes, count) =>
+                Effect.sync(() => {
+                  order.push("notify");
+                }).pipe(Effect.andThen(outbox.notifyAvailable(lanes, count))),
+            }),
+          ),
+        ).pipe(Layer.provide(EffectOutbox.layer));
 
         const rawStores = Layer.mergeAll(
           OrchestrationEventStore.layer,
           OrchestrationCommandReceipts.layer,
           ProjectStore.layer,
-          EffectOutbox.layer,
+          observedOutbox,
           TurnItemPositionStore.layer,
           ThreadViewers.layer,
           ProjectionStore.layer,
@@ -843,6 +951,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         const allStores = Layer.mergeAll(rawStores, derivedStores);
         const hookLayer = EventSink.layerFromStoresWithCommitHook(
           Effect.succeed({
+            settled: Effect.sync(() => {
+              order.push("settled");
+            }),
             prepare: (storedEvents) =>
               Effect.succeed(
                 Effect.sync(() => {
@@ -905,6 +1016,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             ],
           });
           assert.include(hookEvents, "message.updated");
+
+          // Outbox workers must wake only after events publish and the commit hook has run.
+          order.length = 0;
+          yield* sink.commitCommand({
+            commandId: CommandId.make("cmd-hook-order"),
+            threadId,
+            commandType: "thread.test",
+            acceptedAt: now,
+            events: [providerThreadUpdatedEvent("evt-cmd-hook", pt1, now)],
+            effects: [
+              {
+                id: "eff-hook-order",
+                commandId: CommandId.make("cmd-hook-order"),
+                threadId,
+                request: { type: "terminal.cleanup" },
+              },
+            ],
+          });
+          assert.deepStrictEqual(order, ["pub:evt-cmd-hook", "hook:evt-cmd-hook", "notify"]);
+
+          // commitHookSettled must wait until an in-flight publish lane enqueues its commit hook.
+          order.length = 0;
+          gateNextPublish = true;
+          const writing = yield* Effect.forkChild(
+            sink.write({ events: [providerThreadUpdatedEvent("evt-gated-hook", pt2, now)] }),
+          );
+          yield* Deferred.await(pausePub);
+          const waitingSettled = yield* Effect.forkChild(sink.commitHookSettled);
+          yield* Effect.yieldNow;
+          assert.isUndefined(waitingSettled.pollUnsafe());
+          yield* Deferred.succeed(releasePub, undefined);
+          yield* Fiber.join(writing);
+          yield* Fiber.join(waitingSettled);
+          assert.deepStrictEqual(order, ["pub:evt-gated-hook", "hook:evt-gated-hook", "settled"]);
         }).pipe(Effect.provide(hookLayer));
       }),
   );
