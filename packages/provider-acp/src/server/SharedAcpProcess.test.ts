@@ -419,6 +419,41 @@ describe("makeSharedAcpProcesses", () => {
           code: ChildProcessSpawner.ExitCode(143),
         });
         expect(yield* connB.agent.child.isRunning).toBe(false);
+        expect(yield* connA.agent.child.exitStatus).toEqual({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(0),
+        });
+        expect(yield* connA.agent.child.exitCode).toBe(ChildProcessSpawner.ExitCode(0));
+      }),
+  );
+
+  it.effect(
+    "preserves the real exit status when the shared process exits before a connection closes",
+    () =>
+      Effect.gen(function* () {
+        const processes = yield* makeSharedAcpProcesses<void>();
+        const agent = yield* makeAgent(answerLikeAnAgent);
+        const start = Effect.succeed({ launch: undefined, agent: agent.agent });
+
+        const scopeA = yield* Scope.make();
+        const connA = yield* processes
+          .connect({ key: "agent", start, onSession: () => Effect.void })
+          .pipe(Effect.provideService(Scope.Scope, scopeA));
+
+        const scopeB = yield* Scope.make();
+        yield* processes
+          .connect({ key: "agent", start, onSession: () => Effect.void })
+          .pipe(Effect.provideService(Scope.Scope, scopeB));
+
+        yield* agent.end(1);
+        yield* Scope.close(scopeA, Exit.void);
+
+        expect(yield* connA.agent.child.exitStatus).toEqual({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(1),
+        });
+        expect(yield* connA.agent.child.exitCode).toBe(ChildProcessSpawner.ExitCode(1));
+        expect(yield* connA.agent.child.isRunning).toBe(false);
       }),
   );
 

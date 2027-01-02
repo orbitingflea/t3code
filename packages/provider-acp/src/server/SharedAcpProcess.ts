@@ -118,6 +118,16 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
   let unclaimed: Array<{ sessionId: string; id: unknown; line: string }> = [];
   let nextId = 1;
   let closed = false;
+  let processExited = false;
+
+  yield* Effect.raceFirst(Effect.exit(child.exitStatus), Effect.exit(child.exitCode)).pipe(
+    Effect.andThen(
+      Effect.sync(() => {
+        processExited = true;
+      }),
+    ),
+    Effect.forkIn(processScope),
+  );
 
   const stop = Effect.suspend(() => {
     closed = true;
@@ -450,9 +460,11 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
       yield* opening.length === 0 ? closing : Effect.forkDetach(closing);
     }).pipe(
       Effect.ensuring(
-        Effect.suspend(() =>
-          stoppedProcess ? Effect.void : Deferred.succeed(connection.detached, undefined),
-        ),
+        Effect.gen(function* () {
+          if (stoppedProcess || processExited) return;
+          if (!(yield* child.isRunning.pipe(Effect.orElseSucceed(() => false)))) return;
+          yield* Deferred.succeed(connection.detached, undefined);
+        }),
       ),
       Effect.ensuring(Queue.end(connection.stdout)),
       Effect.ensuring(Queue.end(connection.stderr)),
@@ -489,17 +501,32 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
           stdout,
           stderr,
           all: Stream.merge(stdout, stderr),
-          exitCode: Effect.raceFirst(
-            child.exitCode,
-            detached.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+          exitCode: Deferred.isDone(connection.detached).pipe(
+            Effect.flatMap((done) =>
+              done
+                ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
+                : Effect.raceFirst(
+                    child.exitCode,
+                    detached.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+                  ),
+            ),
           ),
-          exitStatus: Effect.raceFirst(
-            child.exitStatus,
-            detached.pipe(
-              Effect.as<ChildProcessSpawner.ExitStatus>({
-                _tag: "Exited",
-                code: ChildProcessSpawner.ExitCode(0),
-              }),
+          exitStatus: Deferred.isDone(connection.detached).pipe(
+            Effect.flatMap((done) =>
+              done
+                ? Effect.succeed<ChildProcessSpawner.ExitStatus>({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(0),
+                  })
+                : Effect.raceFirst(
+                    child.exitStatus,
+                    detached.pipe(
+                      Effect.as<ChildProcessSpawner.ExitStatus>({
+                        _tag: "Exited",
+                        code: ChildProcessSpawner.ExitCode(0),
+                      }),
+                    ),
+                  ),
             ),
           ),
           isRunning: Deferred.isDone(connection.detached).pipe(
