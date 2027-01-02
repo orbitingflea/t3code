@@ -1933,32 +1933,63 @@ describe("VoiceDuplexService", () => {
           const now = yield* DateTime.now;
 
           yield* eventSink.write({
-            events: [threadCreatedEvent(EventId.make("e:main-tool-only"), makeThread(THREAD, now))],
+            events: [
+              threadCreatedEvent(EventId.make("e:main-tool-only"), makeThread(THREAD, now)),
+              threadCreatedEvent(EventId.make("e:fast-tool-only"), makeThread(FAST, now)),
+            ],
           });
 
-          yield* send(QUESTION, textVoice);
+          const firstSlowVoice = yield* send(QUESTION, textVoice);
           yield* fast;
+          yield* eventSink.write({
+            events: [
+              messageUpdatedEvent(
+                EventId.make("e:msg-q"),
+                makeMessage(THREAD, QUESTION, now, {
+                  role: "user",
+                  text: "Ask",
+                  ...(firstSlowVoice === null ? {} : { context: voiceContext(firstSlowVoice) }),
+                }),
+              ),
+              messageUpdatedEvent(
+                EventId.make("e:msg-fast-q"),
+                makeMessage(FAST, voiceFastMessageIdOf(QUESTION), now, { role: "user" }),
+              ),
+            ],
+          });
 
           let slowOrdinal = 0;
           const completeSlowRun = (runId: RunId, userMessageId: MessageId, text: string) =>
             Effect.gen(function* () {
               slowOrdinal += 1;
-              const run = makeRun(THREAD, runId, now, {
+              yield* TestClock.adjust("1 second");
+              const at = yield* DateTime.now;
+              const run = makeRun(THREAD, runId, at, {
                 ordinal: slowOrdinal,
                 userMessageId,
                 status: "completed",
-                completedAt: now,
+                completedAt: at,
               });
+              const messageId = MessageId.make(`smsg:${runId}`);
               yield* eventSink.write({
                 events: [
                   runEvent(EventId.make(`e:srun:${runId}`), "run.updated", run),
+                  messageUpdatedEvent(
+                    EventId.make(`e:smsg:${runId}`),
+                    makeMessage(THREAD, messageId, at, {
+                      role: "assistant",
+                      runId,
+                      text,
+                      streaming: false,
+                    }),
+                  ),
                   turnItemUpdatedEvent(
                     EventId.make(`e:sitem:${runId}`),
-                    makeTurnItem(THREAD, TurnItemId.make(`sitem:${runId}`), now, {
+                    makeTurnItem(THREAD, TurnItemId.make(`sitem:${runId}`), at, {
                       ordinal: slowOrdinal,
                       type: "assistant_message",
                       runId,
-                      messageId: MessageId.make(`smsg:${runId}`),
+                      messageId,
                       text,
                       streaming: false,
                     }),
@@ -1979,9 +2010,64 @@ describe("VoiceDuplexService", () => {
           expect(extractLiveVoiceContext(slowBounce.context)?.duplex?.latestUserMessageId).toBe(
             QUESTION,
           );
+          yield* eventSink.write({
+            events: [
+              messageUpdatedEvent(
+                EventId.make("e:msg-bounce"),
+                makeMessage(THREAD, slowBounce.messageId, yield* DateTime.now, {
+                  role: "user",
+                  text: slowBounce.text,
+                  ...(slowBounce.context === undefined ? {} : { context: slowBounce.context }),
+                }),
+              ),
+            ],
+          });
 
           // 2nd consecutive violation drops and attaches FYI on next wakeup.
           yield* completeSlowRun(RunId.make("slow-v2"), slowBounce.messageId, "Still plain text.");
+          // A subsequent typed steer in the same run switches back to direct and IS forwarded.
+          yield* TestClock.adjust("1 second");
+          const steerAt = yield* DateTime.now;
+          const steerMessageId = MessageId.make("typed-steer-in-slow-v2");
+          const allowedMessageId = MessageId.make("allowed-typed-answer");
+          yield* eventSink.write({
+            events: [
+              turnItemUpdatedEvent(
+                EventId.make("e:typed-steer-item"),
+                makeTurnItem(THREAD, TurnItemId.make("item-typed-steer"), steerAt, {
+                  ordinal: 10,
+                  type: "user_message",
+                  runId: RunId.make("slow-v2"),
+                  messageId: steerMessageId,
+                  inputIntent: "steer",
+                  text: "Type the answer",
+                  attachments: [],
+                  createdBy: "user",
+                  creationSource: "web",
+                }),
+              ),
+              messageUpdatedEvent(
+                EventId.make("e:allowed-msg"),
+                makeMessage(THREAD, allowedMessageId, steerAt, {
+                  role: "assistant",
+                  runId: RunId.make("slow-v2"),
+                  text: "Allowed typed answer.",
+                  streaming: false,
+                }),
+              ),
+              turnItemUpdatedEvent(
+                EventId.make("e:allowed-item"),
+                makeTurnItem(THREAD, TurnItemId.make("item-allowed"), steerAt, {
+                  ordinal: 11,
+                  type: "assistant_message",
+                  runId: RunId.make("slow-v2"),
+                  messageId: allowedMessageId,
+                  text: "Allowed typed answer.",
+                  streaming: false,
+                }),
+              ),
+            ],
+          });
           yield* TestClock.adjust("10 millis");
           const nextSlow = yield* send(MessageId.make("question-after-slow-fyi"), textVoice);
           expect(nextSlow?.duplex?.updates).toEqual(
@@ -1992,6 +2078,16 @@ describe("VoiceDuplexService", () => {
               }),
             ]),
           );
+          // Withheld tool_only plain text must never reach the fast runner as a written answer,
+          // while a later direct typed-steer reply in the same run is still forwarded.
+          const fastAfterWithheld = yield* fast;
+          const activityText = (duplexOf(fastAfterWithheld)?.updates ?? [])
+            .filter((update) => update.kind === "activity")
+            .map((update) => update.text)
+            .join("\n");
+          expect(activityText).not.toContain("Plain text leaked.");
+          expect(activityText).not.toContain("Still plain text.");
+          expect(activityText).toContain("Written answer: Allowed typed answer.");
         }).pipe(Effect.scoped, Effect.provide(layer())),
     );
   });
