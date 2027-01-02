@@ -500,6 +500,133 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "finds spoken replies as the chat shows them, including interrupted and live speech",
+    () =>
+      Effect.gen(function* () {
+        const projection = yield* setup;
+        const interruptedText = "First beacon check. Second beacon check.";
+        const spokenResult = (
+          text: string,
+          overrides: Partial<{
+            readonly status: "completed" | "interrupted";
+            readonly heardCount: number;
+            readonly totalSentences: number;
+            readonly cutoffCharIndex: number;
+            readonly interruptReason: "barge_in";
+          }> = {},
+        ) => ({
+          status: "completed" as const,
+          text,
+          heardCount: 1,
+          totalSentences: 1,
+          cutoffCharIndex: text.length,
+          ...overrides,
+        });
+        const spokenTool = (
+          id: string,
+          ordinal: number,
+          fields: Partial<Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>>,
+        ): Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }> => ({
+          ...item(id, ordinal, ""),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__voice_speak",
+          input: {},
+          ...fields,
+        });
+
+        yield* putItems([
+          item("before", 1, "Check the beacon"),
+          spokenTool("spoken-done", 2, {
+            output: { spokenMessage: spokenResult("The **beacon** is green.") },
+          }),
+          spokenTool("spoken-cut", 3, {
+            toolName: "t3-code.voice_speak",
+            output: JSON.stringify({
+              spokenMessage: spokenResult(interruptedText, {
+                status: "interrupted",
+                heardCount: 1,
+                totalSentences: 2,
+                cutoffCharIndex: "First beacon check.".length,
+                interruptReason: "barge_in",
+              }),
+            }),
+          }),
+          spokenTool("spoken-unheard", 4, {
+            output: {
+              spokenMessage: spokenResult("Unheard beacon.", {
+                status: "interrupted",
+                heardCount: 0,
+                cutoffCharIndex: 0,
+                interruptReason: "barge_in",
+              }),
+            },
+          }),
+          spokenTool("spoken-draft", 5, {
+            toolName: "t3-code.voice_release_draft",
+            output: { spokenMessage: spokenResult("Draft beacon ready.") },
+          }),
+          spokenTool("spoken-code-mode", 6, {
+            toolName: "execute",
+            output: JSON.stringify({ spokenMessage: spokenResult("Nested beacon done.") }),
+          }),
+          spokenTool("spoken-live", 7, {
+            status: "running",
+            completedAt: null,
+            input: { text: "Live beacon update." },
+          }),
+          spokenTool("spoken-failed", 8, {
+            status: "failed",
+            output: { spokenMessage: spokenResult("Failed beacon.") },
+          }),
+          spokenTool("spoken-error", 9, {
+            output: { isError: true, spokenMessage: spokenResult("Errored beacon.") },
+          }),
+        ]);
+
+        const beacon = yield* projection.searchThread({ threadId, query: "beacon" });
+        assert.equal(beacon.totalMatches, 8);
+        assert.deepEqual(beacon.navigation, [
+          { entryId: "before", runId, count: 1, startIndex: 0 },
+          { entryId: "spoken-done", runId, count: 1, startIndex: 1 },
+          { entryId: "spoken-cut", runId, count: 2, startIndex: 2 },
+          { entryId: "spoken-unheard", runId, count: 1, startIndex: 4 },
+          { entryId: "spoken-draft", runId, count: 1, startIndex: 5 },
+          { entryId: "spoken-code-mode", runId, count: 1, startIndex: 6 },
+          { entryId: "spoken-live", runId, count: 1, startIndex: 7 },
+        ]);
+        // Interrupted spoken replies include the inline cutoff marker and unheard text shown in chat.
+        assert.equal(
+          (yield* projection.searchThread({ threadId, query: "[Stopped here]" })).totalMatches,
+          2,
+        );
+        assert.deepEqual(
+          (yield* projection.searchThread({ threadId, query: "Second beacon" })).match,
+          { entryId: "spoken-cut", runId, occurrence: 0 },
+        );
+
+        // Settling a running voice_speak updates cached counts to match its final output.
+        yield* putItems(
+          [
+            spokenTool("spoken-live", 7, {
+              status: "completed",
+              output: { spokenMessage: spokenResult("Final settled update.") },
+            }),
+          ],
+          "settled",
+        );
+        assert.equal(
+          (yield* projection.searchThread({ threadId, query: "beacon" })).totalMatches,
+          7,
+        );
+        assert.deepEqual((yield* projection.searchThread({ threadId, query: "settled" })).match, {
+          entryId: "spoken-live",
+          runId,
+          occurrence: 0,
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds in a captain's chat what that chat shows", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -519,14 +646,32 @@ describe("V2 thread find", () => {
         ...during(ordinal),
         createdBy,
       });
+      const spoken = (id: string, ordinal: number, minute: number) => ({
+        ...item(id, ordinal, ""),
+        ...during(minute),
+        type: "dynamic_tool" as const,
+        toolName: "mcp__t3-code__voice_speak",
+        input: { text: "release" },
+        output: {
+          spokenMessage: {
+            status: "completed" as const,
+            text: "release",
+            heardCount: 1,
+            totalSentences: 1,
+            cutoffCharIndex: "release".length,
+          },
+        },
+      });
       yield* putItems([
         { ...item("before", 1, "release"), ...during(5) },
+        spoken("spoken-before", 2, 6),
         wrote("asked", 11, "user"),
         wrote("woken", 12, "agent"),
         { ...item("own text", 13, "release"), ...during(13) },
+        spoken("spoken-after", 14, 14),
         {
-          ...item("sent", 14, ""),
-          ...during(14),
+          ...item("sent", 15, ""),
+          ...during(15),
           type: "dynamic_tool",
           toolName: "mcp__t3-code__message_user",
           input: { message: "release" },
@@ -538,9 +683,17 @@ describe("V2 thread find", () => {
           .searchThread({ threadId, query: "release", findSentMessages: true, skipCaptainWork })
           .pipe(Effect.map((result) => result.navigation?.map(({ entryId }) => entryId)));
 
-      const shown = ["before", "asked", "sent"];
+      const shown = ["before", "spoken-before", "asked", "sent"];
       assert.deepEqual(yield* found(true), shown);
-      assert.deepEqual(yield* found(false), ["before", "asked", "woken", "own text", "sent"]);
+      assert.deepEqual(yield* found(false), [
+        "before",
+        "spoken-before",
+        "asked",
+        "woken",
+        "own text",
+        "spoken-after",
+        "sent",
+      ]);
       assert.deepEqual(yield* found(true), shown);
     }).pipe(Effect.provide(layerTest)),
   );
