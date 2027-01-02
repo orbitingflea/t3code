@@ -35,6 +35,7 @@ export function earlyLimitRecoveryCommand(
   autoResume: boolean,
   nowMs: number,
   snooze = false,
+  refilled = false,
 ): OrchestrationV2Command | null {
-  return buildLimitRecoveryCommand(thread, autoResume, nowMs, snooze, true);
+  return buildLimitRecoveryCommand(thread, autoResume, nowMs, snooze, true, refilled);
 }
