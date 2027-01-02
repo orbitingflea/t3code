@@ -1,9 +1,11 @@
+import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
+import { AuthSettingsWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSetTelemetryTierInput } from "@t3tools/contracts/server";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import * as Atom from "effect/reactivity/Atom";
+import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   getClientTelemetryTier,
@@ -17,9 +19,12 @@ import {
   __setClientSettingsForTests,
 } from "../hooks/useSettings";
 import { startTelemetry } from "../lib/telemetryFleet";
-import { createTelemetryFleet, type TelemetryHost } from "../lib/telemetryFleet.logic";
+import { environmentPresentations } from "../state/presentation";
+import { serverEnvironment } from "../state/server";
+import { environmentSession } from "../state/session";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   __resetClientSettingsPersistenceForTests();
 });
 
@@ -60,70 +65,93 @@ describe("fork hidden clutter settings", () => {
     setServerRelayTelemetry(null);
     setClientTelemetryTier("full");
 
-    const stop = startTelemetry();
+    const registry = AtomRegistry.make({
+      initialValues: [[environmentPresentations.presentationsAtom, new Map()]],
+    });
+    const stop = startTelemetry(registry);
     try {
       expect(getClientTelemetryTier()).toBe("off");
       expect(relayTracingConsent.current()).toBeNull();
     } finally {
       stop();
+      registry.dispose();
     }
   });
 
-  it("propagates saved telemetry opt-outs to reconnecting writable remote hosts while keeping local client telemetry off", async () => {
-    const registry = AtomRegistry.make();
+  it("propagates saved telemetry opt-outs through startTelemetry to reconnecting writable remote servers", async () => {
     const remoteId = EnvironmentId.make("remote-host");
     const optOutAt = "2026-12-01T00:00:00.000Z";
-    const hostsAtom = Atom.make<ReadonlyArray<TelemetryHost>>([]);
-    const writes: Array<{
-      readonly environmentId: EnvironmentId;
-      readonly input: ServerSetTelemetryTierInput;
-    }> = [];
+    const setTierSpy = vi
+      .spyOn(serverEnvironment.setTelemetryTier, "run")
+      .mockImplementation((_registry, payload) =>
+        Effect.succeed({
+          effectiveTier: payload.input.tier,
+          configuredTier: payload.input.tier,
+        }),
+      );
 
-    const fleet = createTelemetryFleet({
-      registry,
-      hostsAtom,
-      writeHost: async (environmentId, input) => {
-        writes.push({ environmentId, input });
-        return input.tier;
-      },
-      readLocal: () => ({ tier: "off", updatedAt: optOutAt }),
-      subscribeLocal: () => () => {},
-      saveLocal: async () => true,
-      applyLocalEffects: () => {
-        setServerRelayTelemetry(false);
-        setClientTelemetryTier("off");
-      },
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      telemetryTier: "off",
+      telemetryTierUpdatedAt: optOutAt,
+    });
+
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [
+          environmentPresentations.presentationsAtom,
+          new Map<EnvironmentId, EnvironmentPresentation>([
+            [
+              remoteId,
+              {
+                entry: { target: { label: "Remote Host" } },
+                connection: { phase: "connected" },
+                serverConfig: {
+                  environment: { capabilities: { telemetryTiers: true } },
+                  observability: {
+                    telemetry: { effectiveTier: "full", configuredTier: "full" },
+                  },
+                  settings: {
+                    telemetryTier: "full",
+                    telemetryTierUpdatedAt: "2026-11-01T00:00:00.000Z",
+                  },
+                },
+              } as unknown as EnvironmentPresentation,
+            ],
+          ]),
+        ],
+        [
+          environmentSession.sessionStateAtom(remoteId),
+          AsyncResult.success({
+            authenticated: true,
+            auth: { policy: "loopback-browser" },
+            scopes: [AuthSettingsWriteScope],
+            permissions: [AuthSettingsWriteScope],
+          } as unknown as AuthSessionState),
+        ],
+      ],
     });
 
     setServerRelayTelemetry(null);
     setClientTelemetryTier("full");
 
-    const stop = fleet.start();
+    const stop = startTelemetry(registry);
     try {
-      registry.set(hostsAtom, [
-        {
-          environmentId: remoteId,
-          label: "Remote Host",
-          state: "editable",
-          choice: { tier: "full", updatedAt: "2026-11-01T00:00:00.000Z" },
-          status: { effectiveTier: "full", configuredTier: "full" },
-        },
-      ]);
-
-      expect(writes).toEqual([
-        {
+      await vi.waitFor(() => {
+        expect(setTierSpy).toHaveBeenCalledWith(registry, {
           environmentId: remoteId,
           input: {
             tier: "off",
             updatedAt: optOutAt,
             source: "fleet_sync",
           },
-        },
-      ]);
+        });
+      });
       expect(getClientTelemetryTier()).toBe("off");
       expect(relayTracingConsent.current()).toBeNull();
     } finally {
       stop();
+      registry.dispose();
     }
   });
 });

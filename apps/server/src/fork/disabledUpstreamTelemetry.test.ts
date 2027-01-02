@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NetService from "@t3tools/shared/Net";
+import * as CliError from "effect/cli/CliError";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -143,10 +144,16 @@ describe("disabledUpstreamTelemetry", () => {
       ),
   );
 
-  it.effect("does not expose the removed feedback CLI subcommand", () =>
+  it.effect("does not register the removed feedback CLI subcommand", () =>
     Effect.gen(function* () {
-      const exit = yield* Effect.exit(runCliWith(["feedback", "list"], { version: "0.0.0" }));
-      expect(Exit.isFailure(exit)).toBe(true);
+      const error = yield* Effect.flip(runCliWith(["feedback", "list"], { version: "0.0.0" }));
+      expect(CliError.isCliError(error)).toBe(true);
+      if (!CliError.isCliError(error)) return;
+      expect(error._tag).toBe("ShowHelp");
+      if (error._tag === "ShowHelp") {
+        expect(error.commandPath).toEqual(["t3"]);
+        expect(error.errors.map((entry) => entry._tag)).toEqual(["UnexpectedArgument"]);
+      }
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

@@ -2,6 +2,7 @@ import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
 import { CLIENT_LABS_SETTING_KEYS } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   setClientLabsReader,
@@ -11,7 +12,6 @@ import {
 import {
   getClientSettings,
   getClientSettingsHydratedSnapshot,
-  persistClientSettingsUpdate,
   subscribeClientSettings,
   subscribeClientSettingsHydration,
 } from "~/hooks/useSettings";
@@ -22,7 +22,7 @@ import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
 
 import {
-  createTelemetryFleet,
+  createTelemetryOptOutSync,
   type LocalTelemetryChoice,
   type TelemetryHost,
   telemetryHostsAtom,
@@ -76,26 +76,14 @@ export const primaryTelemetryLockAtom = Atom.make(
   (get): PrimaryTelemetryLock | null => get(primaryLockStateAtom) ?? null,
 ).pipe(Atom.withLabel("web-primary-telemetry-lock"));
 
-const telemetryFleet = createTelemetryFleet({
-  registry: appAtomRegistry,
-  hostsAtom,
-  writeHost: telemetryHostWriter(appAtomRegistry, serverEnvironment.setTelemetryTier),
-  readLocal: readLocalTelemetryChoice,
-  subscribeLocal: subscribeLocalTelemetryChoice,
-  saveLocal: ({ tier, updatedAt }) =>
-    persistClientSettingsUpdate((current) => ({
-      ...current,
-      telemetryTier: tier,
-      telemetryTierUpdatedAt: updatedAt,
-    })).then(() => true),
-  applyLocalEffects: () => {
-    setServerRelayTelemetry(false);
-    setClientTelemetryTier("off");
-  },
-});
-
-export function startTelemetry(): () => void {
+export function startTelemetry(registry: AtomRegistry.AtomRegistry = appAtomRegistry): () => void {
   setServerRelayTelemetry(false);
   setClientTelemetryTier("off");
-  return telemetryFleet.start();
+  return createTelemetryOptOutSync({
+    registry,
+    hostsAtom,
+    writeHost: telemetryHostWriter(registry, serverEnvironment.setTelemetryTier),
+    readLocal: readLocalTelemetryChoice,
+    subscribeLocal: subscribeLocalTelemetryChoice,
+  }).start();
 }
