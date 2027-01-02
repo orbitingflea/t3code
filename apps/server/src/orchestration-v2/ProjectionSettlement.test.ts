@@ -1284,11 +1284,17 @@ it.effect(
       const cancelPinId = ThreadId.make("thread:cancel-pin");
       const raceHeldA = ThreadId.make("thread:race-held-a");
       const raceHeldB = ThreadId.make("thread:race-held-b");
+      const damagedAuthId = ThreadId.make("thread:damaged-auth");
+      const damagedOtherId = ThreadId.make("thread:damaged-other");
+      const damagedAuthShellOpened = yield* Deferred.make<void>();
+      const releaseDamagedAuthPrompt = yield* Deferred.make<void>();
+      const damagedAuthWriteDecision = yield* Deferred.make<boolean>();
 
       let failNextAuthSnapshot = false;
       let pauseFirstRaceSnapshot = true;
       let parentLookupsDuringAuth = 0;
       let trackingParentLookups = false;
+      let atomicSnapshotReads = 0;
 
       const scriptRunnerLayer = Layer.succeed(
         ProjectSetupScriptRunner.ProjectSetupScriptRunner,
@@ -1349,6 +1355,23 @@ it.effect(
               return Deferred.succeed(raceRetriedRun, undefined).pipe(
                 Effect.as({ status: "no-script" as const }),
               );
+            }
+            if (input.threadId === damagedAuthId) {
+              const commandWritten = Deferred.succeed(damagedAuthShellOpened, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseDamagedAuthPrompt)),
+                Effect.andThen(input.canWriteCommand ?? Effect.succeed(true)),
+                Effect.tap((allowed) => Deferred.succeed(damagedAuthWriteDecision, allowed)),
+              );
+              return Effect.succeed({
+                status: "started" as const,
+                scriptId: "settle",
+                scriptName: "Settle",
+                scriptCommand: "echo teardown",
+                terminalId: "settle-damaged-auth",
+                cwd: input.worktreePath,
+                async: false,
+                commandWritten,
+              });
             }
             return Effect.succeed({ status: "no-script" as const });
           },
@@ -1416,6 +1439,8 @@ it.effect(
         const worktreeAtomic = yield* fs.makeTempDirectoryScoped();
         const worktreeCancel = yield* fs.makeTempDirectoryScoped();
         const worktreeRace = yield* fs.makeTempDirectoryScoped();
+        const worktreeDamaged = yield* fs.makeTempDirectoryScoped();
+        const sql = yield* SqlClient.SqlClient;
 
         yield* projects.create({
           projectId: ProjectId.make("project:settlement"),
@@ -1434,6 +1459,9 @@ it.effect(
           },
           getSettleWorktreeSnapshot: (input) =>
             Effect.gen(function* () {
+              if (input.threadId === atomicChildId) {
+                atomicSnapshotReads += 1;
+              }
               if (input.threadId === readFailId && failNextAuthSnapshot) {
                 failNextAuthSnapshot = false;
                 return yield* new ProjectionStore.ProjectionStoreReadError({
@@ -1525,8 +1553,10 @@ it.effect(
           threadId: atomicChildId,
         });
         yield* Deferred.await(atomicShellOpened);
+        assert.equal(atomicSnapshotReads, 1);
         yield* Deferred.succeed(releaseAtomicPrompt, undefined);
         assert.isTrue(yield* Deferred.await(atomicWriteDecision));
+        assert.equal(atomicSnapshotReads, 2);
         assert.equal(parentLookupsDuringAuth, 0);
 
         // Pinning while a settle shell awaits startup readiness cancels it immediately.
@@ -1560,6 +1590,21 @@ it.effect(
         });
         yield* Deferred.succeed(releaseRaceSnapshot, undefined);
         yield* Deferred.await(raceRetriedRun);
+
+        // A damaged open thread row appearing before command write authorization holds the script.
+        yield* createOrchestrated(damagedAuthId, worktreeDamaged);
+        yield* createOrchestrated(damagedOtherId, "/worktrees/unrelated");
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:damaged-auth"),
+          threadId: damagedAuthId,
+        });
+        yield* Deferred.await(damagedAuthShellOpened);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+          WHERE thread_id = ${damagedOtherId}`;
+        yield* Deferred.succeed(releaseDamagedAuthPrompt, undefined);
+        assert.isFalse(yield* Deferred.await(damagedAuthWriteDecision));
+        assert.isTrue(yield* pending.isPersisted(damagedAuthId));
       }).pipe(Effect.provide(dependencies), Effect.scoped);
     }),
 );

@@ -12,13 +12,17 @@ import {
 import { resolveProjectScripts, settleProjectScript } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadShellSnapshot,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
@@ -1050,25 +1054,61 @@ export const make = Effect.gen(function* () {
         }
         return;
       }
-      const snapshotEpoch = worktreeChangeEpoch;
-      const { persisted, worktree } = yield* projections.getSettleWorktreeSnapshot({
-        threadId,
-        settledAt: queuedAt,
-        worktreePath,
+      const readSettleSnapshot = Effect.fn("ThreadSettlementService.readSettleSnapshot")(function* (
+        projectId: ProjectId,
+        settledAt: DateTime.Utc,
+      ) {
+        let inspected: ReturnType<typeof inspectWorktreeSnapshot> | undefined;
+        const { persisted, worktree, unknownThreadIds } =
+          yield* projections.getSettleWorktreeSnapshot({
+            threadId,
+            projectId,
+            settledAt,
+            worktreePath,
+            checkUnknownThreads: (isPersisted, nextWorktree) => {
+              inspected = inspectWorktreeSnapshot(threadId, worktreePath, settledAt, nextWorktree);
+              return (
+                isPersisted &&
+                inspected.selfStillSettledHere &&
+                !inspected.parentInSameWorktree &&
+                !inspected.otherActiveThreadInWorktree
+              );
+            },
+          });
+        return {
+          persisted,
+          worktree,
+          unknownThreadIds,
+          snapshot:
+            inspected ?? inspectWorktreeSnapshot(threadId, worktreePath, settledAt, worktree),
+        };
       });
-      const snapshot = inspectWorktreeSnapshot(threadId, worktreePath, queuedAt, worktree);
+      const snapshotEpoch = worktreeChangeEpoch;
+      const { persisted, worktree, unknownThreadIds, snapshot } = yield* readSettleSnapshot(
+        queued.projectId,
+        queuedAt,
+      );
       const thread = snapshot.self;
       const settledAt = queuedAt;
       const settledAtMs = DateTime.toEpochMillis(settledAt);
       if (settleActions.get(threadId)?.at === settledAtMs) return;
-      const damageLogged = heldIn !== undefined && held?.damageLogged === true;
+      let damageLogged = heldIn !== undefined && held?.damageLogged === true;
+      // A thread whose damaged row hides its worktree may work in this one.
+      if (unknownThreadIds.length > 0 && !damageLogged) {
+        yield* Effect.logWarning(
+          "settle script waits: a damaged thread may still use the worktree",
+          { threadId, worktreePath, damagedThreadIds: unknownThreadIds },
+        );
+        damageLogged = true;
+      }
       const preOpenVerdict = decideTeardown({
         claimValid: pendingSettleScripts.isQueued(threadId, queuedAt),
         readOk: true,
         persisted,
         selfStillSettledHere: snapshot.selfStillSettledHere,
         parentInSameWorktree: snapshot.parentInSameWorktree,
-        otherActiveThreadInWorktree: snapshot.otherActiveThreadInWorktree,
+        otherActiveThreadInWorktree:
+          snapshot.otherActiveThreadInWorktree || unknownThreadIds.length > 0,
       });
       if (preOpenVerdict === "drop-stale-claim") return;
       if (preOpenVerdict === "dequeue") return yield* dequeue;
@@ -1085,32 +1125,6 @@ export const make = Effect.gen(function* () {
       }
       if (thread === undefined) {
         return yield* dequeue;
-      }
-      const isUsed = (snapshotWorktree: OrchestrationV2ThreadShellSnapshot) =>
-        worktreeUsedByOtherThread(threadId, snapshotWorktree);
-      const { worktree: checkedWorktree, unknownThreadIds } = yield* projections.getWorktreeUse(
-        thread.projectId,
-        worktreePath,
-        isUsed,
-      );
-      // A thread whose damaged row hides its worktree may work in this one.
-      if (unknownThreadIds.length > 0 && !damageLogged) {
-        yield* Effect.logWarning(
-          "settle script waits: a damaged thread may still use the worktree",
-          { threadId, worktreePath, damagedThreadIds: unknownThreadIds },
-        );
-      }
-      // Stays queued: the last thread to leave the worktree retries it.
-      if (unknownThreadIds.length > 0 || isUsed(checkedWorktree)) {
-        heldSettleScripts.set(threadId, {
-          worktreePath,
-          settledAt: queuedAt,
-          damageLogged: damageLogged || unknownThreadIds.length > 0,
-        });
-        if (worktreeChangeEpoch !== snapshotEpoch) {
-          yield* scheduleSettleScript(threadId, queuedAt);
-        }
-        return;
       }
       const primary: {
         at: number;
@@ -1139,45 +1153,56 @@ export const make = Effect.gen(function* () {
               pendingSettleScripts.isQueued(threadId, settledAt);
             if (!actionStillValid()) return false;
             const authSnapshotEpoch = worktreeChangeEpoch;
-            const readResult = yield* projections
-              .getSettleWorktreeSnapshot({ threadId, settledAt, worktreePath })
-              .pipe(
-                Effect.map(({ persisted: isStillPersisted, worktree: currentWorktree }) => ({
+            const readResult = yield* readSettleSnapshot(thread.projectId, settledAt).pipe(
+              Effect.map(
+                ({
+                  persisted: isStillPersisted,
+                  unknownThreadIds: currentUnknownThreadIds,
+                  snapshot: currentSnapshot,
+                }) => ({
                   readOk: true as const,
                   persisted: isStillPersisted,
-                  worktree: currentWorktree,
-                })),
-                Effect.catchCause((cause) =>
-                  Cause.hasInterruptsOnly(cause)
-                    ? Effect.interrupt
-                    : Effect.logWarning("checking settle script authorization failed", {
-                        threadId,
-                        worktreePath,
-                        cause: Cause.pretty(cause),
-                      }).pipe(
-                        Effect.as({
-                          readOk: false as const,
-                          persisted: false as const,
-                          worktree: null,
-                        }),
-                      ),
-                ),
+                  unknownThreadIds: currentUnknownThreadIds,
+                  snapshot: currentSnapshot,
+                }),
+              ),
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning("checking settle script authorization failed", {
+                      threadId,
+                      worktreePath,
+                      cause: Cause.pretty(cause),
+                    }).pipe(
+                      Effect.as({
+                        readOk: false as const,
+                        persisted: false as const,
+                        unknownThreadIds: [] as ReadonlyArray<ThreadId>,
+                        snapshot: {
+                          selfStillSettledHere: false,
+                          parentInSameWorktree: false,
+                          otherActiveThreadInWorktree: false,
+                        },
+                      }),
+                    ),
+              ),
+            );
+            if (readResult.unknownThreadIds.length > 0 && !damageLogged) {
+              yield* Effect.logWarning(
+                "settle script waits: a damaged thread may still use the worktree",
+                { threadId, worktreePath, damagedThreadIds: readResult.unknownThreadIds },
               );
-            const current =
-              readResult.worktree === null
-                ? {
-                    selfStillSettledHere: false,
-                    parentInSameWorktree: false,
-                    otherActiveThreadInWorktree: false,
-                  }
-                : inspectWorktreeSnapshot(threadId, worktreePath, settledAt, readResult.worktree);
+              damageLogged = true;
+            }
             const decision = decideTeardown({
               claimValid: actionStillValid(),
               readOk: readResult.readOk,
               persisted: readResult.persisted,
-              selfStillSettledHere: current.selfStillSettledHere,
-              parentInSameWorktree: current.parentInSameWorktree,
-              otherActiveThreadInWorktree: current.otherActiveThreadInWorktree,
+              selfStillSettledHere: readResult.snapshot.selfStillSettledHere,
+              parentInSameWorktree: readResult.snapshot.parentInSameWorktree,
+              otherActiveThreadInWorktree:
+                readResult.snapshot.otherActiveThreadInWorktree ||
+                readResult.unknownThreadIds.length > 0,
             });
             if (isExpired()) return false;
             if (decision === "authorize") {
