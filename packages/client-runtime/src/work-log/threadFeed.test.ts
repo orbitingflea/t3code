@@ -989,6 +989,57 @@ describe("buildThreadFeed", () => {
       entry.type === "message" && entry.message.role === "assistant" ? [entry.message.text] : [],
     );
     expect(afterCreate).toEqual([]);
+
+    const midRunId = RunId.make("run-mid-page-silent");
+    const midRunAssistant = (text: string, streaming = false): OrchestrationV2TurnItem => ({
+      ...assistantMessage(),
+      ...base("item-mid-run-silent", "2026-06-20T00:00:04.000Z", 2),
+      runId: midRunId,
+      text,
+      streaming,
+      status: streaming ? "running" : "completed",
+    });
+    const midRunTexts = (text: string, streaming = false) =>
+      buildThreadFeed([
+        projected(userMessage("2026-06-20T00:00:01.000Z"), 0),
+        projected({ ...command(), runId: midRunId }, 1),
+        projected(midRunAssistant(text, streaming), 2),
+      ]).flatMap((entry) =>
+        entry.type === "message" && entry.message.role === "assistant" ? [entry.message.text] : [],
+      );
+    expect(midRunTexts("[SILENT]")).toEqual([]);
+    expect(midRunTexts("[SIL", true)).toEqual([]);
+    expect(midRunTexts("Visible mid-run reply")).toEqual(["Visible mid-run reply"]);
+
+    const collapsedRunId = RunId.make("run-collapsed-runner-create");
+    const collapsedTexts = (text: string) =>
+      buildThreadFeed([
+        projected({ ...userMessage("2026-06-20T00:00:01.000Z"), runId: collapsedRunId }, 0),
+        projected(
+          {
+            ...command(),
+            ...base("item-collapsed-anchor", "2026-06-20T00:00:02.000Z", 1),
+            runId: collapsedRunId,
+            deferredWork: { cursor: "work-cursor", itemCount: 5, lastOrdinal: 5 },
+          },
+          1,
+        ),
+        projected(
+          {
+            ...assistantMessage(),
+            ...base("item-collapsed-silent", "2026-06-20T00:00:03.000Z", 6),
+            runId: collapsedRunId,
+            text,
+          },
+          2,
+        ),
+      ]).flatMap((entry) =>
+        entry.type === "message" && entry.message.role === "assistant" ? [entry.message.text] : [],
+      );
+    expect(collapsedTexts("[SILENT]")).toEqual([]);
+    expect(collapsedTexts("Visible reply after collapsed work")).toEqual([
+      "Visible reply after collapsed work",
+    ]);
   });
 
   it("hides plain assistant replies on tool-only voice duplex segments while keeping typed steers in the same run visible", () => {
