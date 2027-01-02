@@ -27,6 +27,7 @@ const makeAgent = Effect.fnUntraced(function* (
 ) {
   const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
   const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+  const exitStatus = yield* Deferred.make<ChildProcessSpawner.ExitStatus>();
   const received = yield* Queue.unbounded<AgentMessage>();
   const log: Array<AgentMessage> = [];
   let sessions = 0;
@@ -35,16 +36,24 @@ const makeAgent = Effect.fnUntraced(function* (
       stdout,
       new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`),
     );
-  const end = (code: number) =>
-    Deferred.succeed(exit, ChildProcessSpawner.ExitCode(code)).pipe(
+  const end = (code: number) => {
+    const exitCode = ChildProcessSpawner.ExitCode(code);
+    return Deferred.succeed(exit, exitCode).pipe(
+      Effect.andThen(Deferred.succeed(exitStatus, { _tag: "Exited", code: exitCode } as const)),
+      Effect.andThen(Queue.end(stdout)),
+      Effect.asVoid,
+    );
+  };
+  const signal = (sig: "SIGTERM" | "SIGKILL") =>
+    Deferred.succeed(exitStatus, { _tag: "Signaled", signal: sig } as const).pipe(
       Effect.andThen(Queue.end(stdout)),
       Effect.asVoid,
     );
   const child = ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Deferred.await(exit),
-    exitStatus: Effect.never,
-    isRunning: Deferred.isDone(exit).pipe(Effect.map((done) => !done)),
+    exitStatus: Deferred.await(exitStatus),
+    isRunning: Deferred.isDone(exitStatus).pipe(Effect.map((done) => !done)),
     kill: () => end(143),
     stdin: Sink.forEach((chunk: Uint8Array) =>
       Effect.gen(function* () {
@@ -74,6 +83,7 @@ const makeAgent = Effect.fnUntraced(function* (
   return {
     say,
     end,
+    signal,
     next,
     sent: (method: string) => log.filter((message) => message.method === method),
     exited: Deferred.await(exit),
@@ -340,5 +350,167 @@ describe("makeSharedAcpProcesses", () => {
       const failure = yield* b.runtime.prompt({ prompt: [] }).pipe(Effect.flip);
       expect(failure).toMatchObject({ _tag: "AcpProcessExitedError", code: 143 });
     }),
+  );
+
+  it.effect(
+    "completes containment and reports disconnected exitStatus while another client keeps the shared process alive",
+    () =>
+      Effect.gen(function* () {
+        const { agents, connect } = yield* setup();
+        const [a, b] = yield* Effect.all([connect("a"), connect("b")]);
+        yield* a.runtime.start();
+        yield* b.runtime.start();
+        const agent = agents[0]!;
+
+        yield* a.close;
+        yield* a.runtime.containAfterClose!;
+
+        yield* agent.say(chunk("session-2", "still alive"));
+        expect(yield* Queue.take(b.updates)).toBe("session-2:still alive");
+      }),
+  );
+
+  it.effect("waits for real child exitStatus when disconnect stops the shared process", () =>
+    Effect.gen(function* () {
+      const processes = yield* makeSharedAcpProcesses<void>();
+      const agent = yield* makeAgent(answerLikeAnAgent);
+      const scope = yield* Scope.make();
+      const { agent: shared } = yield* processes
+        .connect({
+          key: "agent",
+          start: Effect.succeed({ launch: undefined, agent: agent.agent }),
+          onSession: () => Effect.void,
+        })
+        .pipe(Effect.provideService(Scope.Scope, scope));
+
+      yield* Scope.close(scope, Exit.void);
+      const exitStatusFiber = yield* shared.child.exitStatus.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      expect(exitStatusFiber.pollUnsafe()).toBeUndefined();
+      expect(yield* shared.child.isRunning).toBe(true);
+
+      yield* agent.signal("SIGTERM");
+      expect(yield* Fiber.join(exitStatusFiber)).toEqual({
+        _tag: "Signaled",
+        signal: "SIGTERM",
+      });
+      expect(yield* shared.child.isRunning).toBe(false);
+    }),
+  );
+
+  it.effect(
+    "waits for real child exitStatus when session/close fails and stops the shared process",
+    () =>
+      Effect.gen(function* () {
+        const processes = yield* makeSharedAcpProcesses<void>();
+        const agent = yield* makeAgent((message, count) =>
+          message.method === "session/close" ? undefined : answerLikeAnAgent(message, count),
+        );
+        const connectOne = Effect.fnUntraced(function* (name: string) {
+          const scope = yield* Scope.make();
+          let sharedChild: ChildProcessSpawner.ChildProcessHandle | undefined;
+          const runtime = yield* AcpSessionRuntime.make({
+            spawn: { command: "unused", args: [] },
+            connect: processes
+              .connect({
+                key: "agent",
+                start: Effect.succeed({ launch: undefined, agent: agent.agent }),
+                onSession: () => Effect.void,
+              })
+              .pipe(
+                Effect.map(({ agent: shared }) => {
+                  sharedChild = shared.child;
+                  return shared;
+                }),
+              ),
+            cwd: `/${name}`,
+            clientInfo: { name: "test", version: "0" },
+            authMethodId: "test",
+            authenticateEagerly: true,
+            cancelBehavior: "wait-for-prompt",
+          }).pipe(
+            Effect.provideService(Scope.Scope, scope),
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make(() =>
+                Effect.die("a shared agent is not spawned per session"),
+              ),
+            ),
+          );
+          return {
+            runtime,
+            child: sharedChild!,
+            close: Scope.close(scope, Exit.void),
+          };
+        });
+
+        const [a, b] = yield* Effect.all([connectOne("a"), connectOne("b")]);
+        yield* a.runtime.start();
+        yield* b.runtime.start();
+
+        const closing = yield* a.close.pipe(Effect.forkChild({ startImmediately: true }));
+        const { id } = yield* agent.next("session/close");
+        yield* agent.say({ id, error: { code: -32603, message: "busy" } });
+        yield* Fiber.join(closing);
+
+        const exitStatusFiber = yield* a.child.exitStatus.pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        expect(exitStatusFiber.pollUnsafe()).toBeUndefined();
+        expect(yield* a.child.isRunning).toBe(true);
+
+        yield* agent.end(143);
+        expect(yield* Fiber.join(exitStatusFiber)).toEqual({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(143),
+        });
+        expect(yield* a.child.isRunning).toBe(false);
+        yield* b.close;
+      }),
+  );
+
+  it.effect(
+    "reports detached exitStatus and isRunning on disconnect without masking a real crash",
+    () =>
+      Effect.gen(function* () {
+        const processes = yield* makeSharedAcpProcesses<void>();
+        const agent = yield* makeAgent(answerLikeAnAgent);
+        const scopeA = yield* Scope.make();
+        const scopeB = yield* Scope.make();
+        const scopeC = yield* Scope.make();
+        const connectRaw = (scope: Scope.Closeable) =>
+          processes
+            .connect({
+              key: "agent",
+              start: Effect.succeed({ launch: undefined, agent: agent.agent }),
+              onSession: () => Effect.void,
+            })
+            .pipe(Effect.provideService(Scope.Scope, scope));
+
+        const { agent: a } = yield* connectRaw(scopeA);
+        const { agent: b } = yield* connectRaw(scopeB);
+        yield* connectRaw(scopeC);
+
+        expect(yield* a.child.isRunning).toBe(true);
+        yield* Scope.close(scopeA, Exit.void);
+        expect(yield* a.child.exitStatus).toEqual({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(0),
+        });
+        expect(yield* a.child.exitCode).toBe(ChildProcessSpawner.ExitCode(0));
+        expect(yield* a.child.isRunning).toBe(false);
+        expect(yield* b.child.isRunning).toBe(true);
+
+        yield* agent.end(7);
+        yield* Scope.close(scopeB, Exit.void);
+        expect(yield* b.child.exitStatus).toEqual({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(7),
+        });
+        expect(yield* b.child.exitCode).toBe(ChildProcessSpawner.ExitCode(7));
+        expect(yield* b.child.isRunning).toBe(false);
+        yield* Scope.close(scopeC, Exit.void);
+      }),
   );
 });
