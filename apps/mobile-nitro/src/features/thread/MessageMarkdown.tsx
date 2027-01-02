@@ -423,7 +423,7 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
 }
 
 // The environment's own server serves T3 Code, so its thread routes open in the app.
-function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<string> {
+export function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<string> {
   const connection = appAtomRegistry.get(
     environmentSession.preparedConnectionValueAtom(environmentId),
   );

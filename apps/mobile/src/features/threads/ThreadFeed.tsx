@@ -2577,7 +2577,12 @@ function renderFeedEntry(
   if (entry.type === "spoken-message") {
     const { spokenMessage } = entry;
     const speaking = spokenMessage.status === "speaking";
-    const renderedMarkdown = spokenCallMessageMarkdown(spokenMessage);
+    const connection = appAtomRegistry.get(
+      environmentSession.preparedConnectionValueAtom(props.environmentId),
+    );
+    const renderedMarkdown = spokenCallMessageMarkdown(spokenMessage, {
+      appOrigins: Option.isSome(connection) ? [connection.value.httpBaseUrl] : [],
+    });
     const speechMatchesRendered = renderedMarkdown === spokenMessage.text;
     const readAloudId = `${props.environmentId}:${props.threadId}:${entry.itemId}`;
     return (

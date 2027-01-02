@@ -1,15 +1,17 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Nodes, Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { describe, expect, it } from "vite-plus/test";
 
+import { formatAssistantCitationHref } from "../assistantCitations.ts";
 import { relabelThreadLinks } from "../threadLinksCopy.ts";
 import {
   resolveSpokenCallCutoff,
   splitSpokenCallSentences,
   spokenCallMessageMarkdown,
+  type SpokenCallMessageMarkdownOptions,
 } from "./spokenCallSentences.ts";
 
 const mdastParser = unified().use(remarkParse).use(remarkGfm);
@@ -24,14 +26,21 @@ function mdastText(node: Nodes): string {
   return "";
 }
 
-function interruptedAfterSentences(text: string, heardCount: number): string {
+function interruptedAfterSentences(
+  text: string,
+  heardCount: number,
+  options?: SpokenCallMessageMarkdownOptions,
+): string {
   const sentences = splitSpokenCallSentences(text);
   const cutoff = resolveSpokenCallCutoff(text, sentences, heardCount);
-  return spokenCallMessageMarkdown({
-    status: "interrupted",
-    text,
-    ...cutoff,
-  });
+  return spokenCallMessageMarkdown(
+    {
+      status: "interrupted",
+      text,
+      ...cutoff,
+    },
+    options,
+  );
 }
 
 describe("spokenCallMessageMarkdown", () => {
@@ -119,6 +128,13 @@ describe("spokenCallMessageMarkdown", () => {
     const selfHostedThreadLink =
       "See [First. Second](https://selfhosted.example/threads/env-1/thread-1) next.";
     expect(interruptedAfterSentences(selfHostedThreadLink, 1)).toBe(
+      "See [First. [Stopped here] Second](https://selfhosted.example/threads/env-1/thread-1) next.",
+    );
+    expect(
+      interruptedAfterSentences(selfHostedThreadLink, 1, {
+        appOrigins: ["https://selfhosted.example"],
+      }),
+    ).toBe(
       "See [First. Second](https://selfhosted.example/threads/env-1/thread-1) [Stopped here] next.",
     );
 
@@ -126,6 +142,82 @@ describe("spokenCallMessageMarkdown", () => {
       "See [First. Second](https://app.t3.codes/threads/env-1/thread&#45;1) next.";
     expect(interruptedAfterSentences(entityEncodedHostedLink, 1)).toBe(
       "See [First. Second](https://app.t3.codes/threads/env-1/thread&#45;1) [Stopped here] next.",
+    );
+
+    const unrelatedForumThread =
+      "See [First. Second](https://forum.example/threads/help/123) next.";
+    expect(interruptedAfterSentences(unrelatedForumThread, 1)).toBe(
+      "See [First. [Stopped here] Second](https://forum.example/threads/help/123) next.",
+    );
+
+    const nbspPrefixedThreadLink = "See [First. Second](\u00A0t3-thread://v2/env-1/thread-1) next.";
+    expect(interruptedAfterSentences(nbspPrefixedThreadLink, 1)).toBe(
+      "See [First. [Stopped here] Second](\u00A0t3-thread://v2/env-1/thread-1) next.",
+    );
+
+    const citationHref = formatAssistantCitationHref({
+      version: 1,
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-1"),
+      messageId: MessageId.make("msg-1"),
+      text: "quoted text",
+      start: 0,
+      end: 11,
+      prefix: "",
+      suffix: "",
+    });
+    const validCitationLink = `See [First. Second](${citationHref}) next.`;
+    expect(interruptedAfterSentences(validCitationLink, 1)).toBe(
+      `See [First. Second](${citationHref}) [Stopped here] next.`,
+    );
+
+    const invalidCitationLink = "See [First. Second](t3-citation://v1/bad) next.";
+    expect(interruptedAfterSentences(invalidCitationLink, 1)).toBe(
+      "See [First. [Stopped here] Second](t3-citation://v1/bad) next.",
+    );
+  });
+
+  it("preserves backslash hard breaks inside ordinary link labels", () => {
+    const lfBreak = "See [First.\\\nSecond](https://example.com) next.";
+    const lfResult = interruptedAfterSentences(lfBreak, 1);
+    expect(lfResult).toBe("See [First. [Stopped here]\\\nSecond](https://example.com) next.");
+    const lfAst = parseMdast(lfResult);
+    expect(lfAst.children[0]?.type).toBe("paragraph");
+    if (lfAst.children[0]?.type === "paragraph") {
+      const link = lfAst.children[0].children.find((child) => child.type === "link");
+      expect(link?.type).toBe("link");
+      if (link?.type === "link") {
+        expect(link.children.map((child) => child.type)).toEqual(["text", "break", "text"]);
+        expect(mdastText(link.children[0]!)).toBe("First. [Stopped here]");
+        expect(mdastText(link.children[2]!)).toBe("Second");
+      }
+    }
+
+    const crlfBreak = "See [First.\\\r\nSecond](https://example.com) next.";
+    const crlfResult = interruptedAfterSentences(crlfBreak, 1);
+    expect(crlfResult).toBe("See [First. [Stopped here]\\\r\nSecond](https://example.com) next.");
+    const crlfAst = parseMdast(crlfResult);
+    if (crlfAst.children[0]?.type === "paragraph") {
+      const link = crlfAst.children[0].children.find((child) => child.type === "link");
+      expect(link?.type).toBe("link");
+      if (link?.type === "link") {
+        expect(link.children.map((child) => child.type)).toEqual(["text", "break", "text"]);
+      }
+    }
+
+    const quotedBreak = "> [First.\\\n> Second](https://example.com) next.";
+    expect(interruptedAfterSentences(quotedBreak, 1)).toBe(
+      "> [First. [Stopped here]\\\n> Second](https://example.com) next.",
+    );
+
+    const escapedBackslash = "See [First.\\\\\nSecond](https://example.com) next.";
+    expect(interruptedAfterSentences(escapedBackslash, 1)).toBe(
+      "See [First.\\\\ [Stopped here]\nSecond](https://example.com) next.",
+    );
+
+    const escapedThenBreak = "See [First.\\\\\\\nSecond](https://example.com) next.";
+    expect(interruptedAfterSentences(escapedThenBreak, 1)).toBe(
+      "See [First.\\\\ [Stopped here]\\\nSecond](https://example.com) next.",
     );
   });
 
