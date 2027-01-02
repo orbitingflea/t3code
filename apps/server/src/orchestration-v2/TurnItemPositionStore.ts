@@ -30,6 +30,7 @@ export interface TurnItemPositionStoreV2Shape {
     // Keep an existing position even when it lies outside the run's range.
     readonly keepExisting?: boolean;
     readonly moveToEnd?: boolean;
+    readonly parentItemId?: TurnItemId | null;
   }) => Effect.Effect<number, TurnItemPositionStoreError>;
   readonly normalize: (
     item: OrchestrationV2TurnItem,
@@ -67,6 +68,7 @@ export function preparePosition(
     placement,
     keepExisting,
     moveToEnd,
+    parentItemId,
   }: Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0],
 ) {
   const run =
@@ -93,13 +95,22 @@ export function preparePosition(
   const writes = [];
   if (moveToEnd || (!keepExisting && (runId !== null || runOrdinal !== undefined))) {
     // A steer that missed its turn moves into the next run's range.
+    const parentInRange =
+      !moveToEnd && parentItemId != null
+        ? sql` AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_turn_item_positions AS parent
+            WHERE parent.thread_id = ${threadId}
+              AND parent.turn_item_id = ${parentItemId}
+              AND parent.ordinal NOT BETWEEN (SELECT base FROM bounds) AND (SELECT base+999999 FROM bounds)
+          )`
+        : sql``;
     writes.push(sql`${bounds} UPDATE orchestration_v2_turn_item_positions
       SET ordinal = (${allocate})
       WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId} AND ${
         moveToEnd
           ? sql`ordinal IS NOT ${last}`
           : sql`ordinal NOT BETWEEN (SELECT base FROM bounds) AND (SELECT base+999999 FROM bounds)`
-      }`);
+      }${parentInRange}`);
   }
   writes.push(sql`${bounds} INSERT INTO orchestration_v2_turn_item_positions(thread_id,turn_item_id,ordinal)
     SELECT ${threadId},${turnItemId},(${allocate}) WHERE NOT EXISTS (${position})`);
@@ -117,6 +128,7 @@ export const positionInput = (
   // Queued steers keep their submission order until their run starts or they steer a turn.
   keepExisting: item.status === "pending" && item.providerTurnId === null,
   moveToEnd,
+  ...(item.parentItemId === null ? {} : { parentItemId: item.parentItemId }),
   ...(runOrdinal === undefined ? {} : { runOrdinal }),
   // A request that belongs to no run, its reply, a failed delivery of that reply, and a captain's
   // change of role are news. Clients would take a position ahead of the first run for history

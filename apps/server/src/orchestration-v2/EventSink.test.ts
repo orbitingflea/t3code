@@ -3211,4 +3211,190 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
       assert.equal(projection.runs[0]?.status, "completed");
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
+
+  it.effect(
+    "moves a reply to the new run when its unread user message is requeued at the same ordinal",
+    () =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:requeue-reply");
+        const run1Id = RunId.make("run:requeue-reply:1");
+        const run2Id = RunId.make("run:requeue-reply:2");
+        const node1Id = NodeId.make("node:requeue-reply:1");
+        const node2Id = NodeId.make("node:requeue-reply:2");
+        const messageItemId = TurnItemId.make("item:requeue-reply:user");
+        const replyItemId = TurnItemId.make("item:requeue-reply:reply");
+        const speechItemId = TurnItemId.make("item:requeue-reply:speech");
+        const messageId = MessageId.make("msg:requeue-reply:user");
+
+        const initialUserMessage = makeTurnItem(threadId, messageItemId, now, {
+          type: "user_message",
+          runId: run1Id,
+          nodeId: node1Id,
+          status: "pending",
+          providerTurnId: null,
+          createdBy: "user",
+          creationSource: "web",
+          messageId,
+          inputIntent: "steer",
+          text: "Wait, check this too",
+          attachments: [],
+        });
+
+        yield* sink.write({
+          events: [
+            threadCreatedEvent("ev:rr:thread", makeThread(threadId, now)),
+            runEvent(
+              "ev:rr:run1",
+              "run.created",
+              makeRun(threadId, run1Id, now, { status: "running", ordinal: 1 }),
+            ),
+            turnItemUpdatedEvent("ev:rr:user", initialUserMessage),
+            turnItemUpdatedEvent(
+              "ev:rr:reply",
+              makeTurnItem(threadId, replyItemId, DateTime.add(now, { seconds: 1 }), {
+                type: "assistant_message",
+                runId: run1Id,
+                nodeId: node1Id,
+                parentItemId: messageItemId,
+                status: "running",
+                messageId: MessageId.make("msg:requeue-reply:reply"),
+                text: "Quick answer before main agent reads it",
+                streaming: true,
+              }),
+            ),
+            turnItemUpdatedEvent(
+              "ev:rr:speech",
+              makeTurnItem(threadId, speechItemId, DateTime.add(now, { seconds: 1.5 }), {
+                type: "dynamic_tool",
+                runId: run1Id,
+                nodeId: node1Id,
+                parentItemId: messageItemId,
+                status: "running",
+                toolName: "mcp__t3-code__voice_speak",
+                input: { text: "Quick spoken reply" },
+              }),
+            ),
+          ],
+        });
+
+        const beforeMsg = yield* projections.getTurnItem({ threadId, itemId: messageItemId });
+        const beforeReply = yield* projections.getTurnItem({ threadId, itemId: replyItemId });
+        const beforeSpeech = yield* projections.getTurnItem({ threadId, itemId: speechItemId });
+        assert.isNotNull(beforeMsg);
+        assert.isNotNull(beforeReply);
+        assert.isNotNull(beforeSpeech);
+        assert.isAbove(beforeReply!.ordinal, beforeMsg!.ordinal);
+        assert.isAbove(beforeSpeech!.ordinal, beforeReply!.ordinal);
+
+        yield* sink.write({
+          events: [
+            runEvent(
+              "ev:rr:run2",
+              "run.created",
+              makeRun(threadId, run2Id, DateTime.add(now, { seconds: 2 }), {
+                status: "queued",
+                ordinal: 2,
+              }),
+            ),
+            turnItemUpdatedEvent("ev:rr:requeue", {
+              ...initialUserMessage,
+              runId: run2Id,
+              nodeId: node2Id,
+              ordinal: beforeMsg!.ordinal,
+              updatedAt: DateTime.add(now, { seconds: 2 }),
+            }),
+          ],
+        });
+
+        const afterRequeueMsg = yield* projections.getTurnItem({ threadId, itemId: messageItemId });
+        const afterRequeueReply = yield* projections.getTurnItem({ threadId, itemId: replyItemId });
+        const afterRequeueSpeech = yield* projections.getTurnItem({
+          threadId,
+          itemId: speechItemId,
+        });
+        assert.equal(afterRequeueMsg?.runId, run2Id);
+        assert.equal(afterRequeueMsg?.ordinal, beforeMsg!.ordinal);
+        assert.equal(afterRequeueReply?.runId, run2Id);
+        assert.equal(afterRequeueReply?.nodeId, node2Id);
+        assert.equal(afterRequeueReply?.ordinal, beforeReply!.ordinal);
+        assert.equal(afterRequeueSpeech?.runId, run2Id);
+        assert.equal(afterRequeueSpeech?.nodeId, node2Id);
+        assert.equal(afterRequeueSpeech?.ordinal, beforeSpeech!.ordinal);
+
+        yield* sink.write({
+          events: [
+            turnItemUpdatedEvent(
+              "ev:rr:reply-complete",
+              makeTurnItem(threadId, replyItemId, DateTime.add(now, { seconds: 2.5 }), {
+                type: "assistant_message",
+                runId: run2Id,
+                nodeId: node2Id,
+                parentItemId: messageItemId,
+                status: "completed",
+                messageId: MessageId.make("msg:requeue-reply:reply"),
+                text: "Quick answer before main agent reads it",
+                streaming: false,
+              }),
+            ),
+          ],
+        });
+        yield* sink.write({
+          events: [
+            turnItemUpdatedEvent(
+              "ev:rr:speech-complete",
+              makeTurnItem(threadId, speechItemId, DateTime.add(now, { seconds: 2.6 }), {
+                type: "dynamic_tool",
+                runId: run2Id,
+                nodeId: node2Id,
+                parentItemId: messageItemId,
+                status: "completed",
+                toolName: "mcp__t3-code__voice_speak",
+                input: { text: "Quick spoken reply" },
+              }),
+            ),
+          ],
+        });
+
+        const afterReplyComplete = yield* projections.getTurnItem({
+          threadId,
+          itemId: replyItemId,
+        });
+        const afterSpeechComplete = yield* projections.getTurnItem({
+          threadId,
+          itemId: speechItemId,
+        });
+        assert.equal(afterReplyComplete?.runId, run2Id);
+        assert.equal(afterReplyComplete?.ordinal, beforeReply!.ordinal);
+        assert.equal(afterSpeechComplete?.runId, run2Id);
+        assert.equal(afterSpeechComplete?.ordinal, beforeSpeech!.ordinal);
+
+        yield* sink.write({
+          events: [
+            turnItemUpdatedEvent("ev:rr:start-run2", {
+              ...initialUserMessage,
+              runId: run2Id,
+              nodeId: node2Id,
+              status: "completed",
+              ordinal: beforeMsg!.ordinal,
+              updatedAt: DateTime.add(now, { seconds: 3 }),
+            }),
+          ],
+        });
+
+        const afterStartMsg = yield* projections.getTurnItem({ threadId, itemId: messageItemId });
+        const afterStartReply = yield* projections.getTurnItem({ threadId, itemId: replyItemId });
+        const afterStartSpeech = yield* projections.getTurnItem({
+          threadId,
+          itemId: speechItemId,
+        });
+        assert.isAtLeast(afterStartMsg!.ordinal, 2_000_000);
+        assert.isAbove(afterStartReply!.ordinal, afterStartMsg!.ordinal);
+        assert.isAbove(afterStartSpeech!.ordinal, afterStartReply!.ordinal);
+        assert.equal(afterStartReply?.runId, run2Id);
+        assert.equal(afterStartSpeech?.runId, run2Id);
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
 });

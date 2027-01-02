@@ -928,13 +928,17 @@ const layerBase: Layer.Layer<
     ) {
       const { id, type, threadId, runId, nodeId, providerThreadId, ordinal } = event.payload;
       if (type !== "user_message") return [];
-      const replies = yield* sql<{ readonly turn_item_id: string }>`
-        SELECT reply.turn_item_id
+      const replies = yield* sql<{
+        readonly turn_item_id: string;
+        readonly ordinal_moved: number;
+      }>`
+        SELECT reply.turn_item_id, (message.ordinal <> ${ordinal}) AS ordinal_moved
         FROM orchestration_v2_projection_turn_items AS message
         CROSS JOIN orchestration_v2_projection_turn_items AS reply
           ON reply.thread_id = message.thread_id AND reply.ordinal > message.ordinal
         WHERE message.turn_item_id = ${id} AND message.thread_id = ${threadId}
-          AND message.ordinal <> ${ordinal} AND reply.parent_item_id = message.turn_item_id
+          AND (message.ordinal <> ${ordinal} OR message.run_id IS NOT ${runId})
+          AND reply.parent_item_id = message.turn_item_id
         ORDER BY reply.ordinal
       `;
       return yield* Effect.forEach(replies, (row) =>
@@ -942,11 +946,16 @@ const layerBase: Layer.Layer<
           const itemId = TurnItemId.make(row.turn_item_id);
           const reply = yield* projectionStore.getTurnItem({ threadId, itemId });
           if (reply === null) return [];
-          const payload = yield* turnItemPositions.normalize(
-            { ...reply, runId, nodeId, ...(providerThreadId ? { providerThreadId } : {}) },
-            runOrdinal,
-            true,
-          );
+          const updated = {
+            ...reply,
+            runId,
+            nodeId,
+            ...(providerThreadId ? { providerThreadId } : {}),
+          };
+          const payload =
+            row.ordinal_moved === 1
+              ? yield* turnItemPositions.normalize(updated, runOrdinal, true)
+              : updated;
           return [{ ...event, id: EventId.make(`${event.id}:reply:${itemId}`), payload }];
         }),
       ).pipe(Effect.map((moved) => moved.flat()));
@@ -1278,6 +1287,7 @@ const layerBase: Layer.Layer<
                 threadId: event.payload.threadId,
                 turnItemId: event.payload.id,
                 runId: event.payload.runId,
+                parentItemId: event.payload.parentItemId,
                 keepExisting: event.payload.status === "pending",
               })
             : undefined;
