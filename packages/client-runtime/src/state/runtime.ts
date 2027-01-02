@@ -864,14 +864,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
     const target = parseEnvironmentRpcKey<Input>(key);
     const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
     let previousConnection: EnvironmentConnection | null = null;
+    type QueryError =
+      | E
+      | ConnectionAttemptError
+      | EnvironmentRegistry.EnvironmentNotRegisteredError
+      | EnvironmentRpcUnavailableError;
     const queryAtom = runtime
-      .atom<
-        A,
-        | E
-        | ConnectionAttemptError
-        | EnvironmentRegistry.EnvironmentNotRegisteredError
-        | EnvironmentRpcUnavailableError
-      >((get) => {
+      .atom<A, QueryError>((get) => {
         const connection = get(connectionAtom(target.environmentId));
         const connectionChanged = connection !== previousConnection;
         previousConnection = connection;
@@ -882,13 +881,16 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           Option.isSome(connection[1]) &&
           !isEnvironmentInUse(target.environmentId)
         ) {
-          const held = Option.flatMap(
-            get.self<AsyncResult.AsyncResult<A, unknown>>(),
-            AsyncResult.value,
-          );
-          if (Option.isSome(held)) {
+          const held = Option.getOrNull(get.self<AsyncResult.AsyncResult<A, QueryError>>());
+          if (
+            held !== null &&
+            (held._tag === "Success" ||
+              (held._tag === "Failure" && Option.isSome(held.previousSuccess)))
+          ) {
             get.addFinalizer(runWhenInUse(() => get.refreshSelf(), target.environmentId));
-            return Effect.succeed(held.value);
+            return held._tag === "Failure"
+              ? Effect.failCause(held.cause)
+              : Effect.succeed(held.value);
           }
         }
         // A refetch that returns equal content keeps the previous value's
@@ -910,10 +912,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           );
         const execute = (): Effect.Effect<
           A,
-          | E
-          | ConnectionAttemptError
-          | EnvironmentRegistry.EnvironmentNotRegisteredError
-          | EnvironmentRpcUnavailableError,
+          QueryError,
           | EnvironmentRegistry.EnvironmentRegistry
           | AtomRegistry.AtomRegistry
           | Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
