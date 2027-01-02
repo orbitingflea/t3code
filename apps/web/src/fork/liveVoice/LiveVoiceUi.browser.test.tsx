@@ -27,7 +27,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
-import { TimelineRowCtx } from "../../components/chat/timelineRowContext";
+import {
+  TimelineRowCtx,
+  type TimelineRowSharedState,
+} from "../../components/chat/timelineRowContext";
 import { SpokenMessageTimelineRow } from "./SpokenMessageTimelineRow";
 import { SpokenCallSettingsPopover } from "./SpokenCallSettingsPopover";
 import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
@@ -1005,27 +1008,27 @@ describe("Live voice UI", () => {
 
       // Mid-call settings popover refuses unusable engines, picks installed non-default local models, and requires confirmation for cloud.
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
-      const engineSelect = screen.getByRole("combobox", { name: "Voice call speech engine" });
+      const engineSelect = page.getByRole("combobox", { name: "Voice call speech engine" });
       await expect.element(engineSelect).toBeVisible();
 
       await engineSelect.click();
-      await screen.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
+      await page.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
       await expect
-        .element(screen.getByText(/No OpenAI credentials or API key are configured/))
+        .element(page.getByText(/No OpenAI credentials or API key are configured/))
         .toBeVisible();
-      await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
-      expect(screen.getByRole("button", { name: "Use OpenAI Realtime" }).query()).toBeNull();
+      await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+      expect(page.getByRole("button", { name: "Use OpenAI Realtime" }).query()).toBeNull();
       expect(getClientSettings().readAloud.provider).toBe("off");
 
       await engineSelect.click();
-      await screen.getByRole("option", { name: "Local model" }).click();
+      await page.getByRole("option", { name: "Local model" }).click();
       await expect
-        .element(screen.getByText(/Download a local speech model on Mac Studio/))
+        .element(page.getByText(/Download a local speech model on Mac Studio/))
         .toBeVisible();
       expect(getClientSettings().readAloud.provider).toBe("off");
 
       installedLocal = true;
-      await screen.getByRole("button", { name: "Retry" }).click();
+      await page.getByRole("button", { name: "Retry" }).click();
       await vi.waitFor(() => {
         expect(settingsChanges).toBe(1);
       });
@@ -1034,26 +1037,20 @@ describe("Live voice UI", () => {
         environmentId,
         model: "supertonic",
       });
-      await expect
-        .element(screen.getByRole("combobox", { name: "Voice call voice" }))
-        .toBeEnabled();
+      await expect.element(page.getByRole("combobox", { name: "Voice call voice" })).toBeEnabled();
 
       hostAuth = true;
       await engineSelect.click();
-      await screen.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
+      await page.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
       expect(getClientSettings().readAloud.provider).toBe("local");
-      await expect
-        .element(screen.getByRole("button", { name: "Use OpenAI Realtime" }))
-        .toBeVisible();
-      expect(screen.getByRole("combobox", { name: "Voice call voice" }).query()).toBeNull();
-      await screen.getByRole("button", { name: "Cancel" }).click();
-      await expect
-        .element(screen.getByRole("combobox", { name: "Voice call voice" }))
-        .toBeVisible();
+      await expect.element(page.getByRole("button", { name: "Use OpenAI Realtime" })).toBeVisible();
+      expect(page.getByRole("combobox", { name: "Voice call voice" }).query()).toBeNull();
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await expect.element(page.getByRole("combobox", { name: "Voice call voice" })).toBeVisible();
 
       await engineSelect.click();
-      await screen.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
-      await screen.getByRole("button", { name: "Use OpenAI Realtime" }).click();
+      await page.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
+      await page.getByRole("button", { name: "Use OpenAI Realtime" }).click();
       await vi.waitFor(() => {
         expect(settingsChanges).toBe(2);
       });
@@ -1063,10 +1060,10 @@ describe("Live voice UI", () => {
       });
 
       await expect
-        .element(screen.getByRole("combobox", { name: "Voice call speech speed" }))
+        .element(page.getByRole("combobox", { name: "Voice call speech speed" }))
         .toBeVisible();
-      await screen.getByRole("combobox", { name: "Voice call speech speed" }).click();
-      await screen.getByRole("option", { name: "1.5×" }).click();
+      await page.getByRole("combobox", { name: "Voice call speech speed" }).click();
+      await page.getByRole("option", { name: "1.5×" }).click();
       await vi.waitFor(() => {
         expect(settingsChanges).toBe(3);
       });
@@ -1082,7 +1079,7 @@ describe("Live voice UI", () => {
       await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
       await userEvent.keyboard("{Escape}");
       await expect
-        .element(screen.getByRole("combobox", { name: "Voice call speech engine" }))
+        .element(page.getByRole("combobox", { name: "Voice call speech engine" }))
         .not.toBeInTheDocument();
       expect(interrupts).toBe(0);
       await expect.element(screen.getByRole("button", { name: "Stop speaking" })).toBeVisible();
@@ -1154,19 +1151,65 @@ describe("Live voice UI", () => {
   });
 
   it("renders spoken calls as Markdown with the cutoff marker in place", async () => {
+    const environmentId = EnvironmentId.make("env-spoken");
+    const threadId = ThreadId.make("thread-spoken");
+    const timelineRowContext: TimelineRowSharedState = {
+      stale: false,
+      pendingApprovals: new Map(),
+      respondingRequestIds: [],
+      canOperateThread: false,
+      onRespondToApproval: undefined,
+      onCiteAssistantText: undefined,
+      onAskAssistantTextInSideChat: undefined,
+      citationRequest: null,
+      onReplyToResponse: undefined,
+      listRef: { current: null },
+      timestampFormat: "locale",
+      routeThreadKey: `${environmentId}:${threadId}`,
+      threadRef: { environmentId, threadId },
+      readAloudEnabled: false,
+      markdownCwd: undefined,
+      resolvedTheme: "light",
+      workspaceRoot: undefined,
+      skills: [],
+      runs: [],
+      activeThreadEnvironmentId: environmentId,
+      onRevertToTurnCount: () => {},
+      onUseArtifactTemplate: () => {},
+      onSendAppMessage: undefined,
+      onAppFullscreenChange: () => {},
+      onRunShellCommand: undefined,
+      findActive: false,
+      onImageExpand: () => {},
+      onOpenToolDiff: undefined,
+      renderHtmlRender: undefined,
+      turnItemSource: undefined,
+      onOpenThread: () => {},
+      workflowOpening: null,
+      onForkFromRun: undefined,
+      onToggleTurnFold: () => {},
+      onToggleAttemptFold: () => {},
+      onFileOpen: () => {},
+      onFileDownload: () => {},
+      openPullRequest: () => {},
+      onToggleWorkGroup: () => {},
+      onToggleWorkEntry: () => {},
+      onCancelWorktreeSetup: null,
+      retryableWorkspacePreparationRunIds: new Set(),
+      onRetryWorkspacePreparation: null,
+      onWorktreeSetupWorkLocally: null,
+      onOpenWorktreeSetupTerminal: null,
+      workGroupViewState: {
+        scrollPositions: new Map(),
+        expandedEntries: new Set(),
+      },
+    };
+    const threadLinkText = "[First. Second](t3-thread://v2/env-spoken/thread-other) Third.";
+    const fencedCodeText = "```ts\nconst value = 1;\n```\nAfter code.";
+    const tableText = "| Name | Value |\n| --- | --- |\n| Alpha | One |\n| Beta | Two |";
+
     await using screen = await render(
-      <TimelineRowCtx
-        value={
-          {
-            threadRef: {
-              environmentId: EnvironmentId.make("env-spoken"),
-              threadId: ThreadId.make("thread-spoken"),
-            },
-            markdownCwd: undefined,
-            skills: [],
-          } as never
-        }
-      >
+      <TimelineRowCtx value={timelineRowContext}>
         <SpokenMessageTimelineRow
           row={{
             kind: "spoken-message",
@@ -1211,13 +1254,57 @@ describe("Live voice UI", () => {
             },
           }}
         />
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-4",
+            createdAt: "2026-12-24T00:00:03.000Z",
+            spokenMessage: {
+              status: "interrupted",
+              text: threadLinkText,
+              heardCount: 1,
+              totalSentences: 3,
+              cutoffCharIndex: "[First.".length,
+              interruptReason: "barge_in",
+            },
+          }}
+        />
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-5",
+            createdAt: "2026-12-24T00:00:04.000Z",
+            spokenMessage: {
+              status: "interrupted",
+              text: fencedCodeText,
+              heardCount: 3,
+              totalSentences: 4,
+              cutoffCharIndex: "```ts\nconst value = 1;\n```".length,
+              interruptReason: "barge_in",
+            },
+          }}
+        />
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-6",
+            createdAt: "2026-12-24T00:00:05.000Z",
+            spokenMessage: {
+              status: "interrupted",
+              text: tableText,
+              heardCount: 3,
+              totalSentences: 4,
+              cutoffCharIndex: "| Name | Value |\n| --- | --- |\n| Alpha | One |".length,
+              interruptReason: "barge_in",
+            },
+          }}
+        />
       </TimelineRowCtx>,
     );
 
     await expect.element(screen.getByText("All done.")).toBeVisible();
-    const [completed, interrupted, unheard] = document.querySelectorAll(
-      '[data-testid="spoken-call-message"]',
-    );
+    const [completed, interrupted, unheard, threadLink, fencedCode, table] =
+      document.querySelectorAll('[data-testid="spoken-call-message"]');
     expect(completed?.querySelector("strong")?.textContent).toBe("All done.");
     expect(completed?.textContent).not.toContain("[Stopped here]");
     expect(interrupted?.querySelectorAll("li")).toHaveLength(2);
@@ -1225,6 +1312,19 @@ describe("Live voice UI", () => {
     expect(interrupted?.querySelectorAll("li")[1]?.textContent).toBe("Third title");
     expect(unheard?.querySelector("p")?.textContent).toBe("[Stopped here]");
     expect(unheard?.querySelector("ol > li")?.textContent).toBe("Never heard");
+    expect(threadLink?.querySelector('[data-slot="context-chip-label"]')?.textContent).toBe(
+      "First. Second",
+    );
+    expect(threadLink?.querySelector("p")?.textContent).toBe("First. Second [Stopped here] Third.");
+    expect(fencedCode?.querySelector("pre code")?.textContent?.trim()).toBe("const value = 1;");
+    expect(Array.from(fencedCode?.querySelectorAll("p") ?? [], (p) => p.textContent)).toEqual([
+      "[Stopped here]",
+      "After code.",
+    ]);
+    expect(table?.querySelectorAll("tbody tr")).toHaveLength(2);
+    expect(table?.querySelectorAll("tbody tr")[0]?.querySelectorAll("td")[1]?.textContent).toBe(
+      "One [Stopped here]",
+    );
   });
 
   it("persists the 3-in-1 voice mode choice via chevron and right-click, and handles temporary fallbacks", async () => {
@@ -1331,17 +1431,17 @@ describe("Live voice UI", () => {
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
     await expect
-      .element(screen.getByRole("menuitemradio", { name: /^Live voice Hands-free talk, text/ }))
+      .element(page.getByRole("menuitemradio", { name: /^Live voice Hands-free talk, text/ }))
       .toHaveAttribute("aria-checked", "true");
     await expect
-      .element(screen.getByRole("menuitemradio", { name: /Voice input/ }))
+      .element(page.getByRole("menuitemradio", { name: /Voice input/ }))
       .toHaveAttribute("aria-checked", "false");
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
     await screen.rerender(renderModeButton({ dictationShown: true }));
 
     // Switch to Live voice via the chevron menu and confirm persistence + primary click starts it.
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
-    await screen.getByRole("menuitemradio", { name: /^Live voice Hands-free talk, text/ }).click();
+    await page.getByRole("menuitemradio", { name: /^Live voice Hands-free talk, text/ }).click();
     expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice"');
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
@@ -1361,7 +1461,7 @@ describe("Live voice UI", () => {
     await expect.element(screen.getByRole("button", { name: "End live voice" })).toBeVisible();
 
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
-    await screen.getByRole("menuitemradio", { name: /^Live voice fast/ }).click();
+    await page.getByRole("menuitemradio", { name: /^Live voice fast/ }).click();
     expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice-fast"');
     await expect
       .element(screen.getByRole("button", { name: "Start live voice fast" }))
@@ -1379,7 +1479,7 @@ describe("Live voice UI", () => {
     expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"live-voice-fast"');
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
     await expect
-      .element(screen.getByRole("menuitemradio", { name: /^Live voice fast/ }))
+      .element(page.getByRole("menuitemradio", { name: /^Live voice fast/ }))
       .toHaveAttribute("aria-disabled", "true");
     await expect.element(page.getByText("Unavailable in side chats")).toBeVisible();
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
@@ -1389,7 +1489,7 @@ describe("Live voice UI", () => {
       .toBeVisible();
 
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
-    await screen.getByRole("menuitemradio", { name: /Voice call/ }).click();
+    await page.getByRole("menuitemradio", { name: /Voice call/ }).click();
     await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
     await screen.getByRole("button", { name: "Start voice call" }).click();
     await expect.element(screen.getByRole("button", { name: "End voice call" })).toBeVisible();
@@ -1398,7 +1498,7 @@ describe("Live voice UI", () => {
 
     // Switch back to Live voice to verify dictation override and temporary fallbacks.
     await screen.getByRole("button", { name: "Switch voice mode" }).click();
-    await screen.getByRole("menuitemradio", { name: /^Live voice Hands-free talk, text/ }).click();
+    await page.getByRole("menuitemradio", { name: /^Live voice Hands-free talk, text/ }).click();
     await expect.element(screen.getByRole("button", { name: "Start live voice" })).toBeVisible();
 
     // Active shortcut-triggered dictation overrides the button to Stop, then restores Live voice.
@@ -1444,7 +1544,7 @@ describe("Live voice UI", () => {
     liveVoiceButton!.dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
     );
-    await screen.getByRole("menuitemradio", { name: /Voice call/ }).click();
+    await page.getByRole("menuitemradio", { name: /Voice call/ }).click();
     expect(window.localStorage.getItem(COMPOSER_VOICE_MODE_STORAGE_KEY)).toBe('"voice-call"');
     await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
   });
@@ -1538,16 +1638,16 @@ describe("Live voice UI", () => {
       );
 
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
-      const voiceTrigger = screen.getByRole("combobox", { name: "Voice call voice" });
+      const voiceTrigger = page.getByRole("combobox", { name: "Voice call voice" });
       await expect.element(voiceTrigger).toBeVisible();
       await expect.element(voiceTrigger).toHaveTextContent("VoiceDefault");
       await voiceTrigger.click();
 
-      await expect.element(screen.getByRole("option", { name: "Samantha" })).toBeVisible();
-      await expect.element(screen.getByRole("option", { name: "Amelie" })).toBeVisible();
-      expect(screen.getByRole("option", { name: "Google US English" }).query()).toBeNull();
+      await expect.element(page.getByRole("option", { name: "Samantha" })).toBeVisible();
+      await expect.element(page.getByRole("option", { name: "Amelie" })).toBeVisible();
+      expect(page.getByRole("option", { name: "Google US English" }).query()).toBeNull();
 
-      await screen.getByRole("option", { name: "Samantha" }).click();
+      await page.getByRole("option", { name: "Samantha" }).click();
       await vi.waitFor(() => {
         expect(getClientSettings().readAloud.inheritedOverrides?.system?.voice).toBe(
           "local-samantha",
@@ -1564,7 +1664,7 @@ describe("Live voice UI", () => {
         );
       });
       await voiceTrigger.click();
-      await screen.getByRole("option", { name: "Samantha" }).click();
+      await page.getByRole("option", { name: "Samantha" }).click();
       await vi.waitFor(() => {
         expect(getClientSettings().readAloud.inheritedOverrides?.system?.voice).toBe(
           "local-samantha",
@@ -1635,8 +1735,8 @@ describe("Live voice UI", () => {
       await expect.element(voiceTrigger).toBeVisible();
       await expect.element(voiceTrigger).toHaveTextContent("VoiceGoogle US English");
       await voiceTrigger.click();
-      await expect.element(screen.getByRole("option", { name: "Google US English" })).toBeVisible();
-      await screen.getByRole("option", { name: "Default" }).click();
+      await expect.element(page.getByRole("option", { name: "Google US English" })).toBeVisible();
+      await page.getByRole("option", { name: "Default" }).click();
       await vi.waitFor(() => {
         expect(getClientSettings().readAloud.voice).toBe("");
       });
@@ -1757,13 +1857,13 @@ describe("Live voice UI", () => {
       );
 
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
-      const engineTrigger = screen.getByRole("combobox", { name: "Voice call speech engine" });
+      const engineTrigger = page.getByRole("combobox", { name: "Voice call speech engine" });
       await expect.element(engineTrigger).toHaveTextContent("EngineOpenAI Realtime Mini");
 
-      const voiceTrigger = screen.getByRole("combobox", { name: "Voice call voice" });
+      const voiceTrigger = page.getByRole("combobox", { name: "Voice call voice" });
       await expect.element(voiceTrigger).toHaveTextContent("VoiceDefault");
       await voiceTrigger.click();
-      await screen.getByRole("option", { name: "Coral" }).click();
+      await page.getByRole("option", { name: "Coral" }).click();
       await vi.waitFor(() => {
         expect(getClientSettings().readAloud).toMatchObject({
           provider: "off",
@@ -1774,7 +1874,7 @@ describe("Live voice UI", () => {
         });
       });
       await engineTrigger.click();
-      await screen.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
+      await page.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
       await vi.waitFor(() => {
         expect(getClientSettings().readAloud).toMatchObject({
           provider: "off",
