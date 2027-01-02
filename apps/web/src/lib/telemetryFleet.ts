@@ -132,8 +132,20 @@ export const telemetryFleet = createTelemetryFleet({
   },
 });
 
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 export function startTelemetry(): () => void {
   setServerRelayTelemetry(false);
   setClientTelemetryTier("off");
   return () => {};
+=======
+// Hosted startup and the app can overlap. Keep one set of listeners until both release it.
+const telemetryAtom = Atom.make((get) => {
+  get.addFinalizer(telemetryFleet.start());
+  get.subscribe(primaryLockStateAtom, applyDeviceTier, { immediate: true });
+});
+
+/** Keeps this device and its computers in step, and this device under a lock on its own computer. */
+export function startTelemetry(): () => void {
+  return appAtomRegistry.mount(telemetryAtom);
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 }

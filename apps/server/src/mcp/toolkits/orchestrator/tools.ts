@@ -99,7 +99,11 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     "Start one child agent with `task` (root human history attached for reference; `includeRootContext:false` omits). Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+=======
+    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Another project: `target.projectId` (`t3_project_list`). Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -273,7 +277,8 @@ const ThreadReadTool = Tool.make("t3_thread_read", {
 })
   .annotate(Tool.Title, "Read a T3 thread")
   .annotate(Tool.Strict, true)
-  .annotate(Tool.Readonly, false)
+  // Its one write notes on the caller's own thread that it has now seen a child's result.
+  .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 

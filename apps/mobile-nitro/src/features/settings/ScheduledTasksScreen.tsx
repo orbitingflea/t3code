@@ -400,6 +400,7 @@ export function ScheduledTaskScreen() {
 function FormField(props: {
   readonly label: string;
   readonly defaultValue: string;
+  readonly resolveEdit?: (previous: string, proposed: string) => string;
   readonly onChange: (value: string) => void;
   readonly placeholder?: string;
   readonly disabled?: boolean;
@@ -418,6 +419,7 @@ function FormField(props: {
         multiline={props.multiline === true}
         verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
         onBeforeTextChange={(edit) =>
           props.disabled === true
             ? edit.text
@@ -425,6 +427,12 @@ function FormField(props: {
               ? plainTypedText(edit.text, edit.proposedText)
               : edit.proposedText
         }
+=======
+        onBeforeTextChange={({ text, proposedText }) => {
+          if (props.disabled === true) return text;
+          return props.resolveEdit?.(text, proposedText) ?? proposedText;
+        }}
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
       />
     </View>
@@ -1211,12 +1219,8 @@ function ScheduledTaskEditor(props: {
             defaultValue={draft.checkoutPath}
             verbatim
             disabled={disabled}
-            onChange={(checkoutPath) =>
-              updateDraft((current) => ({
-                ...current,
-                checkoutPath: resolvePastedPath(current.checkoutPath, checkoutPath),
-              }))
-            }
+            resolveEdit={resolvePastedPath}
+            onChange={(checkoutPath) => updateDraft((current) => ({ ...current, checkoutPath }))}
           />
         ) : null}
       </GroupedSection>

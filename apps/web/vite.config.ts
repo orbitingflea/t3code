@@ -412,6 +412,39 @@ function bootstrapTitlePlugin(): Plugin {
   };
 }
 
+// Fetch the hosted connection graph before the rest of the UI competes for bandwidth.
+// One missing static import stalls the whole graph until the second round of requests.
+function hostedConnectionPlugin(): Plugin {
+  return {
+    name: "t3code:hosted-connection",
+    apply: "build",
+    transformIndexHtml(_, { bundle, chunk }) {
+      if (!bundle || !chunk) return;
+      const entry = chunk.dynamicImports.find((file) => {
+        const dep = bundle[file];
+        return (
+          dep?.type === "chunk" &&
+          dep.facadeModuleId?.endsWith("/src/connection/startHostedConnection.ts")
+        );
+      });
+      if (!entry) return;
+      const files = new Set([entry]);
+      for (const file of files) {
+        const dep = bundle[file];
+        if (dep?.type !== "chunk") continue;
+        for (const child of dep.imports) {
+          if (!chunk.imports.includes(child)) files.add(child);
+        }
+      }
+      return Array.from(files, (file) => ({
+        tag: "link",
+        injectTo: "head" as const,
+        attrs: { rel: "modulepreload", crossorigin: true, href: `/${file}` },
+      }));
+    },
+  };
+}
+
 // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
 const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .split(",")
@@ -446,6 +479,7 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     assetsInclude: ["**/*.wasm"],
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     plugins:
       mode === "test"
         ? [desktopFrontendPlugin()]
@@ -481,6 +515,37 @@ export default defineConfig(({ command, mode }) => {
             whiteboardBuildPlugin(),
             bundledDev ? bundledDevStableNamesPlugin() : undefined,
           ],
+=======
+    plugins: [
+      bootstrapTitlePlugin(),
+      configuredHostedAppChannel ? hostedConnectionPlugin() : undefined,
+      devCompressionPlugin(),
+      desktopFrontendPlugin(),
+      chunkCycleGuardPlugin(),
+      dropUnreferencedAssetsPlugin(),
+      wholeCjkFontsOnlyPlugin(),
+      builtDev
+        ? undefined
+        : thirdPartyLicensesPlugin({
+            bundleName: "web",
+            configFile: new URL("../../third-party-licenses.config.json", import.meta.url),
+            packageManifests: [
+              { bundle: "web", path: new URL("./package.json", import.meta.url) },
+              { bundle: "server", path: new URL("../server/package.json", import.meta.url) },
+              { bundle: "desktop", path: new URL("../desktop/package.json", import.meta.url) },
+            ],
+          }),
+      tanstackRouter({ autoCodeSplitting: true }),
+      // Precompute before React Compiler, without loading GT's compiler in dev or tests (generaltranslation/gt#3093).
+      command === "build"
+        ? import("@generaltranslation/compiler").then(({ vite }) => vite())
+        : undefined,
+      react({ compiler: true }),
+      tailwindPlugins(bundledDev),
+      warmBundledDevPlugin(),
+      bundledDev ? bundledDevStableNamesPlugin() : undefined,
+    ],
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     optimizeDeps: {
       include: [
         "@clerk/clerk-js",

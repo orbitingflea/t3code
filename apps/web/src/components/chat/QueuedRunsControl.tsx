@@ -19,6 +19,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
@@ -338,8 +339,12 @@ export function QueuedRunsControl({
             >
               <QueuedMessage
                 environmentId={props.environmentId}
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
                 threadId={props.threadId}
                 canOperateThread={props.canOperateThread}
+=======
+                threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                 message={item.message}
                 text={item.text}
                 thumbnails={item.thumbnails}
@@ -552,14 +557,15 @@ export function QueuedRunsControl({
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
-function QueuedMessageText(props: {
-  readonly text: string;
-  readonly environmentId: EnvironmentId;
-}) {
+function QueuedMessageText(props: { readonly text: string; readonly threadRef: ScopedThreadRef }) {
   const { text } = props;
   const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
   for (const { citation, start, end } of collectAssistantCitations(text)) {
-    chips.push({ start, end, node: <AssistantCitationChip key={start} citation={citation} /> });
+    chips.push({
+      start,
+      end,
+      node: <AssistantCitationChip key={start} citation={citation} threadRef={props.threadRef} />,
+    });
   }
   for (const mention of collectModelMentionsOutsideCodeBlocks(text)) {
     chips.push({
@@ -568,7 +574,7 @@ function QueuedMessageText(props: {
       node: (
         <ModelMentionChip
           key={mention.start}
-          environmentId={props.environmentId}
+          environmentId={props.threadRef.environmentId}
           instanceId={mention.instanceId}
           model={mention.model}
           source={mention.source}
@@ -605,8 +611,12 @@ function formatQueuedPreviewText(text: string): string {
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   readonly threadId: ThreadId;
   readonly canOperateThread: boolean;
+=======
+  readonly threadRef: ScopedThreadRef;
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   readonly message: QueuedRunMessage | undefined;
   readonly text: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
@@ -691,6 +701,7 @@ function QueuedMessage(props: {
         ) : null}
         {bodyVisible ? (
           <div
+            aria-keyshortcuts={fold !== null ? "Space Shift+Space" : undefined}
             className={cn(
               "flex flex-col gap-2",
               fold !== null && "max-h-96 overflow-auto px-3 pb-2",
@@ -725,6 +736,7 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
             {props.message?.voiceTranscripts &&
             hasVoiceTranscripts(props.message.voiceTranscripts) ? (
               <ChatVoiceMessageBody
@@ -748,6 +760,10 @@ function QueuedMessage(props: {
               />
             ) : previewText ? (
               <QueuedMessageText text={previewText} environmentId={props.environmentId} />
+=======
+            {props.previewText ? (
+              <QueuedMessageText text={props.previewText} threadRef={props.threadRef} />
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             ) : null}
           </div>
         ) : null}

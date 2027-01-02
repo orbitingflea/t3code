@@ -165,6 +165,7 @@ function curatedCauseMessages(cause: unknown): {
             code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
           };
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
+        case "CursorBackgroundWorkBlocksRestartError":
           return {
             known: stringField(cause, "message"),
             category: categoryMessage(),
@@ -177,6 +178,7 @@ function curatedCauseMessages(cause: unknown): {
             class: "usage_limit",
             resetAt: stringField(cause, "resetAt"),
           };
+        case "CursorCompactionKeptModelError":
         case "AcpModelSelectionError":
         case "AcpModelCatalogUnavailableError":
         case "ClaudeAppendSystemPromptFileError":
@@ -188,11 +190,16 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
         case "CursorSandboxUnavailableError":
+        case "CursorSignInRejectedError":
         case "CopilotSdkError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
         case "T3BashUnavailableError":
+=======
+        case "CodexStoppedCompactionError":
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         case "ProviderSetupError":
         case "ProviderAdapterThreadInUseError":
         case "ProviderCompactionUnsupportedError":
@@ -207,6 +214,14 @@ function curatedCauseMessages(cause: unknown): {
             CODEX_GOAL_VALIDATION_MESSAGE.test(rejection)
           ) {
             return { known: `Codex rejected the goal: ${rejection}.`, category: categoryMessage() };
+          }
+          // Only a compaction lets this request fail; elsewhere its failure is logged.
+          if ((cause as Record<string, unknown>).method === "thread/settings/update") {
+            return {
+              known:
+                "Codex could not switch this thread to the selected model, so nothing was compacted. Try again or choose another model.",
+              category: categoryMessage(),
+            };
           }
           const access =
             rejection === undefined ? null : CODEX_ACCESS_REQUIREMENT_REJECTION.exec(rejection);

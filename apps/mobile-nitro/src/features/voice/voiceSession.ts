@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   VoiceInputController,
+  retriesKeptDictation,
   resolveVoiceInputState,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -218,7 +219,10 @@ class GlobalVoiceSession {
     this.publish({ ...this.snapshot, focusedOwners, pendingSend });
   }
 
-  start(target: VoiceInputTarget): Promise<void> {
+  start(requested: VoiceInputTarget): Promise<void> {
+    const target = retriesKeptDictation(this.snapshot, requested.ownerKey)
+      ? { ...requested, recordingHandler: null }
+      : requested;
     const rawAudio = target.recordingHandler !== null;
     if (!canStartVoice(rawAudio)) return Promise.resolve();
     const controller = this.ensureController();
@@ -285,6 +289,7 @@ class GlobalVoiceSession {
 
   private ensureController(): VoiceInputController {
     if (this.controller !== null) return this.controller;
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     this.unsubscribeGrant = appAtomRegistry.subscribe(voiceGrantAtom, () => {
       if (!this.snapshot.rawAudio) this.controller?.cancel();
     });
@@ -298,6 +303,19 @@ class GlobalVoiceSession {
         this.controller.cancel();
       }
     });
+=======
+    // A reconnect changes the route; only a new choice ends the recording.
+    const unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () =>
+      this.controller?.connectionChanged(),
+    );
+    const unsubscribeGrant = appAtomRegistry.subscribe(voiceGrantAtom, () => {
+      if (!this.snapshot.rawAudio) this.controller?.cancel();
+    });
+    this.unsubscribeRoute = () => {
+      unsubscribeRoute();
+      unsubscribeGrant();
+    };
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     this.unsubscribeRawAudio = appAtomRegistry.subscribe(rawAudioEnabledAtom, (enabled) => {
       const { rawAudio, state } = this.snapshot;
       if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
@@ -420,13 +438,8 @@ class GlobalVoiceSession {
     if (this.controller?.currentState.phase !== "recording") return;
     const sample = getNativeVoice().sampleRecording();
     if (sample === undefined) {
-      // The recorder stops itself at the limit; the controller then transcribes what it has.
-      void this.controller.handleRecorderStatus({
-        isFinished: true,
-        hasError: false,
-        error: null,
-        url: this.recorder.uri,
-      });
+      // iOS only pauses its recorder for a call. Stop closes the file before it is read.
+      void this.controller.stop();
       return;
     }
     const nextLevel = normalizeDecibels(sample.metering);

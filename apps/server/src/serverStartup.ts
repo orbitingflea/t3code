@@ -1,6 +1,7 @@
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { formatHostForUrl } from "@t3tools/shared/hostClassification";
 import { PosixProbeTimeoutStart } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -52,6 +53,7 @@ const layerServer = Layer.unwrap(
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));
 
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 export const runServer = Effect.gen(function* () {
   const fyiForwardCommand = yield* captureAndStripFyiForwardCommand;
   return yield* Layer.launch(
@@ -76,3 +78,26 @@ export const runServer = Effect.gen(function* () {
     }),
   );
 });
+=======
+export const runServer = Layer.launch(
+  layerServer.pipe(
+    // For the application's layers whose spawner requirement is not met by one of them.
+    Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(SpawnWorker.layerServer))),
+  ),
+).pipe(
+  // Its own message is empty; the system error under it has the address and the reason.
+  Effect.catchTags({
+    ServeError: (error) => {
+      const { address, code, errno, hostname, port } = error.cause as NodeJS.ErrnoException &
+        Partial<Record<"address" | "hostname" | "port", string | number>>;
+      const host = address ?? hostname;
+      const at = port === undefined ? host : `${formatHostForUrl(String(host))}:${port}`;
+      const reason = errno ? ` on ${at}: ${NodeUtil.getSystemErrorMessage(errno)} (${code})` : "";
+      return new CliError.UserError({
+        cause: error,
+        userMessage: `Could not start the server${reason}. Choose another address with --port or --host.`,
+      });
+    },
+  }),
+);
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620

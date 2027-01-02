@@ -149,6 +149,18 @@ describe("CodexAdapter assistant message streaming", () => {
       yield* TestClock.adjust("50 millis");
       yield* Effect.yieldNow;
       assert.equal((yield* Ref.get(updates)).length, 2);
+
+      // If interrupted, the final snapshot must include text received after the first flush.
+      const held = { turnId: "turn-2", itemId: "message-3", onlyFirstSnapshot: true };
+      for (const delta of ["first", " and last"]) {
+        yield* coalescer.append({ ...held, delta });
+        yield* TestClock.adjust("50 millis");
+      }
+      yield* coalescer.flushTurn(held.turnId);
+      assert.deepEqual((yield* Ref.get(updates)).slice(2), [
+        { turnId: "turn-2", itemId: "message-3", text: "first", completed: false },
+        { turnId: "turn-2", itemId: "message-3", text: "first and last", completed: true },
+      ]);
     }),
   );
 });
@@ -1127,6 +1139,68 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("asks a required MCP form choice in Full access and returns the picked value", () =>
+    Effect.gen(function* () {
+      const replies: unknown[] = [];
+      const codexResolves = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "mcp-form-choice",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const ask = (message: string) =>
+                controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName: "deploys",
+                  mode: "form",
+                  message,
+                  requestedSchema: {
+                    type: "object",
+                    properties: {
+                      decision: {
+                        type: "string",
+                        oneOf: [
+                          { const: "apply", title: "Apply this change" },
+                          { const: "cancel", title: "Cancel" },
+                        ],
+                      },
+                    },
+                    required: ["decision"],
+                  },
+                });
+              replies.push(yield* ask("Apply the first change?"));
+              replies.push(yield* ask("Apply the second change?"));
+              // The protocol interrupts the handler when Codex resolves its own request.
+              const resolvedByCodex = yield* ask("Apply the third change?").pipe(Effect.forkChild);
+              yield* Deferred.await(codexResolves);
+              yield* Fiber.interrupt(resolvedByCodex);
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Apply both changes.", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const first = yield* turn.awaitRequest();
+      assert.equal(first.kind, "user_input");
+      assert.isEmpty(replies);
+      yield* turn.respond({ requestId: first.id, answers: { decision: "apply" } });
+      const second = yield* turn.awaitRequest((request) => request.id !== first.id);
+      yield* turn.respond({ requestId: second.id, answers: { decision: "cancel" } });
+      yield* turn.awaitRequest((request) => request.id !== first.id && request.id !== second.id);
+      yield* Deferred.succeed(codexResolves, undefined);
+      yield* turn.awaitTerminal();
+      assert.deepEqual(replies, [
+        { action: "accept", content: { decision: "apply" } },
+        { action: "accept", content: { decision: "cancel" } },
+      ]);
+      const asked = harness.turnItems().filter((item) => item.type === "user_input_request");
+      assert.equal(new Set(asked.map((item) => item.id)).size, 3);
+      assert.equal(asked.at(-1)?.status, "cancelled");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { runtimeMode: "full-access" as const, turnIdKind: "present" as const },
     { runtimeMode: "auto-accept-edits" as const, turnIdKind: "null" as const },
@@ -1224,6 +1298,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   it.effect("keeps disabled MCP servers off when shell switching cannot read config", () =>
     Effect.gen(function* () {
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
       const scenario = "codex-bash-config-error";
       let failRead = false;
       const { controller, thread } = yield* openCodexHarness({
@@ -1232,6 +1307,263 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           onRequest: (method, _params, _ctrl, fallback) =>
             failRead && method === "config/read"
               ? Effect.fail(new CodexError.CodexAppServerProcessExitedError({ code: 17, pid: 52 }))
+=======
+      const { thread, controller } = yield* openCodexHarness();
+      const turn = yield* thread.startTurn("Hello", options);
+      yield* turn.awaitTerminal();
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.isDefined(start);
+      const params = start.params as { readonly turnTrigger?: string };
+      if (expected === undefined) assert.notProperty(params, "turnTrigger");
+      else assert.equal(params.turnTrigger, expected);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // Pull request watch updates and delegated task results wake the parent this way.
+  it.effect("marks a T3 notification wake as not typed by the user", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness();
+      const turn = yield* thread.startTurn("Update on pull request #1", {
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      yield* turn.awaitTerminal();
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.isDefined(start);
+      const params = start.params as { readonly turnTrigger?: string };
+      assert.isString(params.turnTrigger);
+      assert.notEqual(params.turnTrigger, "user");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("resumes Codex without a prompt for an existing conversation", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "manual-resume",
+      });
+      const now = yield* DateTime.now;
+      const base = AdapterHarness.turnMessage("Hello");
+      yield* harness.session.resumeTurn!({
+        appThread: thread.appThread,
+        threadId: thread.threadId,
+        runId: RunId.make("run-manual-resume"),
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: RunAttemptId.make("attempt-manual-resume"),
+        rootNodeId: NodeId.make("node-manual-resume"),
+        providerThread: thread.currentProviderThread(),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        messageId: base.messageId,
+        nativeThreadHasTurns: true,
+      });
+      yield* harness.awaitEventOf("turn.terminal");
+      const startReq = controller.requests().find((request) => request.method === "turn/start");
+      const params = startReq?.params as { readonly input: unknown };
+      assert.deepEqual(params.input, []);
+      assert.notProperty(params, "turnTrigger");
+      assert.equal(harness.terminals()[0]?.status, "completed");
+      void now;
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("sends the restart continuation prompt to Codex when no goal is active", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "restart-continuation-without-goal",
+      });
+      const restartRunId = RunId.make("run-restart-continuation");
+      yield* thread.resume({
+        runtimePolicy: { runtimeMode: "approval-required" },
+        restartContinuationRunId: restartRunId,
+      });
+      const prompt =
+        "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running.";
+      yield* thread.turn(prompt, {
+        runId: restartRunId,
+        restartContinuationOfRunId: RunId.make("run-before-restart"),
+      });
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.isDefined(start);
+      const input = (
+        start?.params as { readonly input?: ReadonlyArray<{ readonly text?: string }> }
+      )?.input;
+      assert.isTrue(input?.some((item) => item.text?.includes(prompt)) ?? false);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "a steer changing the service tier still steers when Codex rejects settings update",
+    () =>
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: "steer-service-tier",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Deferred.await(release).pipe(
+                Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+              ),
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/settings/update") {
+                return Effect.fail(codexRpcError(method, -32601, "Method not found"));
+              }
+              if (method === "turn/steer") {
+                return Deferred.succeed(release, undefined).pipe(Effect.andThen(fallback()));
+              }
+              return fallback();
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("Work.");
+        yield* turn.awaitStarted();
+        yield* turn.steer("Hurry up.", {
+          modelSelection: {
+            ...CODEX_TEST_MODEL_SELECTION,
+            options: [{ id: "serviceTier", value: "fast" }],
+          },
+        });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.isTrue(controller.requests().some((request) => request.method === "turn/steer"));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
+    { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
+    { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
+    // The orchestrator requeues this one, so it must see it as unread.
+    {
+      codex: "rejects a requeued notice",
+      recorded: false,
+      rejected: true,
+      requeuedIfUnread: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "records it, then fails the request after Stop",
+      recorded: true,
+      rejected: true,
+      end: "interrupted" as const,
+    },
+  ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
+    Effect.gen(function* () {
+      const steerMessageId = MessageId.make("message-steer-delivery");
+      const release = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: `steer-delivery-${scenario.end}-${scenario.recorded}`,
+        promptSuggestions: Effect.succeed(true),
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: scenario.end })),
+            ),
+          onRequest: (method, params, ctrl, fallback) => {
+            if (method === "thread/sample") return Effect.succeed({ text: "Run tests" });
+            if (method !== "turn/steer") return fallback();
+            const { threadId, expectedTurnId } = params as {
+              readonly threadId: string;
+              readonly expectedTurnId: string;
+            };
+            const record = scenario.recorded
+              ? Effect.gen(function* () {
+                  const item = {
+                    type: "userMessage",
+                    id: "steer-delivery-item",
+                    clientId: steerMessageId,
+                    content: [{ type: "text", text: "Use the smaller change.", text_elements: [] }],
+                  };
+                  yield* ctrl.emitItem({
+                    phase: "started",
+                    threadId,
+                    turnId: expectedTurnId,
+                    item,
+                  });
+                  yield* ctrl.emitItem({
+                    phase: "completed",
+                    threadId,
+                    turnId: expectedTurnId,
+                    item,
+                  });
+                })
+              : Effect.void;
+            return record.pipe(
+              Effect.andThen(Deferred.succeed(release, undefined)),
+              Effect.andThen(
+                scenario.rejected
+                  ? Effect.fail(codexRpcError(method, -32600, "no active turn to steer"))
+                  : fallback(),
+              ),
+            );
+          },
+        },
+      });
+      const turn = yield* thread.startTurn("Work.", { createdBy: "agent", creationSource: "mcp" });
+      yield* turn.awaitStarted();
+      const steered = yield* turn
+        .steer("Use the smaller change.", {
+          messageId: steerMessageId,
+          ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
+        })
+        .pipe(Effect.exit);
+      assert.equal(Exit.isFailure(steered), scenario.rejected && !scenario.recorded);
+      assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
+      if (scenario.recorded && scenario.end === "completed") {
+        const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+        assert.equal(suggestion.runId, turn.runId);
+      }
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((event) => ({
+          messageId: event.messageId,
+          status: event.status,
+          runId: event.runId,
+        })),
+        [
+          { messageId: steerMessageId, status: "pending", runId: turn.runId },
+          ...(scenario.rejected || scenario.recorded
+            ? [
+                {
+                  messageId: steerMessageId,
+                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
+                  runId: turn.runId,
+                },
+              ]
+            : []),
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("a skill mentioned in a steer is not sent to Codex as plain text", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { adapter, thread, controller } = yield* openCodexHarness({
+        scenario: "steer-skill-mention",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "skills/list"
+              ? Effect.succeed({
+                  data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
+                    (cwd) => ({
+                      cwd,
+                      errors: [],
+                      skills: [
+                        {
+                          name: "zebra-probe",
+                          description: "Prints the probe code.",
+                          enabled: true,
+                          path: `${cwd}/.agents/skills/zebra-probe/SKILL.md`,
+                          scope: "repo",
+                        },
+                      ],
+                    }),
+                  ),
+                })
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               : fallback(),
         },
       });
@@ -2657,10 +2989,33 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => {
   it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openCodexHarness({
+      const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "native-compaction",
+        models: Effect.succeed([
+          {
+            slug: "gpt-switched-to",
+            name: "GPT",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "serviceTier",
+                  label: "Service Tier",
+                  type: "select",
+                  options: [{ id: "default", label: "Standard" }],
+                  currentValue: "default",
+                },
+              ],
+            },
+          },
+        ]),
         client: {
           onRequest: (method, params, ctrl, fallback) => {
+            if ((params as { readonly model?: string }).model === "gpt-refused") {
+              return Effect.fail(
+                codexRpcError(method, -32600, "Invalid request: unknown variant `x`, expected `y`"),
+              );
+            }
             if (method !== "thread/compact/start") return fallback();
             const threadId = (params as { readonly threadId: string }).threadId;
             return ctrl
@@ -2710,8 +3065,16 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           },
         },
       });
-      const turn = yield* thread.compact("/compact");
+      const turn = yield* thread.compact("/compact", {
+        modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-switched-to" },
+      });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      // The compact request names no model, so the switched one has to reach the thread first.
+      const [settings, compact] = controller.requests().slice(-2);
+      assert.equal(settings?.method, "thread/settings/update");
+      assert.propertyVal(settings?.params, "model", "gpt-switched-to");
+      assert.propertyVal(settings?.params, "serviceTier", "default");
+      assert.equal(compact?.method, "thread/compact/start");
       const items = harness
         .eventsOf("turn_item.updated")
         .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
@@ -2722,9 +3085,315 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       assert.equal(items[1]?.beforeTokenCount, 175_000);
       assert.equal(items[1]?.afterTokenCount, 19_000);
       assert.equal(items[0]?.id, items[1]?.id);
+
+      // A refused setting is not a Codex without the request, so nothing compacts on the old model.
+      yield* thread
+        .compact("/compact", {
+          modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-refused" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(controller.requests().at(-1)?.method, "thread/settings/update");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
+=======
+  it.effect("keeps a compaction Codex starts after Stop from ending the next message", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      const compactionEnded = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "late-compaction-after-stop",
+        client: {
+          onRequest: (method, params, ctrl, fallback) => {
+            // Codex handles one thread's requests in order.
+            if (method === "turn/start")
+              return Deferred.await(compactionEnded).pipe(Effect.andThen(fallback()));
+            if (method !== "thread/compact/start") return fallback();
+            const threadId = (params as { readonly threadId: string }).threadId;
+            const turnId = "late-compact-turn";
+            // Codex keeps going when nobody waits for its answer anymore.
+            return ctrl
+              .schedule(
+                Deferred.await(answer).pipe(
+                  Effect.andThen(ctrl.emitTurnStarted({ threadId, turnId })),
+                  Effect.andThen(ctrl.completeTurn({ threadId, turnId, status: "completed" })),
+                  Effect.andThen(Deferred.succeed(compactionEnded, undefined)),
+                ),
+              )
+              .pipe(
+                Effect.andThen(Deferred.succeed(asked, undefined)),
+                Effect.andThen(Deferred.await(compactionEnded)),
+                Effect.as({}),
+              );
+          },
+        },
+      });
+      const compaction = yield* thread.compact().pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(asked);
+      yield* Fiber.interrupt(compaction);
+      const next = yield* thread
+        .turn("Next question.")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(answer, undefined);
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
+      assert.notInclude(
+        harness
+          .eventsOf("provider_turn.updated")
+          .map((event) => event.providerTurn.nativeTurnRef?.nativeId),
+        "late-compact-turn",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["Next question.", "/compact"])(
+    "fails only the start that waits when Codex never starts a stopped compaction (%s)",
+    (text) =>
+      Effect.gen(function* () {
+        const asked = yield* Deferred.make<void>();
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "stopped-compaction-never-starts",
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/compact/start"
+                ? Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never))
+                : fallback(),
+          },
+        });
+        const compaction = yield* thread
+          .compact()
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(asked);
+        yield* Fiber.interrupt(compaction);
+        const sent = controller.requests().length;
+        const next = yield* (text === "/compact" ? thread.compact() : thread.startTurn(text)).pipe(
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("5 minutes");
+        assert.isEmpty(
+          controller
+            .requests()
+            .slice(sent)
+            .filter(({ method }) => method === "turn/start" || method === "thread/compact/start"),
+        );
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(next)));
+        const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-healthy") });
+        assert.equal((yield* other.turn("Still there?")).terminal.status, "completed");
+        // A start after the limit is still the stopped compaction, and the thread works again.
+        const late = { threadId: nativeThreadId(), turnId: "late-compact-turn" };
+        yield* controller.emitTurnStarted(late);
+        yield* controller.completeTurn({ ...late, status: "interrupted" });
+        assert.equal((yield* thread.turn("And now?")).terminal.status, "completed");
+        assert.notInclude(
+          harness
+            .eventsOf("provider_turn.updated")
+            .map((event) => event.providerTurn.nativeTurnRef?.nativeId),
+          late.turnId,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { itemType: "contextCompaction" as const, outcome: "failed" as const },
+    { itemType: "webSearch" as const, outcome: "completed" as const },
+    { itemType: "webSearch" as const, outcome: "Stop" as const },
+  ])(
+    "settles unfinished $itemType on $outcome without changing completed items",
+    ({ itemType, outcome }) =>
+      Effect.gen(function* () {
+        const error = {
+          message: "Remote item stream disconnected",
+          codexErrorInfo: "other",
+          additionalDetails: null,
+        };
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `unfinished-${itemType}-${outcome}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const mk = (id: string) => ({
+                  type: itemType,
+                  id,
+                  ...(itemType === "webSearch" ? { query: "T3 Code", action: null } : {}),
+                });
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  atMs: 1_782_622_441_000,
+                  item: mk("completed-item"),
+                });
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  atMs: 1_782_622_442_000,
+                  item: mk("completed-item"),
+                });
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  atMs: 1_782_622_443_000,
+                  item: mk("unfinished-item"),
+                });
+                if (outcome !== "Stop") {
+                  yield* controller.completeTurn({
+                    threadId,
+                    turnId,
+                    status: outcome,
+                    error: outcome === "failed" ? error : null,
+                  });
+                }
+              }),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "turn/interrupt"
+                ? Effect.fail(codexRpcError(method, -32_000, "Interrupt failed"))
+                : fallback(),
+          },
+        });
+        yield* TestClock.setTime(1_782_622_445_000);
+        const turn = yield* thread.startTurn("Continue.");
+        if (outcome === "Stop") {
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.nativeItemRef?.nativeId === "unfinished-item" &&
+              event.turnItem.status === "running",
+          );
+          const stopExit = yield* turn.interrupt().pipe(Effect.exit);
+          assert.equal(stopExit._tag, "Failure");
+        }
+        const terminal = yield* turn.awaitTerminal();
+        const kind = itemType === "webSearch" ? "web_search" : "compaction";
+        const items = harness
+          .eventsOf("turn_item.updated")
+          .flatMap((event) => (event.turnItem.type === kind ? [event.turnItem] : []));
+        const completed = items.filter((item) => item.nativeItemRef?.nativeId === "completed-item");
+        const unfinished = items.filter(
+          (item) => item.nativeItemRef?.nativeId === "unfinished-item",
+        );
+        const expectedStatus =
+          outcome === "completed" ? "cancelled" : outcome === "failed" ? "failed" : "interrupted";
+        assert.deepEqual(
+          unfinished.map((item) => item.status),
+          ["running", expectedStatus],
+        );
+        assert.deepEqual(
+          completed.map((item) => item.status),
+          ["running", "completed"],
+        );
+        assert.equal(terminal.status, outcome === "Stop" ? "interrupted" : outcome);
+        if (outcome === "failed" && terminal.status === "failed") {
+          assert.equal(terminal.failure.message, error.message);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { hook: "stopped" as const, status: "interrupted" as const, expected: true },
+    { hook: "stopped" as const, status: "completed" as const, expected: true },
+    { hook: "wrong-turn" as const, status: "interrupted" as const, expected: false },
+    { hook: "stopped" as const, status: "failed" as const, expected: false },
+  ])("correlates $hook hook output with a $status turn only", ({ hook, status, expected }) =>
+    Effect.gen(function* () {
+      const stopReason = "Save a current task checkpoint before compaction.";
+      let firstTurnId = "";
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: `hook-stop-${hook}-${status}`,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const isFirst = firstTurnId.length === 0;
+              if (isFirst) firstTurnId = turnId;
+              yield* controller.emitNotification("hook/completed", {
+                threadId,
+                turnId: hook === "wrong-turn" ? "other-turn" : firstTurnId,
+                run: {
+                  id: "checkpoint-hook",
+                  eventName: "preCompact",
+                  source: "project",
+                  sourcePath: "/workspace/.codex/hooks.json",
+                  scope: "turn",
+                  executionMode: "sync",
+                  handlerType: "command",
+                  displayOrder: 1,
+                  startedAt: 1_782_622_440,
+                  status: "stopped",
+                  entries: [
+                    { kind: "warning", text: "Unrelated hook diagnostic" },
+                    { kind: "stop", text: stopReason },
+                  ],
+                },
+              });
+              yield* controller.completeTurn({
+                threadId,
+                turnId,
+                status: isFirst ? status : "interrupted",
+              });
+            }),
+        },
+      });
+      yield* thread.turn("work");
+      yield* thread.turn("work");
+      assert.deepEqual(
+        harness.terminals().map((event) => ({
+          status: event.status,
+          reason: event.status === "failed" ? undefined : event.reason,
+        })),
+        [
+          { status, reason: expected ? `preCompact hook (project): ${stopReason}` : undefined },
+          { status: "interrupted", reason: undefined },
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #51192 a UserPromptSubmit hook's systemMessage warning never reached the chat
+  it.effect("shows a completed hook's warning as a system notice", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-hook-warning",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitNotification("hook/completed", {
+                threadId,
+                turnId,
+                run: {
+                  id: "user-prompt-submit:0:/workspace/.codex/hooks.json",
+                  eventName: "userPromptSubmit",
+                  handlerType: "command",
+                  executionMode: "sync",
+                  scope: "turn",
+                  sourcePath: "/workspace/.codex/hooks.json",
+                  source: "project",
+                  displayOrder: 0,
+                  status: "completed",
+                  statusMessage: null,
+                  startedAt: 1_782_622_440,
+                  completedAt: 1_782_622_440,
+                  durationMs: 16,
+                  entries: [{ kind: "warning", text: "Test hook warning" }],
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("work");
+      const notices = harness
+        .turnItems()
+        .flatMap((item) =>
+          item.type === "system_notice" ? [`${item.title}\n${item.message}`] : [],
+        );
+      assert.isTrue(notices.some((notice) => notice.includes("Test hook warning")));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   // regression: #55308 a hook warning's terminal colour codes reached the work row label verbatim
   it.effect("strips terminal escapes from a completed hook's warning", () =>
     Effect.gen(function* () {

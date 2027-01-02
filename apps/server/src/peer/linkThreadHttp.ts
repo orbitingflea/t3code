@@ -24,6 +24,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadViewers } from "../orchestration-v2/ThreadViewers.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
 import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
@@ -101,6 +102,7 @@ const streamRoute = HttpRouter.add(
   Effect.gen(function* () {
     const admitted = yield* admitLink;
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const viewers = yield* ThreadViewers;
     const ifSnapshotMatches = admitted.params.get("ifSnapshotMatches");
     const items = yield* subscribeOrchestrationV2Thread({
       threadId: admitted.threadId,
@@ -115,8 +117,13 @@ const streamRoute = HttpRouter.add(
     }).pipe(Effect.option);
     if (items._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
       yield* eventStreamResponse(
         items.value.pipe(
+=======
+      eventStreamResponse(
+        Stream.unwrap(viewers.view(admitted.threadId).pipe(Effect.as(items.value))).pipe(
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           // A failed read closes the response; the linking environment reports it and reconnects.
           Stream.catchCause(() => Stream.empty),
           Stream.interruptWhen(admitted.revoked),

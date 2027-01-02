@@ -185,15 +185,45 @@ export function usageLimitRecoveryReset(
 
 /**
  * When usage-limit recovery may resume `run`: the provider's reset when it is after the run
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
  * ended. A continuation refused with no later reset inherits a still-future ancestor reset or
  * retries after a backoff, giving up after the last step.
+=======
+ * ended. A continuation sent ahead of its source's reset and refused with none of its own keeps
+ * waiting for that reset. Any other continuation refused with no later reset retries after a
+ * backoff, giving up after the last step; any other limited run without one has nothing to wait for.
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
  */
 export function usageLimitRecoveryResetAt(
   run: OrchestrationV2Run | null,
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<FailureScanTurnItem>,
 ): string | null {
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   return usageLimitRecoveryReset(run, runs, turnItems)?.resetAt ?? null;
+=======
+  const limit = run === null ? null : laterUsageLimitReset(run, turnItems);
+  if (run === null || limit === null) return null;
+  if (limit.resetAt !== null) return limit.resetAt;
+  let refusals = 0;
+  const chain = usageLimitContinuationChain(run, runs);
+  for (const [index, current] of chain.entries()) {
+    if (current.usageLimitContinuationOfRunId === undefined) break;
+    const refused = laterUsageLimitReset(current, turnItems);
+    if (refused === null || refused.resetAt !== null) break;
+    const source = chain[index + 1];
+    const sourceResetAt = source ? laterUsageLimitReset(source, turnItems)?.resetAt : null;
+    if (
+      sourceResetAt != null &&
+      Date.parse(sourceResetAt) > DateTime.toEpochMillis(current.completedAt ?? current.requestedAt)
+    ) {
+      if (refusals === 0) return sourceResetAt;
+      break;
+    }
+    refusals += 1;
+  }
+  return refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, refusals);
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 }
 
 /** When recovery retries a continuation refused `refusals` times in a row; null once it gives up. */
@@ -214,7 +244,12 @@ export function isRefusedContinuationRetry(run: OrchestrationV2Run, resetAt: str
 }
 
 /**
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
  * `run` and the runs its continuation chain retries, bounded so a long or cyclic chain stays cheap.
+=======
+ * `run` and the runs its continuation chain retries, as far as the backoff can count plus the
+ * source of the last one, so a long or cyclic chain stays bounded.
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
  */
 export function usageLimitContinuationChain(
   run: OrchestrationV2Run,
@@ -224,7 +259,11 @@ export function usageLimitContinuationChain(
   const seen = new Set<string>([run.id]);
   let current: OrchestrationV2Run | undefined = run;
   while (
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     chain.length <= MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS &&
+=======
+    chain.length <= REFUSED_CONTINUATION_BACKOFF_MINUTES.length + 1 &&
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     current.usageLimitContinuationOfRunId !== undefined
   ) {
     const sourceRunId: string = current.usageLimitContinuationOfRunId;

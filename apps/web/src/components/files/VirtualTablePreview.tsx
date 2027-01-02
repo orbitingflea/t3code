@@ -13,7 +13,12 @@ import {
 } from "~/fork/previewPositionStorage";
 import { PreviewPositionKey } from "./previewPosition";
 
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 const savedRowPositions = createPersistedPositionMemory<{
+=======
+const savedColumnPositions = createPositionMemory<number>();
+const savedRowPositions = createPositionMemory<{
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   position: number | "end";
   revealKey: string | null;
 }>(previewPositionPersistence.table);
@@ -141,6 +146,8 @@ export default function VirtualTablePreview(props: {
   readonly revealRequestId?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const positionKey = useContext(PreviewPositionKey);
+  const pendingLeft = useRef<number | undefined>(undefined);
   const [left, setLeft] = useState(0);
   const [size, setSize] = useState({ width: 0, height: 600 });
   const { width } = size;
@@ -199,16 +206,32 @@ export default function VirtualTablePreview(props: {
   const offset = (column: number) => offsets[column]!;
   const tableWidth = props.source ? "100%" : Math.max(width, offset(props.columns) + rowHeader);
   const hasHorizontalOverflow = !props.source && offset(props.columns) + rowHeader > width;
+  const showTable = width > 0 && (!props.header || props.columns > 30 || measured !== null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restore horizontal scroll once the columns are laid out, also after the preview was hidden.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!showTable) pendingLeft.current = savedColumnPositions.get(positionKey);
+    const saved = pendingLeft.current;
+    if (!node || !showTable || typeof tableWidth !== "number" || saved === undefined) return;
+    if (props.indexing && saved > tableWidth - node.clientWidth) return;
+    pendingLeft.current = undefined;
+    node.scrollLeft = saved;
+    // The scroll event arrives a frame later, which would paint the wrong columns first.
+    node.style.setProperty("--preview-scroll-left", `${node.scrollLeft}px`);
+    setLeft(node.scrollLeft);
+  }, [showTable, tableWidth, props.indexing, positionKey]);
   return (
     <div
       ref={ref}
       className="relative min-h-0 flex-1 overflow-x-auto contain-strict"
       onScroll={(event) => {
-        event.currentTarget.style.setProperty(
-          "--preview-scroll-left",
-          `${event.currentTarget.scrollLeft}px`,
-        );
-        setLeft(event.currentTarget.scrollLeft);
+        const scrollLeft = event.currentTarget.scrollLeft;
+        event.currentTarget.style.setProperty("--preview-scroll-left", `${scrollLeft}px`);
+        setLeft(scrollLeft);
+        if (!props.source && showTable) {
+          pendingLeft.current = undefined;
+          savedColumnPositions.set(positionKey, scrollLeft);
+        }
       }}
     >
       {props.header && props.columns <= 30 && remeasure && width > 0 ? (
@@ -249,7 +272,7 @@ export default function VirtualTablePreview(props: {
           </tbody>
         </table>
       ) : null}
-      {width > 0 && (!props.header || props.columns > 30 || measured) ? (
+      {showTable ? (
         <div
           role={props.source ? "region" : "table"}
           aria-label={props.name}

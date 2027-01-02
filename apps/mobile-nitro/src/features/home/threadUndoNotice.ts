@@ -11,7 +11,7 @@ export interface ThreadUndoClaim {
 }
 
 type UndoNotice = {
-  readonly action: "Settled" | "Snoozed" | "Unpinned";
+  readonly action: "Settled" | "Snoozed" | "Unpinned" | "MovedToCaptain" | "RemovedFromCaptain";
   readonly count?: number;
   readonly sequence?: number;
   readonly claim: ThreadUndoClaim;
@@ -22,6 +22,8 @@ const MESSAGES: Record<UndoNotice["action"], string> = {
   Settled: PHONE_HIDE_COPY.hidNotice(1),
   Snoozed: msg("Snoozed thread"),
   Unpinned: msg("Unpinned thread"),
+  MovedToCaptain: msg("Moved to captain"),
+  RemovedFromCaptain: msg("Removed from captain"),
 };
 
 function noticeMessage(action: UndoNotice["action"], count: number): string {

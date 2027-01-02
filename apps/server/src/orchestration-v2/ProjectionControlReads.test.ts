@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -27,6 +28,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
+import * as ServerConfig from "../config.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -373,7 +375,31 @@ it.effect("controls and replies read only their exact durable targets", () =>
     assert.instanceOf(missingThread, ProjectionStore.ProjectionStoreThreadNotFoundError);
 
     const calls: string[] = [];
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     const layerSessions = makeSessionManagerLayer(makeControlSession(now, calls));
+=======
+    const controlSession = makeControlSession(now, calls);
+    const layerSessions = Layer.succeed(
+      ProviderSessionManager.ProviderSessionManagerV2,
+      ProviderSessionManager.ProviderSessionManagerV2.of({
+        shutdown: Effect.void,
+        checkCompatible: () => Effect.void,
+        open: () => Effect.die("Unexpected open in ProjectionControlReads"),
+        get: () => Effect.succeedSome(controlSession),
+        getOrReopen: () => Effect.succeed(controlSession),
+        isLive: () => Effect.succeed(true),
+        close: () => Effect.void,
+        closeInstance: () => Effect.void,
+        release: () => Effect.void,
+        detach: () => Effect.void,
+        otherWorkingThreads: () => Effect.succeed([]),
+        releaseUnlessBusy: () => Effect.succeed(true),
+        forgetLoadedProviderThread: () => Effect.void,
+        holdForTurnStart: (_input, effect) => effect,
+        subscribePromptSuggestion: () => Stream.empty,
+      }),
+    );
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     // Each pull is announced, so a second pull proves Stop evaluated the first event and kept waiting.
     const pulls = yield* Queue.unbounded<void>();
     const layerEvents = Layer.succeed(
@@ -493,6 +519,8 @@ it.effect("controls and replies read only their exact durable targets", () =>
               McpAppModelContext.layerEmpty,
             ),
           ),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-control-reads-" })),
+          Layer.provide(NodeServices.layer),
         ),
       ),
     );

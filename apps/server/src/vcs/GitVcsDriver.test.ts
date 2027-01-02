@@ -1493,7 +1493,11 @@ it.effect.each([1_700_000_000])(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 it.effect.each(["local", "mixed", "exit"] as const)(
+=======
+it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray"] as const)(
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   "checkpoint authorship uses local evidence or full fallback ($0)",
   (mode) =>
     Effect.gen(function* () {
@@ -1502,23 +1506,31 @@ it.effect.each(["local", "mixed", "exit"] as const)(
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
       const liveProcess = yield* VcsProcess.VcsProcess;
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-authorship-" });
+      yield* runGit(cwd, ["-c", "init.defaultRefFormat=files", "init"]);
       const { git } = yield* makeCheckpointFixture(driver, cwd);
       yield* git(["commit", "-am", "baseline"]);
       const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/authorship/from");
       const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/authorship/to");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
-      if (mode !== "local" && mode !== "exit") {
-        yield* fs.writeFileString(path.join(cwd, "imported.txt"), "upstream\n");
-        yield* git(["add", "."]);
-        const tree = (yield* git(["write-tree"])).stdout.trim();
-        const imported = (yield* git([
-          "commit-tree",
-          tree,
-          "-p",
-          "HEAD",
+      const imports = mode !== "local" && mode !== "exit";
+      if (imports) {
+        const commitTree = Effect.fnUntraced(function* (file: string, parent: string) {
+          yield* fs.writeFileString(path.join(cwd, file), "upstream\n");
+          yield* git(["add", "."]);
+          const tree = (yield* git(["write-tree"])).stdout.trim();
+          return (yield* git(["commit-tree", tree, "-p", parent, "-m", file])).stdout.trim();
+        });
+        // Made on another branch here; only that branch's reflog records it.
+        const shared = yield* commitTree("shared.txt", "HEAD");
+        yield* git([
+          "update-ref",
+          "--create-reflog",
           "-m",
-          "upstream",
-        ])).stdout.trim();
+          "commit: shared",
+          "refs/heads/team/side",
+          shared,
+        ]);
+        const imported = yield* commitTree("imported.txt", shared);
         yield* git([
           "update-ref",
           "--create-reflog",
@@ -1528,6 +1540,25 @@ it.effect.each(["local", "mixed", "exit"] as const)(
           imported,
         ]);
         yield* git(["reset", "--hard", imported]);
+        // Holds the same commits, but its reflog has nothing since the checkpoint.
+        yield* driver.execute({
+          operation: "checkpoint-test",
+          cwd,
+          args: [
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "fetch",
+            "refs/remotes/origin/idle",
+            imported,
+          ],
+          env: { GIT_COMMITTER_DATE: "@1700000000 +0000" },
+        });
+        if (mode === "stray") {
+          // A volume that ignores case can leave a reflog under a name Git does not list.
+          const logs = path.join(cwd, ".git/logs/refs/remotes/origin");
+          yield* fs.copyFile(path.join(logs, "main"), path.join(logs, "Other"));
+        }
       }
       yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
       yield* git(["add", "."]);
@@ -1539,9 +1570,30 @@ it.effect.each(["local", "mixed", "exit"] as const)(
       });
 
       const reflogScopes: string[] = [];
+      const searchedRefs: string[] = [];
       const queryDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
+=======
+            if (input.args.includes("--contains")) {
+              searchedRefs.push(String(input.stdin ?? input.args.at(-1)));
+            }
+            if (mode === "non-UTF-8 refs" && input.args.includes("for-each-ref")) {
+              return liveProcess
+                .run(input)
+                .pipe(Effect.map((result) => ({ ...result, stdoutInvalidUtf8: true })));
+            }
+            // Pruned between listing the refs and walking their reflogs.
+            if (mode === "pruned ref" && input.args.includes("for-each-ref")) {
+              return liveProcess.run(input).pipe(
+                Effect.map((result) => ({
+                  ...result,
+                  stdout: `refs/remotes/origin/pruned\n${result.stdout}`,
+                })),
+              );
+            }
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             if (!input.args.includes("--walk-reflogs")) return liveProcess.run(input);
             const scope = input.args.includes("--all")
               ? `worktree HEADs${input.args.includes("--branches") ? " and --branches" : ""}`
@@ -1570,8 +1622,20 @@ it.effect.each(["local", "mixed", "exit"] as const)(
           fromCheckpointRef,
           toCheckpointRef,
         }),
-        new Set(["local.txt"]),
+        new Set(imports ? ["shared.txt", "local.txt"] : ["local.txt"]),
       );
+      // Git before 2.45 echoes the flag. It and other platforms keep searching every ref.
+      const refFormat = (yield* git(["rev-parse", "--show-ref-format"])).stdout.trim();
+      if (imports) {
+        const narrowed =
+          HostProcess.Platform.defaultValue() === "linux" &&
+          refFormat === "files" &&
+          mode !== "stray";
+        assert.strictEqual(
+          searchedRefs[0],
+          narrowed ? "refs/remotes/origin/main\n" : "refs/remotes",
+        );
+      }
       assert.deepEqual(
         reflogScopes,
         {
@@ -1579,6 +1643,12 @@ it.effect.each(["local", "mixed", "exit"] as const)(
           mixed: ["HEAD", "refs", "worktree HEADs"],
           // Without an import no remote-tracking ref holds the turn's commits, so none is read.
           exit: ["HEAD"],
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
+=======
+          "non-UTF-8 refs": ["HEAD", "--remotes", "worktree HEADs and --branches"],
+          "pruned ref": ["HEAD", "refs", "worktree HEADs"],
+          stray: ["HEAD", "refs", "worktree HEADs"],
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         }[mode],
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),

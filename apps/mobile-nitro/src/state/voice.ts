@@ -18,6 +18,7 @@ import {
   transcribeServerModelPcm,
   unloadEnvironmentSpeechModel,
   VoiceTranscriptionError,
+  voiceConnectionLost,
   voiceDestinationDisconnected,
 } from "@t3tools/client-runtime/voice-input";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
@@ -178,7 +179,9 @@ export const dictationEnabledAtom = Atom.make((get) => {
   if (destination.kind === "cloud") {
     const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
     const keys = get(keysAtom);
-    if (!AsyncResult.isSuccess(keys) || keys.value?.[destination.provider]) return true;
+    // Null while disconnected, when the keys cannot be read.
+    if (!AsyncResult.isSuccess(keys) || !keys.value || keys.value[destination.provider])
+      return true;
     if (!keys.waiting) get.addFinalizer(refreshOnActive(() => get.refresh(keysAtom)));
     return false;
   }
@@ -235,7 +238,7 @@ export function runSpeech<A, E>(
 }
 
 function makeEnvironmentTranscriber(
-  prepared: PreparedConnection,
+  connection: () => PreparedConnection,
   canSend: () => boolean,
   cloud?: CloudVoiceDestination,
   serverModel?: {
@@ -245,10 +248,13 @@ function makeEnvironmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   const mode = voiceM4aMode(prepared.descriptor?.capabilities);
   const useM4a =
     mode === "decode" ||
     (mode === "passthrough" && (provider !== undefined || serverModel !== undefined));
+=======
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   return createEnvironmentTranscriber({
     canSend,
     checkReady: serverModel
@@ -262,10 +268,10 @@ function makeEnvironmentTranscriber(
     prepare: async (signal) => {
       if (serverModel) return "auto";
       if (provider) {
-        await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
+        await runSpeech(requireCloudSpeechKey(connection(), provider), signal, canSend);
         return "auto";
       }
-      const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
+      const status = await runSpeech(getEnvironmentSpeechStatus(connection()), signal, canSend);
       if (!status.supported) {
         throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
       }
@@ -289,21 +295,33 @@ function makeEnvironmentTranscriber(
           )
         : "auto";
     },
-    readM4a: useM4a
-      ? async (path) => new Uint8Array(await getNativeVoice().readRecording(path))
-      : undefined,
+    // Read per upload: a restarted host may no longer decode M4A.
+    get readM4a() {
+      const mode = voiceM4aMode(connection().descriptor?.capabilities);
+      return mode === "decode" || (mode === "passthrough" && provider !== undefined)
+        ? async (path: string) => new Uint8Array(await getNativeVoice().readRecording(path))
+        : undefined;
+    },
     decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
     upload: async (pcm, signal) =>
       (
         await runSpeech(
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
           serverModel
             ? transcribeServerModelPcm(
                 prepared,
+=======
+          provider
+            ? transcribeCloudPcm(
+                connection(),
+                provider,
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                 pcm,
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
                 serverModel.context,
               )
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
             : provider
               ? transcribeCloudPcm(
                   prepared,
@@ -319,6 +337,14 @@ function makeEnvironmentTranscriber(
                   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                   canSend,
                 ),
+=======
+            : transcribeEnvironmentPcm(
+                connection(),
+                pcm,
+                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+                canSend,
+              ),
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           signal,
           canSend,
         )
@@ -374,6 +400,7 @@ export const voiceRouteAtom = Atom.make((get) => {
   return {
     transcriber:
       connection &&
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
       ((draft?: {
         readonly environmentId: EnvironmentId;
         readonly context: ServerModelDictationContext;
@@ -392,6 +419,17 @@ export const voiceRouteAtom = Atom.make((get) => {
           serverModel ? { context: scoped, checkReady: () => checkReady(scoped) } : undefined,
         );
       }),
+=======
+      makeEnvironmentTranscriber(
+        () => {
+          const current = registry.get(connectionAtom);
+          if (!current) throw voiceConnectionLost();
+          return current;
+        },
+        () => registry.get(voiceGrantAtom) === grant,
+        cloud,
+      ),
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   };
 }).pipe(Atom.withLabel("nitro:voice-route"));
 

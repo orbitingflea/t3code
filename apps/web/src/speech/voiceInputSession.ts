@@ -1,7 +1,11 @@
 import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   VoiceTranscriptionError,
+=======
+  voiceConnectionLost,
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -34,7 +38,11 @@ import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
 import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../fork/voiceMicrophone";
+=======
+import { readPreparedConnection } from "../state/session";
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
   createAppleSpeechVoiceInputPlatform,
@@ -111,7 +119,7 @@ export type VoiceInputSessionActivity = {
 
 type SessionKey = {
   /** Apple Speech and attachment-only sessions don't need an environment. */
-  readonly prepared: PreparedConnection | null;
+  readonly environmentId: EnvironmentId | null;
   readonly grantId: string | null;
   readonly serverModel: boolean | undefined;
   readonly cloudProvider: CloudSpeechProvider | undefined;
@@ -165,6 +173,7 @@ export class VoiceInputSession {
   private readonly activityListeners = new Set<() => void>();
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
+  private prepared: PreparedConnection | null = null;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
   private microphone: ReturnType<typeof claimVoiceMicrophone> | null = null;
   private readonly micOwner: VoiceMicrophoneOwner = {
@@ -181,7 +190,7 @@ export class VoiceInputSession {
       | {
           readonly cleanup: SpeechPostProcessingOptions | null;
           readonly cleanupGrant: string | null;
-          readonly cleanupPrepared: PreparedConnection | null;
+          readonly cleanupEnvironmentId: EnvironmentId | null;
         }
       | undefined;
     const platformInput = {
@@ -205,7 +214,7 @@ export class VoiceInputSession {
         });
         recordingPreferences = {
           cleanupGrant,
-          cleanupPrepared: context.cleanupPrepared,
+          cleanupEnvironmentId: context.cleanupPrepared?.environmentId ?? null,
           cleanup: cleanupEnabled
             ? {
                 speechCustomWords,
@@ -235,13 +244,20 @@ export class VoiceInputSession {
         if (!this.disposed) void this.controller.interruptRecording(failure);
       },
     };
-    const platform = key.prepared
+    const platform = key.environmentId
       ? createBrowserVoiceInputPlatform({
           ...platformInput,
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
           prepared: key.prepared,
           serverModel: key.serverModel,
           getDictationContext: () => this.target?.readContext().dictationContext,
           checkServerModelReady: () => this.target?.readContext().checkServerModelReady?.() ?? null,
+=======
+          getPrepared: () => {
+            if (!this.prepared) throw voiceConnectionLost();
+            return this.prepared;
+          },
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           cloudProvider: key.cloudProvider,
           cloudModel: key.cloudModel,
           onText: (preview) => {
@@ -261,13 +277,17 @@ export class VoiceInputSession {
         this.target?.ownerKey !== options.draft.ownerKey
       )
         return null;
-      if (!preferences.cleanupPrepared)
+      // A reconnect since the recording started has replaced the connection.
+      const cleanupPrepared =
+        preferences.cleanupEnvironmentId &&
+        readPreparedConnection(preferences.cleanupEnvironmentId);
+      if (!cleanupPrepared)
         return Promise.reject(
           translatableError(msg("The draft's environment is unavailable for transcript cleanup.")),
         );
       return runEnvironmentSpeech(
         postProcessEnvironmentTranscript(
-          preferences.cleanupPrepared,
+          cleanupPrepared,
           transcript,
           cleanupContext(options.draft),
           preferences.cleanup,
@@ -430,6 +450,12 @@ export class VoiceInputSession {
 
   readonly getActivity = (): VoiceInputSessionActivity => this.activity;
 
+  setConnection(prepared: PreparedConnection | null): void {
+    if (prepared === this.prepared) return;
+    this.prepared = prepared;
+    this.controller.connectionChanged();
+  }
+
   /** The recording's levels so far, mutated in place as each one arrives. */
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
 
@@ -569,7 +595,7 @@ export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boo
 
 function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
   return (
-    session.key.prepared === key.prepared &&
+    session.key.environmentId === key.environmentId &&
     session.key.grantId === key.grantId &&
     Boolean(session.key.serverModel) === Boolean(key.serverModel) &&
     session.key.cloudProvider === key.cloudProvider &&
@@ -622,6 +648,7 @@ export function cancelRawRecordingMatching(matches: (ownerKey: string) => boolea
 }
 
 export function useRetainedVoiceInputSession(input: {
+  readonly environmentId: EnvironmentId | null;
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
   readonly onDevice?: boolean | undefined;
@@ -633,6 +660,7 @@ export function useRetainedVoiceInputSession(input: {
   const recording = useSyncExternalStore(subscribeRegistry, activeRecording);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain raw capture independently of changes to the transcription destination
   useEffect(() => (recording ? retainVoiceInputSession(recording.key) : undefined), [recording]);
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   const { serverModel, cloudProvider, cloudModel } = input;
   const prepared = input.onDevice ? null : input.prepared;
   const grantId = input.onDevice || prepared ? input.grantId : null;
@@ -644,7 +672,23 @@ export function useRetainedVoiceInputSession(input: {
   }, [ready, prepared, grantId, serverModel, cloudProvider, cloudModel]);
   const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
     ready ? findSession({ prepared, grantId, serverModel, cloudProvider, cloudModel }) : null,
+=======
+  const { cloudProvider, cloudModel } = input;
+  const { prepared } = input;
+  const environmentId = input.onDevice ? null : input.environmentId;
+  const grantId = input.onDevice || environmentId ? input.grantId : null;
+  const ready = grantId !== null || rawAudio === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
+  useEffect(() => {
+    if (!ready || typeof navigator === "undefined") return;
+    return retainVoiceInputSession({ environmentId, grantId, cloudProvider, cloudModel });
+  }, [ready, environmentId, grantId, cloudProvider, cloudModel]);
+  const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
+    ready ? findSession({ environmentId, grantId, cloudProvider, cloudModel }) : null,
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a reconnect replaces the connection the shared session sends on
+  useEffect(() => destinationSession?.setConnection(prepared), [destinationSession, prepared]);
   return { session: recording ?? destinationSession, destinationSession };
 }
 

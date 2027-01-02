@@ -6,6 +6,7 @@ import {
   getEnvironmentSpeechStatus,
   getSpeechModelDownloadOutcome,
   prewarmEnvironmentSpeech,
+  retriesKeptDictation,
   selectEnvironmentSpeechModel,
   speechModelDownloadErrorDetail,
   type VoiceDraftSnapshot,
@@ -144,6 +145,8 @@ type HookInput = {
   readonly projectName?: string | null | undefined;
   readonly ownerKey: string;
   readonly disabled?: boolean | undefined;
+  /** `disabled` may only mean the connection is down, which must not end a recording. */
+  readonly disconnected?: boolean | undefined;
   /**
    * Until a destination is chosen, voice input is offered and its first gesture opens Voice
    * settings. False hides it instead, for editors whose draft would not survive the navigation.
@@ -180,9 +183,9 @@ type HookInput = {
 
 /**
  * Dictation audio leaves this device only for the environment the person chose, and the
- * recording is abandoned the moment that choice changes or its connection drops. Apple Speech
- * ("device") and `localDefaultEnvironmentId`, the environment on this same machine, keep audio
- * on the device; the latter becomes a grant only on a mic press.
+ * recording is abandoned the moment that choice changes. Apple Speech ("device") and
+ * `localDefaultEnvironmentId`, the environment on this same machine, keep audio on the device;
+ * the latter becomes a grant only on a mic press.
  */
 export function useVoiceTranscriptionDestination() {
   const gt = useGT();
@@ -317,6 +320,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }
 
   const { session, destinationSession } = useRetainedVoiceInputSession({
+    environmentId: destination.environmentId,
     prepared,
     grantId,
     onDevice,
@@ -337,12 +341,21 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.ownerKey,
     selectLevel,
   );
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
   const ownsState = owns ? snapshot.state : IDLE_VOICE_STATE;
   const retryingDictation =
     ownsState.phase === "error" &&
     ownsState.retainsRecording === true &&
     !snapshot.target?.attachRecording;
   const rawAudio = voiceInputBlocksSubmission(ownsState)
+=======
+  const state = owns ? snapshot.state : IDLE_VOICE_STATE;
+  const retryingDictation = retriesKeptDictation(
+    { state: snapshot.state, ownerKey: snapshot.target?.ownerKey ?? null },
+    input.ownerKey,
+  );
+  const rawAudio = voiceInputBlocksSubmission(state)
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     ? Boolean(snapshot.target?.attachRecording)
     : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
   const state =
@@ -395,8 +408,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       mountedRef.current = false;
       startRequestRef.current += 1;
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new destination runs the cleanup, which drops setup requests for the old one
-  }, [destinationSession]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new destination or connection runs the cleanup, which drops setup requests for the old one
+  }, [destinationSession, prepared]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
   useEffect(() => () => session?.ownerChanged(latestRef.current.input.ownerKey), [session]);
   const ownerWindow = useOwnerWindow();
@@ -454,16 +467,22 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     };
   }, [prepared, setup.downloading, setup.inline, setup.open, setupModelId]);
 
+  const ended = input.disabled && !input.disconnected;
   const previousOwnerRef = useRef(input.ownerKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
   useEffect(() => {
     const previous = previousOwnerRef.current;
-    if (previous === input.ownerKey && !input.disabled) return;
+    if (previous === input.ownerKey && !ended) return;
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
     else if (session?.ownerKey === input.ownerKey) session.abandon();
   }, [input.ownerKey, input.disabled, session]);
+=======
+    else if (session?.ownerKey === input.ownerKey) session.cancel();
+  }, [input.ownerKey, ended, session]);
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
     if (latestRef.current.input.disabled || state.phase === "preparing") return;
@@ -536,8 +555,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         ? async (wav, addition, signal) => {
             const current = latestRef.current.input;
             if (live()) {
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
               if (!current.disabled && current.attachAudio)
                 return current.attachAudio(wav, addition, signal);
+=======
+              if ((!current.disabled || current.disconnected) && current.attachAudio)
+                return current.attachAudio(wav, addition);
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             } else if (persistent?.attachStoredAudio && persistent.readStoredText() !== null) {
               return persistent.attachStoredAudio(wav, addition, signal);
             }
@@ -565,7 +589,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           persistent?.commitStoredText(text);
           return;
         }
-        if (latestRef.current.input.disabled) return;
+        if (latestRef.current.input.disabled && !latestRef.current.input.disconnected) return;
         latestRef.current.input.commitDraft(text, selection);
       },
       readContext: () => (live() ? readContext() : startContext),
@@ -708,6 +732,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const start = useStableCallback(async () => {
     if (session && voiceInputBlocksSubmission(session.state)) return;
+    if (retryingDictation) {
+      // Model setup, or choosing another place to transcribe, would discard the recording.
+      if (!input.disabled) await session?.start(createTarget());
+      return;
+    }
     if (!rawAudio && destination.disconnectedLabel !== undefined) {
       // Never another machine: that would send audio somewhere the person did not choose.
       // Shown even while disabled: a thread on that same machine disables its composer.
@@ -876,7 +905,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available:
-      (rawAudio || destinationReady) &&
+      (rawAudio || destinationReady || voiceInputBlocksSubmission(state)) &&
       !busyElsewhere &&
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
@@ -885,7 +914,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,
     /** A press only explains that the chosen machine is not connected; it never records. */
-    ...(!rawAudio && destination.disconnectedLabel !== undefined
+    ...(!rawAudio && !retryingDictation && destination.disconnectedLabel !== undefined
       ? { destinationDisconnected: true }
       : {}),
     setup: {

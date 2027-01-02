@@ -1961,6 +1961,11 @@ describe("subagent worktree ownership", () => {
   it.effect.each([
     "child",
     "grandchild",
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
+=======
+    "other-project",
+    "immediate",
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     "active-parent",
     "running-child",
     "pinned-child",
@@ -1972,7 +1977,19 @@ describe("subagent worktree ownership", () => {
         worktreeSettledAfterDays: 8,
       });
       const root = shell({
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
         settledAt: scenario === "active-parent" ? null : at(-20 * DAY_MS),
+=======
+        ...(scenario === "other-project" ? { projectId: ProjectId.make("project-2") } : {}),
+        settledAt:
+          scenario === "active-parent"
+            ? null
+            : scenario === "recent-settle" || scenario === "settle-grace"
+              ? at(-30_000)
+              : scenario === "immediate"
+                ? at(-120_000)
+                : at(-20 * DAY_MS),
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         settledOverride: scenario === "active-parent" ? null : "settled",
         updatedAt: at(-10 * DAY_MS),
       });
@@ -1999,7 +2016,11 @@ describe("subagent worktree ownership", () => {
       });
       fixture.setThreads([child, middle, root]);
       const report = yield* fixture.service.runNow;
+<<<<<<< 24ccfda168be1ea79f64ba76086092e855b00c34
       const removed = scenario === "child" || scenario === "grandchild";
+=======
+      const removed = ["child", "grandchild", "other-project", "immediate"].includes(scenario);
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(!removed);
       expect(report.entries[0]).toMatchObject({
         threadId: child.id,
