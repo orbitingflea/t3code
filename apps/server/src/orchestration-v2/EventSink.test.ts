@@ -3397,4 +3397,111 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
         assert.equal(afterStartSpeech?.runId, run2Id);
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
+
+  it.effect(
+    "preserves an in-batch reply completion when requeuing its parent in the same write",
+    () =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:requeue-reply-same-batch");
+        const run1Id = RunId.make("run:requeue-reply-same-batch:1");
+        const run2Id = RunId.make("run:requeue-reply-same-batch:2");
+        const node1Id = NodeId.make("node:requeue-reply-same-batch:1");
+        const node2Id = NodeId.make("node:requeue-reply-same-batch:2");
+        const messageItemId = TurnItemId.make("item:requeue-reply-same-batch:user");
+        const replyItemId = TurnItemId.make("item:requeue-reply-same-batch:reply");
+        const messageId = MessageId.make("msg:requeue-reply-same-batch:user");
+        const replyMessageId = MessageId.make("msg:requeue-reply-same-batch:reply");
+
+        const initialUserMessage = makeTurnItem(threadId, messageItemId, now, {
+          type: "user_message",
+          runId: run1Id,
+          nodeId: node1Id,
+          status: "pending",
+          providerTurnId: null,
+          createdBy: "user",
+          creationSource: "web",
+          messageId,
+          inputIntent: "steer",
+          text: "Wait, check this too",
+          attachments: [],
+        });
+
+        yield* sink.write({
+          events: [
+            threadCreatedEvent("ev:rrsb:thread", makeThread(threadId, now)),
+            runEvent(
+              "ev:rrsb:run1",
+              "run.created",
+              makeRun(threadId, run1Id, now, { status: "running", ordinal: 1 }),
+            ),
+            turnItemUpdatedEvent("ev:rrsb:user", initialUserMessage),
+            turnItemUpdatedEvent(
+              "ev:rrsb:reply-running",
+              makeTurnItem(threadId, replyItemId, DateTime.add(now, { seconds: 1 }), {
+                type: "assistant_message",
+                runId: run1Id,
+                nodeId: node1Id,
+                parentItemId: messageItemId,
+                status: "running",
+                messageId: replyMessageId,
+                text: "Partial answer",
+                streaming: true,
+              }),
+            ),
+          ],
+        });
+
+        const beforeMsg = yield* projections.getTurnItem({ threadId, itemId: messageItemId });
+        const beforeReply = yield* projections.getTurnItem({ threadId, itemId: replyItemId });
+        assert.isNotNull(beforeMsg);
+        assert.isNotNull(beforeReply);
+
+        const completedAt = DateTime.add(now, { seconds: 2 });
+        yield* sink.write({
+          events: [
+            runEvent(
+              "ev:rrsb:run2",
+              "run.created",
+              makeRun(threadId, run2Id, completedAt, { status: "queued", ordinal: 2 }),
+            ),
+            turnItemUpdatedEvent(
+              "ev:rrsb:reply-complete",
+              makeTurnItem(threadId, replyItemId, completedAt, {
+                type: "assistant_message",
+                runId: run1Id,
+                nodeId: node1Id,
+                parentItemId: messageItemId,
+                ordinal: beforeReply!.ordinal,
+                status: "completed",
+                completedAt,
+                messageId: replyMessageId,
+                text: "Final answer output",
+                streaming: false,
+              }),
+            ),
+            turnItemUpdatedEvent("ev:rrsb:requeue", {
+              ...initialUserMessage,
+              runId: run2Id,
+              nodeId: node2Id,
+              ordinal: beforeMsg!.ordinal,
+              updatedAt: completedAt,
+            }),
+          ],
+        });
+
+        const afterReply = yield* projections.getTurnItem({ threadId, itemId: replyItemId });
+        assert.equal(afterReply?.type, "assistant_message");
+        if (afterReply?.type === "assistant_message") {
+          assert.equal(afterReply.status, "completed");
+          assert.equal(afterReply.text, "Final answer output");
+          assert.equal(afterReply.streaming, false);
+          assert.equal(afterReply.runId, run2Id);
+          assert.equal(afterReply.nodeId, node2Id);
+          assert.equal(afterReply.ordinal, beforeReply!.ordinal);
+        }
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
 });
