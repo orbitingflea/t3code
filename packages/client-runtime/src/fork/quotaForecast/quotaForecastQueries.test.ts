@@ -1013,6 +1013,20 @@ describe("quotaForecastQueries", () => {
         } finally {
           registry.dispose();
         }
+
+        const offline = yield* makeHarness(() => Effect.die("unexpected RPC"), records, "offline");
+        const offlineRegistry = AtomRegistry.make();
+        try {
+          const restoredWithCoverage = yield* awaitAtomResult(
+            offlineRegistry,
+            offline.queries.historyAtom(withHub, ENV_ID, QUERY_INPUT),
+          );
+          expect(restoredWithCoverage.sources.map((source) => source.sourceId)).toContain(
+            "pool-separate",
+          );
+        } finally {
+          offlineRegistry.dispose();
+        }
       }),
   );
 });

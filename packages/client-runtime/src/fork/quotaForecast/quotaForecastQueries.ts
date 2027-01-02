@@ -23,7 +23,9 @@ import { errorDisplayMessage } from "../../errors/translatable.ts";
 import { request } from "../../rpc/client.ts";
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
 import { persistQuery, type QueryPersistence } from "../../state/queryPersistence.ts";
-import { createEnvironmentQueryAtomFamily } from "../../state/runtime.ts";
+import { createEnvironmentQueryAtomFamily, queryPersistenceKey } from "../../state/runtime.ts";
+
+const HISTORY_QUERY_LABEL = "environment-data:quota-forecast:history";
 
 const HISTORY_STALE_TIME_MS = 60_000;
 const BUDGETS_STALE_TIME_MS = 5 * 60_000;
@@ -77,6 +79,59 @@ function persistRecent<A extends { readonly now: number }, I, Input = unknown>(
     }),
     save: (environmentId, key, value) =>
       isComplete(value) ? base.save(environmentId, key, value) : Effect.void,
+  };
+}
+
+interface HistoryQueryAtomInput extends QuotaForecastHistoryQueryKey {
+  readonly poolSources: ReadonlyArray<string>;
+  readonly skipSourceIds?: ReadonlyArray<UsageLimitSourceSnapshot["id"]>;
+}
+
+function historyPersistenceKey(key: string, input: HistoryQueryAtomInput | undefined): string {
+  return input?.skipSourceIds?.length
+    ? queryPersistenceKey(HISTORY_QUERY_LABEL, {
+        lookbackSeconds: input.lookbackSeconds,
+        stepSeconds: input.stepSeconds,
+        poolSources: input.poolSources,
+      })
+    : key;
+}
+
+function persistHistory(): QueryPersistence<GetQuotaForecastHistoryResult, HistoryQueryAtomInput> {
+  const base = persistQuery(GetQuotaForecastHistoryResult);
+  const maxAgeFor = (input: HistoryQueryAtomInput | undefined) =>
+    input === undefined
+      ? PERSIST_MAX_AGE_SECONDS
+      : Math.min(PERSIST_MAX_AGE_SECONDS, Math.floor(input.lookbackSeconds / 2));
+  return {
+    load: Effect.fn("quotaForecastPersistence.load")(function* (environmentId, key, input) {
+      const stored = yield* base.load(environmentId, historyPersistenceKey(key, input));
+      const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
+      const maxAgeSeconds = maxAgeFor(input);
+      return Option.filter(stored, (value) => Math.abs(nowSeconds - value.now) <= maxAgeSeconds);
+    }),
+    save: Effect.fn("quotaForecastPersistence.save")(function* (environmentId, key, value, input) {
+      if (!value.sources.every((source) => source.error === undefined)) return;
+      const storageKey = historyPersistenceKey(key, input);
+      if (!input?.skipSourceIds?.length) {
+        yield* base.save(environmentId, storageKey, value);
+        return;
+      }
+      const skipped = new Set<string>(input.skipSourceIds);
+      const maxAgeSeconds = maxAgeFor(input);
+      const existing = yield* base.load(environmentId, storageKey);
+      const preserved = Option.match(existing, {
+        onNone: () => [],
+        onSome: (previous) =>
+          Math.abs(value.now - previous.now) <= maxAgeSeconds
+            ? previous.sources.filter((source) => skipped.has(source.sourceId))
+            : [],
+      });
+      yield* base.save(environmentId, storageKey, {
+        ...value,
+        sources: [...value.sources, ...preserved],
+      });
+    }),
   };
 }
 
@@ -158,34 +213,16 @@ export function createQuotaForecastQueries<R, ER>(
   const forcedGlobalResetsEnvs = new Set<EnvironmentId>();
   const trackedHistoryInputs = new Map<string, QuotaForecastHistoryQueryKey>();
 
-  const historyForceKey = (
-    environmentId: EnvironmentId,
-    input: QuotaForecastHistoryQueryKey & {
-      readonly poolSources: ReadonlyArray<string>;
-      readonly skipSourceIds?: ReadonlyArray<UsageLimitSourceSnapshot["id"]>;
-    },
-  ) =>
+  const historyForceKey = (environmentId: EnvironmentId, input: HistoryQueryAtomInput) =>
     `${environmentId}\0${input.lookbackSeconds}\0${input.stepSeconds}\0${(input.skipSourceIds ?? []).join("\u001f")}\0${input.poolSources.join("\u001f")}`;
 
   const historyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
-    label: "environment-data:quota-forecast:history",
-    persistence: persistRecent(
-      GetQuotaForecastHistoryResult,
-      (value) => value.sources.every((source) => source.error === undefined),
-      (input: QuotaForecastHistoryQueryKey | undefined) =>
-        input === undefined
-          ? PERSIST_MAX_AGE_SECONDS
-          : Math.min(PERSIST_MAX_AGE_SECONDS, Math.floor(input.lookbackSeconds / 2)),
-    ),
+    label: HISTORY_QUERY_LABEL,
+    persistence: persistHistory(),
     staleTimeMs: HISTORY_STALE_TIME_MS,
     idleTtlMs: IDLE_TTL_MS,
     refreshIntervalMs: REFRESH_INTERVAL_MS,
-    execute: Effect.fn("quotaForecastHistory.execute")(function* (
-      input: QuotaForecastHistoryQueryKey & {
-        readonly poolSources: ReadonlyArray<string>;
-        readonly skipSourceIds?: ReadonlyArray<UsageLimitSourceSnapshot["id"]>;
-      },
-    ) {
+    execute: Effect.fn("quotaForecastHistory.execute")(function* (input: HistoryQueryAtomInput) {
       const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const force = forcedHistoryRefreshKeys.delete(historyForceKey(target.environmentId, input));
       const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
@@ -204,17 +241,16 @@ export function createQuotaForecastQueries<R, ER>(
     presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
     environmentId: EnvironmentId,
     input: QuotaForecastHistoryQueryKey,
-  ) => {
+  ): HistoryQueryAtomInput => {
     const isSelected = limitSourceFilter(presentations);
     const skipSourceIds = (presentations.get(environmentId)?.serverConfig?.usageLimitSources ?? [])
       .filter((source) => source.kind === "pool" && !isSelected(source))
       .map((source) => source.id)
       .sort();
-    const skipped = new Set<string>(skipSourceIds);
     const poolSources = Object.entries(
       presentations.get(environmentId)?.serverConfig?.settings?.usageLimitSources ?? {},
     )
-      .filter(([id, s]) => s.enabled && s.kind === "pool" && !skipped.has(id))
+      .filter(([, s]) => s.enabled && s.kind === "pool")
       .map(([id, s]) => JSON.stringify([id, s.url]))
       .sort();
     return {

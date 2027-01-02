@@ -1247,6 +1247,15 @@ describe("quotaPoolApi", () => {
         yield* Effect.gen(function* () {
           const forecast = yield* QuotaForecastService.QuotaForecastService;
 
+          yield* forecast.getHistory({
+            since: NOW_S - 689,
+            until: NOW_S - 60,
+            stepSeconds: 60,
+          });
+          expect(coveredCalls).toBe(1);
+          expect(separateCalls).toBe(1);
+          expect(separateSpans).toEqual([629]);
+
           const initial = yield* forecast.getHistory({
             since: NOW_S - 689,
             until: NOW_S - 60,
@@ -1256,14 +1265,13 @@ describe("quotaPoolApi", () => {
           expect(initial.sources).toHaveLength(1);
           expect(initial.sources[0]?.sourceId).toBe(separateId);
           expect(initial.sources[0]?.retentionDays).toBe(1);
-          expect(coveredCalls).toBe(0);
+          expect(coveredCalls).toBe(1);
           expect(separateCalls).toBe(1);
-          expect(separateSpans).toEqual([629]);
 
           yield* TestClock.adjust("2 minutes");
           yield* Effect.yieldNow;
           yield* Effect.yieldNow;
-          expect(coveredCalls).toBe(0);
+          expect(coveredCalls).toBe(1);
           expect(separateCalls).toBe(2);
           expect(separateSpans).toEqual([629, 629]);
 

@@ -205,22 +205,22 @@ export const make = Effect.gen(function* () {
     PubSub.shutdown,
   );
 
-  const sourceEndpoint = (config: UsageLimitSourceConfig): string | undefined => {
+  const sourceIdentity = (config: UsageLimitSourceConfig) => {
     const url = URL.parse(config.url);
     if (config.kind === "cliproxy") {
       return url && /^https?:$/.test(url.protocol)
-        ? `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`
-        : undefined;
+        ? {
+            origin: url.origin,
+            endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
+          }
+        : {};
     }
-    if (config.kind === "pool") {
-      const endpoint = api.endpoint(config);
-      return "endpoint" in endpoint && typeof endpoint.endpoint === "string"
-        ? endpoint.endpoint
-        : undefined;
-    }
+    if (config.kind === "pool") return api.endpoint(config);
+    // A token or query can scope the dataset, and neither may reach clients, so only an
+    // anonymous bare URL names a source that environments share. Its path is kept as is.
     return url && /^https?:$/.test(url.protocol) && !url.search && config.managementKey === ""
-      ? `${url.origin}${url.pathname}`
-      : undefined;
+      ? { endpoint: `${url.origin}${url.pathname}` }
+      : {};
   };
 
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
@@ -233,22 +233,7 @@ export const make = Effect.gen(function* () {
       id,
       kind: config.kind,
       label: sourceLabel(id, config),
-      ...(config.kind === "cliproxy" && url && /^https?:$/.test(url.protocol)
-        ? {
-            origin: url.origin,
-            endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
-          }
-        : {}),
-      ...api.endpoint(config),
-      // A token or query can scope the dataset, and neither may reach clients, so only an
-      // anonymous bare URL names a source that environments share. Its path is kept as is.
-      ...(config.kind === "http" &&
-      url &&
-      /^https?:$/.test(url.protocol) &&
-      !url.search &&
-      config.managementKey === ""
-        ? { endpoint: `${url.origin}${url.pathname}` }
-        : {}),
+      ...sourceIdentity(config),
       checkedAt,
     } as const;
     const managementKey = yield* readManagementKey(config);
@@ -323,11 +308,16 @@ export const make = Effect.gen(function* () {
         ([id, config]) => {
           const sourceId = id as UsageLimitSourceId;
           if (skipSourceIds?.has(sourceId)) {
+            const identity = sourceIdentity(config);
+            const expectedEndpoint =
+              "endpoint" in identity && typeof identity.endpoint === "string"
+                ? identity.endpoint
+                : undefined;
             const unchanged = previous.find(
               (source) =>
                 source.id === sourceId &&
                 source.kind === config.kind &&
-                source.endpoint === sourceEndpoint(config),
+                source.endpoint === expectedEndpoint,
             );
             if (unchanged !== undefined) return Effect.succeed(unchanged);
           }
