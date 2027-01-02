@@ -1151,9 +1151,18 @@ function lastResponseBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>
       return false;
     }
     // A notification delivered during a run doesn't start a new response; a wake for a new run does.
-    if (entry.kind !== "work" || entry.entry.runId == null) return true;
+    if (entry.kind !== "work") return true;
+    const runId = entry.entry.runId ?? null;
+    if (runId === null) {
+      if (!isCommandCompletion(entry.entry.structuredPayload)) return true;
+      const previous = timelineEntries[index - 1];
+      return !previous || responseBoundaryRunId(previous) !== null;
+    }
     for (let prior = index - 1; prior >= 0; prior -= 1) {
-      if (timelineEntryOwnRunId(timelineEntries[prior]!) === entry.entry.runId) return false;
+      const priorEntry = timelineEntries[prior]!;
+      const priorRunId = responseBoundaryRunId(priorEntry);
+      if (priorRunId !== null) return priorRunId !== runId;
+      if (timelineEntryStartsResponse(priorEntry)) return true;
     }
     return true;
   });

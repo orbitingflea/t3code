@@ -2314,6 +2314,343 @@ describe("v2 run and attempt history", () => {
       "final",
     ]);
   });
+
+  it("carries the run's active-agent count on the continuation Zen fold when the first segment does not fold", () => {
+    const runId = RunId.make("turn-1");
+    const threadId = ThreadId.make("thread-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const common = {
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+    };
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...common,
+        id: TurnItemId.make("user-item"),
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("user"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Start",
+        attachments: [],
+        inputIntent: "turn_start",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(0)),
+        completedAt: DateTime.makeUnsafe(at(0)),
+        updatedAt: DateTime.makeUnsafe(at(0)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("pre-steer-item"),
+        ordinal: 2,
+        type: "assistant_message",
+        messageId: MessageId.make("pre-steer-answer"),
+        text: "Here is a complete explanation of the initial plan and how the existing timeline fold segments behave before you send a follow-up steer.",
+        streaming: false,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(2)),
+        completedAt: DateTime.makeUnsafe(at(3)),
+        updatedAt: DateTime.makeUnsafe(at(3)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("steer-item"),
+        ordinal: 3,
+        type: "user_message",
+        messageId: MessageId.make("steer"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Fan out four workers",
+        attachments: [],
+        inputIntent: "steer",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(5)),
+        completedAt: DateTime.makeUnsafe(at(5)),
+        updatedAt: DateTime.makeUnsafe(at(5)),
+      },
+      ...[1, 2, 3, 4].map((n): OrchestrationV2TurnItem => ({
+        ...common,
+        id: TurnItemId.make(`subagent-${n}`),
+        ordinal: 3 + n,
+        type: "subagent",
+        origin: "app_owned",
+        subagentId: NodeId.make(`child-${n}`),
+        prompt: `Worker ${n}`,
+        childThreadId: null,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        result: null,
+        status: "running",
+        startedAt: DateTime.makeUnsafe(at(6)),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(at(6)),
+      })),
+      {
+        ...common,
+        id: TurnItemId.make("final-item"),
+        ordinal: 8,
+        type: "assistant_message",
+        messageId: MessageId.make("final"),
+        text: "Launched all four workers.",
+        streaming: false,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(9)),
+        completedAt: DateTime.makeUnsafe(at(10)),
+        updatedAt: DateTime.makeUnsafe(at(10)),
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      expandedRunIds: new Set(),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    const continuationFold = rows.find(
+      (row) => row.kind === "turn-fold" && row.id === `turn-fold:${runId}:steer:steer`,
+    );
+    expect(rows.some((row) => row.id === `turn-fold:${runId}`)).toBe(false);
+    expect(continuationFold?.kind === "turn-fold" ? continuationFold.agents : undefined).toEqual({
+      running: 4,
+    });
+  });
+
+  it("starts a new Zen response on a wake notification even when a resumed subagent card earlier in the timeline carries the wake run ID", () => {
+    const initialRunId = RunId.make("turn-1");
+    const wakeRunId = RunId.make("wake-2");
+    const threadId = ThreadId.make("thread-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const common = {
+      threadId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+    };
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...common,
+        id: TurnItemId.make("user-1-item"),
+        runId: initialRunId,
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("user-1"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Start work",
+        attachments: [],
+        inputIntent: "turn_start",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(0)),
+        completedAt: DateTime.makeUnsafe(at(0)),
+        updatedAt: DateTime.makeUnsafe(at(0)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("resumed-subagent"),
+        runId: wakeRunId,
+        ordinal: 2,
+        type: "subagent",
+        origin: "app_owned",
+        subagentId: NodeId.make("child-1"),
+        prompt: "Background worker",
+        childThreadId: null,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        result: null,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(2)),
+        completedAt: DateTime.makeUnsafe(at(12)),
+        updatedAt: DateTime.makeUnsafe(at(12)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("work-1"),
+        runId: initialRunId,
+        ordinal: 3,
+        type: "command_execution",
+        input: "git status",
+        output: "clean",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(3)),
+        completedAt: DateTime.makeUnsafe(at(4)),
+        updatedAt: DateTime.makeUnsafe(at(4)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("answer-1-item"),
+        runId: initialRunId,
+        ordinal: 4,
+        type: "assistant_message",
+        messageId: MessageId.make("answer-1"),
+        text: "Initial work is done while waiting on the worker.",
+        streaming: false,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(5)),
+        completedAt: DateTime.makeUnsafe(at(6)),
+        updatedAt: DateTime.makeUnsafe(at(6)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("wake-notice"),
+        runId: wakeRunId,
+        ordinal: 5,
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("child-1")] },
+        outcome: "completed",
+        summary: "Worker finished",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(12)),
+        completedAt: DateTime.makeUnsafe(at(12)),
+        updatedAt: DateTime.makeUnsafe(at(12)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("work-2"),
+        runId: wakeRunId,
+        ordinal: 6,
+        type: "command_execution",
+        input: "git diff",
+        output: "",
+        status: "running",
+        startedAt: DateTime.makeUnsafe(at(14)),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(at(14)),
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+    expect(liveAnswerPreview(timelineEntries.slice(0, 5))).toBeNull();
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: true,
+      latestRun: { runId: wakeRunId, status: "running", startedAt: at(12), completedAt: null },
+      expandedWorkGroupIds: new Set(["work-group:work-2"]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(rows.map((row) => row.id)).toContain("answer-1");
+    expect(rows.map((row) => row.id)).toContain(`turn-fold:${initialRunId}`);
+    const liveRow = rows.find((row) => row.id === "live-activity-row");
+    expect(liveRow?.kind === "thinking" ? liveRow.groupId : undefined).toBe("work-group:work-2");
+    const detailsRow = rows.find(
+      (row) => row.kind === "work" && row.id === "work-group:work-2:details",
+    );
+    expect(
+      detailsRow?.kind === "work" ? detailsRow.groupedEntries.map((entry) => entry.id) : [],
+    ).toEqual(["work-2"]);
+  });
+
+  it("keeps runless native-subagent tools in Zen live preview and group across a null-runId command completion", () => {
+    const threadId = ThreadId.make("thread-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const common = {
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+    };
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...common,
+        id: TurnItemId.make("user-runless-item"),
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("user-runless"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Run check",
+        attachments: [],
+        inputIntent: "turn_start",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(0)),
+        completedAt: DateTime.makeUnsafe(at(0)),
+        updatedAt: DateTime.makeUnsafe(at(0)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("runless-cmd"),
+        ordinal: 2,
+        type: "command_execution",
+        input: "git status",
+        output: "",
+        status: "running",
+        startedAt: DateTime.makeUnsafe(at(2)),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(at(2)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("runless-cmd-done"),
+        ordinal: 3,
+        type: "notification",
+        source: { kind: "command" },
+        outcome: "completed",
+        summary: "Background command completed",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(4)),
+        completedAt: DateTime.makeUnsafe(at(4)),
+        updatedAt: DateTime.makeUnsafe(at(4)),
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+    expect(liveAnswerPreview(timelineEntries)).toBe("Running git");
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: true,
+      runlessWorkActive: true,
+      expandedWorkGroupIds: new Set(["work-group:runless-cmd"]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    const liveRow = rows.find((row) => row.id === "live-activity-row");
+    expect(liveRow?.kind === "thinking" ? liveRow.groupId : undefined).toBe(
+      "work-group:runless-cmd",
+    );
+  });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
     const runId = "run-steered" as never;
     const supersededAttemptId = "attempt-1" as never;
