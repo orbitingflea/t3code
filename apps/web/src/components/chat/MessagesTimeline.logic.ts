@@ -1150,10 +1150,21 @@ function lastResponseBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>
     ) {
       return false;
     }
-    // A report delivered during a turn doesn't start a new response. A wake after the answer does.
-    if (entry.kind !== "work" || !isCommandCompletion(entry.entry.structuredPayload)) return true;
-    const previous = timelineEntries[index - 1];
-    return !previous || responseBoundaryRunId(previous) !== entry.entry.runId;
+    // A notification delivered during a run doesn't start a new response; a wake for a new run does.
+    if (entry.kind !== "work") return true;
+    const runId = entry.entry.runId ?? null;
+    if (runId === null) {
+      if (!isCommandCompletion(entry.entry.structuredPayload)) return true;
+      const previous = timelineEntries[index - 1];
+      return !previous || responseBoundaryRunId(previous) !== null;
+    }
+    for (let prior = index - 1; prior >= 0; prior -= 1) {
+      const priorEntry = timelineEntries[prior]!;
+      const priorRunId = responseBoundaryRunId(priorEntry);
+      if (priorRunId !== null) return priorRunId !== runId;
+      if (timelineEntryStartsResponse(priorEntry)) return true;
+    }
+    return true;
   });
 }
 
@@ -1733,6 +1744,7 @@ function deriveTurnFolds(input: {
     // so each segment opens on its own.
     const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
+    let primaryFoldEmitted = foldFirstSegment;
     if (foldFirstSegment) {
       foldsByAnchorEntryId.set(group.anchorEntryId, {
         runId,
@@ -1747,29 +1759,34 @@ function deriveTurnFolds(input: {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
       const anchorEntry = entries[0];
       if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
-      const segmentMs = computeElapsedMs(
-        steer.createdAt,
-        entries
-          .filter((entry) => !lateSubagentIds.has(entry.id))
-          .map(timelineEntryEnd)
-          .reduce<string | null>(
-            maxIsoTimestamp,
-            index === group.steerSegments.length - 1 ? stoppedAt : null,
-          ) ?? steer.createdAt,
-      );
+      const isPrimaryFold = !primaryFoldEmitted;
+      const segmentMs = isPrimaryFold
+        ? null
+        : computeElapsedMs(
+            steer.createdAt,
+            entries
+              .filter((entry) => !lateSubagentIds.has(entry.id))
+              .map(timelineEntryEnd)
+              .reduce<string | null>(
+                maxIsoTimestamp,
+                index === group.steerSegments.length - 1 ? stoppedAt : null,
+              ) ?? steer.createdAt,
+          );
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,
         createdAt: steer.createdAt,
         hiddenEntryIds: segmentHiddenIds(entries),
         entryIds: new Set(entries.map((entry) => entry.id)),
-        label:
-          segmentMs !== null
+        label: isPrimaryFold
+          ? label
+          : segmentMs !== null
             ? resolve(
                 msg`Continued for ${{ duration: formatWholeSecondsDuration(segmentMs, resolve) }}`,
               )
             : resolve(msg("Continued")),
       });
+      primaryFoldEmitted = true;
     }
   }
   return foldsByAnchorEntryId;
@@ -1941,6 +1958,7 @@ function workShownAsFinalAnswerOnly(
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
     work.questionAnswer !== undefined ||
+    work.itemType === "system_notice" ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
     work.tone === "error" ||
@@ -3229,16 +3247,21 @@ export function deriveMessagesTimelineRows(
             );
       const zenActiveWorkEntries =
         foldAllWork && waitingOn === 0
-          ? input.timelineEntries
-              .slice(lastResponseBoundaryIndex(input.timelineEntries) + 1)
-              .filter(
-                (entry): entry is Extract<TimelineEntry, { kind: "work" }> =>
+          ? (() => {
+              const entries = settleSupersededReasoning(
+                withoutSupersededBlankReplies(input.timelineEntries),
+              );
+              const answeringFrom = lastResponseBoundaryIndex(entries) + 1;
+              return entries.filter(
+                (entry, index): entry is Extract<TimelineEntry, { kind: "work" }> =>
+                  (index >= answeringFrom ||
+                    (unsettledRunId !== null && timelineEntryRunId(entry) === unsettledRunId)) &&
                   entry.kind === "work" &&
                   !workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds) &&
-                  entry.entry.itemType !== "system_notice" &&
                   entry.entry.itemType !== "todo_list" &&
                   workEntryIsVisibleInGroup(entry.entry, true),
-              )
+              );
+            })()
           : [];
       const zenWorkAnchor = zenActiveWorkEntries[0];
       if (zenWorkAnchor) {

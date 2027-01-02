@@ -1777,38 +1777,42 @@ describe("v2 run and attempt history", () => {
     expect(liveAnswerPreview([user, step, passed])).toBe("step");
     expect(liveAnswerPreview([user, passed])).toBe("Ran command");
     expect(liveAnswerPreview([user, step, runningCmd, spoken])).toBe("Running git");
-    const queuedPending: TimelineEntry = {
-      id: "queued",
-      kind: "message",
-      createdAt: at(12),
-      message: {
-        id: MessageId.make("queued"),
-        role: "user",
-        text: "queued",
+    const queuedPendingItem: OrchestrationV2ProjectedTurnItem = {
+      position: 12,
+      visibility: "local",
+      sourceThreadId: ThreadId.make("thread-1"),
+      sourceItemId: TurnItemId.make("queued"),
+      item: {
+        id: TurnItemId.make("queued"),
+        threadId: ThreadId.make("thread-1"),
         runId: null,
-        createdAt: at(12),
-        updatedAt: at(12),
-        streaming: false,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 12,
+        type: "user_message",
+        messageId: MessageId.make("queued"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "queued",
+        attachments: [],
         inputIntent: "queued_turn",
+        shownWhileQueued: true,
+        status: "pending",
+        title: null,
+        startedAt: DateTime.makeUnsafe(at(12)),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(at(12)),
       },
-      projectedItem: {
-        item: {
-          id: TurnItemId.make("queued"),
-          threadId: ThreadId.make("thread-1"),
-          runId: null,
-          ordinal: 12,
-          type: "user_message",
-          messageId: MessageId.make("queued"),
-          text: "queued",
-          inputIntent: "queued_turn",
-          status: "pending",
-          createdAt: DateTime.makeUnsafe(at(12)),
-          updatedAt: DateTime.makeUnsafe(at(12)),
-          completedAt: null,
-        },
-      } as never,
     };
-    expect(liveAnswerPreview([user, runningCmd, queuedPending])).toBe("Running git");
+    const [queuedPending] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [queuedPendingItem],
+      optimisticMessages: [],
+    });
+    expect(queuedPending).toBeDefined();
+    expect(liveAnswerPreview([user, runningCmd, queuedPending!])).toBe("Running git");
     expect(
       deriveMessagesTimelineRows({
         timelineEntries: turn,
@@ -1880,6 +1884,787 @@ describe("v2 run and attempt history", () => {
       "working-indicator-row",
       "live-activity-row",
     ]);
+  });
+
+  it("settles superseded reasoning entries inside an expanded Zen live work group", () => {
+    const runId = RunId.make("turn-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const user: TimelineEntry = {
+      id: "user",
+      kind: "message",
+      createdAt: at(0),
+      message: {
+        id: MessageId.make("user"),
+        role: "user",
+        text: "user",
+        runId,
+        createdAt: at(0),
+        updatedAt: at(0),
+        streaming: false,
+      },
+    };
+    const reasoningInProgress: TimelineEntry = {
+      id: "reasoning-1",
+      kind: "work",
+      createdAt: at(2),
+      entry: {
+        id: "reasoning-1",
+        createdAt: at(2),
+        runId,
+        label: "Thinking",
+        detail: "Checking repository state",
+        tone: "thinking",
+        itemType: "reasoning",
+        toolLifecycleStatus: "inProgress",
+      },
+    };
+    const runningCmd: TimelineEntry = {
+      id: "running-cmd",
+      kind: "work",
+      createdAt: at(4),
+      entry: {
+        id: "running-cmd",
+        createdAt: at(4),
+        runId,
+        label: "Command",
+        command: "git status",
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: "inProgress",
+      },
+    };
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [user, reasoningInProgress, runningCmd],
+      isWorking: true,
+      latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+      expandedWorkGroupIds: new Set(["work-group:reasoning-1"]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    const detailsRow = rows.find(
+      (row) => row.kind === "work" && row.id === "work-group:reasoning-1:details",
+    );
+    expect(detailsRow?.kind).toBe("work");
+    if (detailsRow?.kind === "work") {
+      expect(
+        detailsRow.groupedEntries.map((entry) => ({
+          id: entry.id,
+          status: entry.toolLifecycleStatus,
+        })),
+      ).toEqual([
+        { id: "reasoning-1", status: "completed" },
+        { id: "running-cmd", status: "inProgress" },
+      ]);
+    }
+  });
+
+  it("keeps system notices visible during active turns in Zen mode", () => {
+    const runId = RunId.make("turn-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const user: TimelineEntry = {
+      id: "user",
+      kind: "message",
+      createdAt: at(0),
+      message: {
+        id: MessageId.make("user"),
+        role: "user",
+        text: "user",
+        runId,
+        createdAt: at(0),
+        updatedAt: at(0),
+        streaming: false,
+      },
+    };
+    const runningCmd: TimelineEntry = {
+      id: "running-cmd",
+      kind: "work",
+      createdAt: at(2),
+      entry: {
+        id: "running-cmd",
+        createdAt: at(2),
+        runId,
+        label: "Command",
+        command: "git status",
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: "inProgress",
+      },
+    };
+    const safetyNotice: TimelineEntry = {
+      id: "safety-notice",
+      kind: "work",
+      createdAt: at(4),
+      entry: {
+        id: "safety-notice",
+        createdAt: at(4),
+        runId,
+        label: "Safety mode enabled",
+        tone: "info",
+        itemType: "system_notice",
+        sourceActivityKind: "runtime.warning",
+      },
+    };
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [user, runningCmd, safetyNotice],
+      isWorking: true,
+      latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+      expandedWorkGroupIds: new Set(["work-group:running-cmd"]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(rows.map((row) => row.id)).toEqual([
+      "user",
+      "working-indicator-row",
+      "safety-notice",
+      "live-activity-row",
+      "work-group:running-cmd:details",
+    ]);
+    const detailsRow = rows.find(
+      (row) => row.kind === "work" && row.id === "work-group:running-cmd:details",
+    );
+    expect(
+      detailsRow?.kind === "work" ? detailsRow.groupedEntries.map((entry) => entry.id) : [],
+    ).toEqual(["running-cmd"]);
+  });
+
+  it("keeps earlier active-run work in the Zen live work group after a delivered subagent notification", () => {
+    const runId = RunId.make("turn-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const user: TimelineEntry = {
+      id: "user",
+      kind: "message",
+      createdAt: at(0),
+      message: {
+        id: MessageId.make("user"),
+        role: "user",
+        text: "user",
+        runId,
+        createdAt: at(0),
+        updatedAt: at(0),
+        streaming: false,
+      },
+    };
+    const runningCmd: TimelineEntry = {
+      id: "running-cmd",
+      kind: "work",
+      createdAt: at(2),
+      entry: {
+        id: "running-cmd",
+        createdAt: at(2),
+        runId,
+        label: "Command",
+        command: "git status",
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: "inProgress",
+      },
+    };
+    const midRunSubagentNotice: TimelineEntry = {
+      id: "subagent-notice",
+      kind: "work",
+      createdAt: at(4),
+      entry: {
+        id: "subagent-notice",
+        createdAt: at(4),
+        runId,
+        label: "Subagent finished",
+        tone: "info",
+        itemType: "notification",
+      },
+    };
+    const laterCmd: TimelineEntry = {
+      id: "later-cmd",
+      kind: "work",
+      createdAt: at(6),
+      entry: {
+        id: "later-cmd",
+        createdAt: at(6),
+        runId,
+        label: "Command",
+        command: "git diff",
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: "inProgress",
+      },
+    };
+    const running = { runId, status: "running" as const, startedAt: at(0), completedAt: null };
+    expect(liveAnswerPreview([user, runningCmd, midRunSubagentNotice])).toBe("Running git");
+    const beforeLaterCmd = deriveMessagesTimelineRows({
+      timelineEntries: [user, runningCmd, midRunSubagentNotice],
+      isWorking: true,
+      latestRun: running,
+      expandedWorkGroupIds: new Set(["work-group:running-cmd"]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    const beforeLiveRow = beforeLaterCmd.find((row) => row.id === "live-activity-row");
+    expect(beforeLiveRow?.kind === "thinking" ? beforeLiveRow.groupId : undefined).toBe(
+      "work-group:running-cmd",
+    );
+    const afterLaterCmd = deriveMessagesTimelineRows({
+      timelineEntries: [user, runningCmd, midRunSubagentNotice, laterCmd],
+      isWorking: true,
+      latestRun: running,
+      expandedWorkGroupIds: new Set(["work-group:running-cmd"]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    const afterLiveRow = afterLaterCmd.find((row) => row.id === "live-activity-row");
+    expect(afterLiveRow?.kind === "thinking" ? afterLiveRow.groupId : undefined).toBe(
+      "work-group:running-cmd",
+    );
+    const detailsRow = afterLaterCmd.find(
+      (row) => row.kind === "work" && row.id === "work-group:running-cmd:details",
+    );
+    expect(
+      detailsRow?.kind === "work" ? detailsRow.groupedEntries.map((entry) => entry.id) : [],
+    ).toEqual(["running-cmd", "later-cmd"]);
+  });
+
+  it("keeps matched delegation calls in the expanded Zen live work group when subagent cards are hidden", () => {
+    const runId = RunId.make("turn-1");
+    const threadId = ThreadId.make("thread-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const common = {
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+    };
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...common,
+        id: TurnItemId.make("user-item"),
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("user"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Investigate",
+        attachments: [],
+        inputIntent: "turn_start",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(0)),
+        completedAt: DateTime.makeUnsafe(at(0)),
+        updatedAt: DateTime.makeUnsafe(at(0)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("delegate-1"),
+        ordinal: 2,
+        type: "dynamic_tool",
+        toolName: "t3-code.delegate_task",
+        input: { task: "Inspect logs" },
+        output: { taskId: "child-1" },
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(2)),
+        completedAt: DateTime.makeUnsafe(at(3)),
+        updatedAt: DateTime.makeUnsafe(at(3)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("subagent-1"),
+        ordinal: 3,
+        type: "subagent",
+        origin: "app_owned",
+        subagentId: NodeId.make("child-1"),
+        prompt: "Inspect logs",
+        childThreadId: null,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        result: null,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(3)),
+        completedAt: DateTime.makeUnsafe(at(4)),
+        updatedAt: DateTime.makeUnsafe(at(4)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("running-cmd"),
+        ordinal: 4,
+        type: "command_execution",
+        input: "git status",
+        output: "",
+        status: "running",
+        startedAt: DateTime.makeUnsafe(at(5)),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(at(5)),
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: true,
+      latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
+      expandedWorkGroupIds: new Set(["work-group:delegate-1"]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    const liveRow = rows.find((row) => row.id === "live-activity-row");
+    expect(liveRow?.kind === "thinking" ? liveRow.groupId : undefined).toBe(
+      "work-group:delegate-1",
+    );
+    const detailsRow = rows.find(
+      (row) => row.kind === "work" && row.id === "work-group:delegate-1:details",
+    );
+    expect(
+      detailsRow?.kind === "work" ? detailsRow.groupedEntries.map((entry) => entry.id) : [],
+    ).toEqual(["delegate-1", "running-cmd"]);
+  });
+
+  it("omits an empty Zen turn fold when a retained answer precedes a steer and hidden work only follows it", () => {
+    const runId = RunId.make("turn-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const message = (
+      id: string,
+      role: "user" | "assistant",
+      second: number,
+      inputIntent?: "steer",
+      text = id,
+    ): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text,
+        runId,
+        ...(inputIntent ? { inputIntent } : {}),
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming: false,
+      },
+    });
+    const passed: TimelineEntry = {
+      id: "passed",
+      kind: "work",
+      createdAt: at(8),
+      entry: {
+        id: "passed",
+        createdAt: at(8),
+        runId,
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: "completed",
+      },
+    };
+    const entries = [
+      message("user", "user", 0),
+      message(
+        "pre-steer-answer",
+        "assistant",
+        3,
+        undefined,
+        "Here is a complete explanation of the initial plan and how the existing timeline fold segments behave before you send a follow-up steer.",
+      ),
+      message("steer", "user", 5, "steer"),
+      passed,
+      message("final", "assistant", 10),
+    ];
+    const continuationKey = RunId.make(`${runId}:steer:steer`);
+    const collapsed = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      isWorking: false,
+      expandedRunIds: new Set(),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(collapsed.map((row) => row.id)).toEqual([
+      "user",
+      "pre-steer-answer",
+      "steer",
+      `turn-fold:${continuationKey}`,
+      "final",
+    ]);
+    expect(collapsed.find((row) => row.id === `turn-fold:${continuationKey}`)).toMatchObject({
+      label: "Worked for 10s",
+    });
+    const stopped = deriveMessagesTimelineRows({
+      timelineEntries: entries.slice(0, 4),
+      latestRun: { runId, status: "interrupted", startedAt: at(0), completedAt: at(10) },
+      isWorking: false,
+      expandedRunIds: new Set(),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(stopped.find((row) => row.id === `turn-fold:${continuationKey}`)).toMatchObject({
+      label: "You stopped after 10s",
+    });
+    const expanded = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      isWorking: false,
+      expandedRunIds: new Set([continuationKey]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(expanded.map((row) => row.id)).toEqual([
+      "user",
+      "pre-steer-answer",
+      "steer",
+      `turn-fold:${continuationKey}`,
+      "passed",
+      "final",
+    ]);
+  });
+
+  it("carries the run's active-agent count on the continuation Zen fold when the first segment does not fold", () => {
+    const runId = RunId.make("turn-1");
+    const threadId = ThreadId.make("thread-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const common = {
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+    };
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...common,
+        id: TurnItemId.make("user-item"),
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("user"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Start",
+        attachments: [],
+        inputIntent: "turn_start",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(0)),
+        completedAt: DateTime.makeUnsafe(at(0)),
+        updatedAt: DateTime.makeUnsafe(at(0)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("pre-steer-item"),
+        ordinal: 2,
+        type: "assistant_message",
+        messageId: MessageId.make("pre-steer-answer"),
+        text: "Here is a complete explanation of the initial plan and how the existing timeline fold segments behave before you send a follow-up steer.",
+        streaming: false,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(2)),
+        completedAt: DateTime.makeUnsafe(at(3)),
+        updatedAt: DateTime.makeUnsafe(at(3)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("steer-item"),
+        ordinal: 3,
+        type: "user_message",
+        messageId: MessageId.make("steer"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Fan out four workers",
+        attachments: [],
+        inputIntent: "steer",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(5)),
+        completedAt: DateTime.makeUnsafe(at(5)),
+        updatedAt: DateTime.makeUnsafe(at(5)),
+      },
+      ...[1, 2, 3, 4].map((n): OrchestrationV2TurnItem => ({
+        ...common,
+        id: TurnItemId.make(`subagent-${n}`),
+        ordinal: 3 + n,
+        type: "subagent",
+        origin: "app_owned",
+        subagentId: NodeId.make(`child-${n}`),
+        prompt: `Worker ${n}`,
+        childThreadId: null,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        result: null,
+        status: "running",
+        startedAt: DateTime.makeUnsafe(at(6)),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(at(6)),
+      })),
+      {
+        ...common,
+        id: TurnItemId.make("final-item"),
+        ordinal: 8,
+        type: "assistant_message",
+        messageId: MessageId.make("final"),
+        text: "Launched all four workers.",
+        streaming: false,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(9)),
+        completedAt: DateTime.makeUnsafe(at(10)),
+        updatedAt: DateTime.makeUnsafe(at(10)),
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      expandedRunIds: new Set(),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    const continuationFold = rows.find(
+      (row) => row.kind === "turn-fold" && row.id === `turn-fold:${runId}:steer:steer`,
+    );
+    expect(rows.some((row) => row.id === `turn-fold:${runId}`)).toBe(false);
+    expect(continuationFold?.kind === "turn-fold" ? continuationFold.agents : undefined).toEqual({
+      running: 4,
+    });
+  });
+
+  it("starts a new Zen response on a wake notification even when a resumed subagent card earlier in the timeline carries the wake run ID", () => {
+    const initialRunId = RunId.make("turn-1");
+    const wakeRunId = RunId.make("wake-2");
+    const threadId = ThreadId.make("thread-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const common = {
+      threadId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+    };
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...common,
+        id: TurnItemId.make("user-1-item"),
+        runId: initialRunId,
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("user-1"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Start work",
+        attachments: [],
+        inputIntent: "turn_start",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(0)),
+        completedAt: DateTime.makeUnsafe(at(0)),
+        updatedAt: DateTime.makeUnsafe(at(0)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("resumed-subagent"),
+        runId: wakeRunId,
+        ordinal: 2,
+        type: "subagent",
+        origin: "app_owned",
+        subagentId: NodeId.make("child-1"),
+        prompt: "Background worker",
+        childThreadId: null,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        result: null,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(2)),
+        completedAt: DateTime.makeUnsafe(at(12)),
+        updatedAt: DateTime.makeUnsafe(at(12)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("work-1"),
+        runId: initialRunId,
+        ordinal: 3,
+        type: "command_execution",
+        input: "git status",
+        output: "clean",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(3)),
+        completedAt: DateTime.makeUnsafe(at(4)),
+        updatedAt: DateTime.makeUnsafe(at(4)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("answer-1-item"),
+        runId: initialRunId,
+        ordinal: 4,
+        type: "assistant_message",
+        messageId: MessageId.make("answer-1"),
+        text: "Initial work is done while waiting on the worker.",
+        streaming: false,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(5)),
+        completedAt: DateTime.makeUnsafe(at(6)),
+        updatedAt: DateTime.makeUnsafe(at(6)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("wake-notice"),
+        runId: wakeRunId,
+        ordinal: 5,
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("child-1")] },
+        outcome: "completed",
+        summary: "Worker finished",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(12)),
+        completedAt: DateTime.makeUnsafe(at(12)),
+        updatedAt: DateTime.makeUnsafe(at(12)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("work-2"),
+        runId: wakeRunId,
+        ordinal: 6,
+        type: "command_execution",
+        input: "git diff",
+        output: "",
+        status: "running",
+        startedAt: DateTime.makeUnsafe(at(14)),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(at(14)),
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+    expect(liveAnswerPreview(timelineEntries.slice(0, 5))).toBeNull();
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: true,
+      latestRun: { runId: wakeRunId, status: "running", startedAt: at(12), completedAt: null },
+      expandedWorkGroupIds: new Set(["work-group:work-2"]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(rows.map((row) => row.id)).toContain("answer-1");
+    expect(rows.map((row) => row.id)).toContain(`turn-fold:${initialRunId}`);
+    const liveRow = rows.find((row) => row.id === "live-activity-row");
+    expect(liveRow?.kind === "thinking" ? liveRow.groupId : undefined).toBe("work-group:work-2");
+    const detailsRow = rows.find(
+      (row) => row.kind === "work" && row.id === "work-group:work-2:details",
+    );
+    expect(
+      detailsRow?.kind === "work" ? detailsRow.groupedEntries.map((entry) => entry.id) : [],
+    ).toEqual(["work-2"]);
+  });
+
+  it("keeps runless native-subagent tools in Zen live preview and group across a null-runId command completion", () => {
+    const threadId = ThreadId.make("thread-1");
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const common = {
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+    };
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...common,
+        id: TurnItemId.make("user-runless-item"),
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("user-runless"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Run check",
+        attachments: [],
+        inputIntent: "turn_start",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(0)),
+        completedAt: DateTime.makeUnsafe(at(0)),
+        updatedAt: DateTime.makeUnsafe(at(0)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("runless-cmd"),
+        ordinal: 2,
+        type: "command_execution",
+        input: "git status",
+        output: "",
+        status: "running",
+        startedAt: DateTime.makeUnsafe(at(2)),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(at(2)),
+      },
+      {
+        ...common,
+        id: TurnItemId.make("runless-cmd-done"),
+        ordinal: 3,
+        type: "notification",
+        source: { kind: "command" },
+        outcome: "completed",
+        summary: "Background command completed",
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(at(4)),
+        completedAt: DateTime.makeUnsafe(at(4)),
+        updatedAt: DateTime.makeUnsafe(at(4)),
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+    expect(liveAnswerPreview(timelineEntries)).toBe("Running git");
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: true,
+      runlessWorkActive: true,
+      expandedWorkGroupIds: new Set(["work-group:runless-cmd"]),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    const liveRow = rows.find((row) => row.id === "live-activity-row");
+    expect(liveRow?.kind === "thinking" ? liveRow.groupId : undefined).toBe(
+      "work-group:runless-cmd",
+    );
   });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
     const runId = "run-steered" as never;
