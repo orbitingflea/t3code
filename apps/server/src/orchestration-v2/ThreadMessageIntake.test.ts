@@ -917,7 +917,7 @@ it.effect(
 );
 
 it.effect(
-  "launchThread allocates missing threadId and messageId before voice duplex while preserving retries and invalid reuse checks",
+  "launchThread delegates voice duplex preparation to ThreadLaunchService without pre-allocating ids",
   () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -927,6 +927,7 @@ it.effect(
         [];
       const launchedInputs: Array<ThreadLaunch.ThreadLaunchInput> = [];
       let nextLaunchResumed = false;
+      let shouldSkipPrepare = false;
       const baseRuntime = ProviderReplayHarness.layerWithRegistry(
         { name: "thread-message-intake-voice-launch-ids" },
         ProviderAdapterRegistry.layerFromAdapters([]),
@@ -958,18 +959,28 @@ it.effect(
         Effect.gen(function* () {
           const threads = yield* ThreadManagementService.ThreadManagementService;
           return ThreadLaunch.ThreadLaunchService.of({
-            launch: (input) => {
-              launchedInputs.push(input);
-              const threadId = input.threadId ?? seedThreadId;
-              return threads.getThreadProjection(seedThreadId).pipe(
-                Effect.orDie,
-                Effect.map((projection) => ({
+            launch: (input) =>
+              Effect.gen(function* () {
+                launchedInputs.push(input);
+                const threadId = input.threadId ?? seedThreadId;
+                const messageId =
+                  input.initialMessage?.messageId ??
+                  MessageId.make(`allocated-${launchedInputs.length}`);
+                if (!shouldSkipPrepare && input.prepareInitialMessage !== undefined) {
+                  const prepared = yield* input.prepareInitialMessage({ threadId, messageId });
+                  if (!nextLaunchResumed) {
+                    yield* prepared.accepted;
+                  }
+                }
+                const projection = yield* threads
+                  .getThreadProjection(seedThreadId)
+                  .pipe(Effect.orDie);
+                return {
                   threadId,
                   projection,
                   resumed: nextLaunchResumed,
-                })),
-              );
-            },
+                };
+              }),
             admitChild: () => Effect.undefined,
             checkWorktreeBase: () => Effect.void,
             isNonGitProject: () => Effect.succeed(false),
@@ -1010,75 +1021,48 @@ it.effect(
           ...overrides,
         });
 
-        // 1. Neither ID supplied -> both allocated before voice duplex and forwarded identically.
+        // 1. Omitted IDs stay undefined into ThreadLaunchService, which invokes prepareInitialMessage with resolved IDs.
         yield* ThreadMessageIntake.launchThread(
           makeInput({ commandId: CommandId.make("cmd-no-ids") }),
         );
-        expect(preparedCalls).toHaveLength(1);
+        expect(launchedInputs[0]?.threadId).toBeUndefined();
+        expect(launchedInputs[0]?.initialMessage?.messageId).toBeUndefined();
+        expect(preparedCalls).toEqual([
+          { threadId: seedThreadId, messageId: MessageId.make("allocated-1") },
+        ]);
         expect(acceptedCalls).toEqual(preparedCalls);
-        expect(launchedInputs[0]?.threadId).toBe(preparedCalls[0]?.threadId);
-        expect(launchedInputs[0]?.initialMessage?.messageId).toBe(preparedCalls[0]?.messageId);
 
-        // 2. Only threadId omitted -> caller messageId preserved, threadId allocated.
+        // 2. Caller-provided IDs are preserved and forwarded to prepareInitialMessage.
+        const fixedThreadId = ThreadId.make("thread-fixed");
         const fixedMsgId = MessageId.make("msg-fixed");
         yield* ThreadMessageIntake.launchThread(
           makeInput({
-            commandId: CommandId.make("cmd-no-thread-id"),
+            commandId: CommandId.make("cmd-fixed-ids"),
+            threadId: fixedThreadId,
             initialMessage: { messageId: fixedMsgId, text: "hello", attachments: [] },
           }),
         );
-        expect(preparedCalls).toHaveLength(2);
-        expect(preparedCalls[1]?.messageId).toBe(fixedMsgId);
-        expect(launchedInputs[1]?.threadId).toBe(preparedCalls[1]?.threadId);
+        expect(launchedInputs[1]?.threadId).toBe(fixedThreadId);
         expect(launchedInputs[1]?.initialMessage?.messageId).toBe(fixedMsgId);
+        expect(preparedCalls[1]).toEqual({ threadId: fixedThreadId, messageId: fixedMsgId });
+        expect(acceptedCalls).toHaveLength(2);
 
-        // 3. Only messageId omitted -> caller threadId preserved, messageId allocated.
-        const fixedThreadId = ThreadId.make("thread-fixed");
+        // 3. When launch skips preparation (e.g. validation failure or replay), duplex.prepare is never called.
+        shouldSkipPrepare = true;
         yield* ThreadMessageIntake.launchThread(
-          makeInput({ commandId: CommandId.make("cmd-no-msg-id"), threadId: fixedThreadId }),
+          makeInput({ commandId: CommandId.make("cmd-skipped") }),
         );
-        expect(preparedCalls).toHaveLength(3);
-        expect(preparedCalls[2]?.threadId).toBe(fixedThreadId);
-        expect(launchedInputs[2]?.threadId).toBe(fixedThreadId);
-        expect(launchedInputs[2]?.initialMessage?.messageId).toBe(preparedCalls[2]?.messageId);
+        expect(preparedCalls).toHaveLength(2);
+        expect(acceptedCalls).toHaveLength(2);
 
-        // 4. Retry of an accepted thread.create with omitted threadId leaves threadId undefined for receipt recovery.
-        const acceptedCmdId = CommandId.make("cmd-retry-accepted");
-        const acceptedThreadId = ThreadId.make("thread-already-accepted");
-        yield* sink.commitCommand({
-          commandId: acceptedCmdId,
-          commandType: "thread.create",
-          threadId: acceptedThreadId,
-          acceptedAt: now,
-          effects: [],
-          events: [
-            threadCreatedEvent("intake:voice-retry:thread", makeThread(acceptedThreadId, now), now),
-          ],
-        });
-        yield* ThreadMessageIntake.launchThread(makeInput({ commandId: acceptedCmdId }));
-        expect(preparedCalls).toHaveLength(3);
-        expect(launchedInputs[3]?.threadId).toBeUndefined();
-
-        // 5. Invalid reuseExistingThread without threadId leaves threadId undefined for launch validation.
-        yield* ThreadMessageIntake.launchThread(
-          makeInput({
-            commandId: CommandId.make("cmd-invalid-reuse"),
-            reuseExistingThread: true,
-          }),
-        );
-        expect(preparedCalls).toHaveLength(3);
-        expect(launchedInputs[4]?.threadId).toBeUndefined();
-
-        // 6. Overlapping retry that resumes an already-committed launch must not run voice accepted.
+        // 4. Resumed launch does not run accepted.
+        shouldSkipPrepare = false;
         nextLaunchResumed = true;
         yield* ThreadMessageIntake.launchThread(
-          makeInput({
-            commandId: CommandId.make("cmd-overlapping-retry"),
-            threadId: fixedThreadId,
-          }),
+          makeInput({ commandId: CommandId.make("cmd-resumed"), threadId: fixedThreadId }),
         );
-        expect(preparedCalls).toHaveLength(4);
-        expect(acceptedCalls).toHaveLength(3);
+        expect(preparedCalls).toHaveLength(3);
+        expect(acceptedCalls).toHaveLength(2);
       }).pipe(Effect.provide(Layer.mergeAll(baseRuntime, launchLayer, voiceLayer)));
     }).pipe(Effect.provide(layerIntakeTest)),
 );
