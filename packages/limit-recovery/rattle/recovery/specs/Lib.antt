@@ -1,0 +1,95 @@
+from RattleGenerated.Prelude use Bool, cond, false, ltb, not, true, ℕ, ◌&&◌, ◌+◌, ◌||◌
+from Rattle.recovery.types use
+    ActionKind, AfterZero, Arm, Dispatch, EarlyAttempt, EarlyRetryOne, EarlyRetryZero, Exhausted, LimitResume,
+    NextRetry, NextThreadRetryInput, NoEarlyAttempt, RearmLegacyWorkflow, RecoveryDecision, RecoveryState,
+    RecoveryTiming, RetryKind, Skip
+
+abbrev pub MaxU64 : ℕ
+MaxU64 = 18446744073709551615
+
+abbrev pub MaxOverdueArmMs : ℕ
+MaxOverdueArmMs = 86400000
+
+abbrev pub EarlyRetry0DelayMs : ℕ
+EarlyRetry0DelayMs = 120000
+
+abbrev pub EarlyRetry1DelayMs : ℕ
+EarlyRetry1DelayMs = 1680000
+
+abbrev pub NoTime : ℕ
+NoTime = MaxU64
+
+abbrev pub is_early_attempt : EarlyAttempt → Bool
+is_early_attempt a = elim a [ NoEarlyAttempt ↦ false | AfterZero ↦ true | Exhausted ↦ true ]
+
+abbrev pub skip_decision : RecoveryDecision
+skip_decision = record { action = Skip; arm_auto_resume = false; arm_snooze = false; dispatch_kind = LimitResume }
+
+abbrev pub next_run_retry : ℕ → ℕ → Bool → EarlyAttempt → NextRetry
+next_run_retry failed_at_ms reset_ms refused_continuation attempt =
+  cond refused_continuation
+    (record { has_retry = true; at_ms = reset_ms; kind = LimitResume })
+    (elim attempt
+      [ NoEarlyAttempt ↦
+          cond (ltb (failed_at_ms + EarlyRetry0DelayMs) reset_ms)
+            (record { has_retry = true; at_ms = failed_at_ms + EarlyRetry0DelayMs; kind = EarlyRetryZero })
+            (record { has_retry = true; at_ms = reset_ms; kind = LimitResume })
+      | AfterZero ↦
+          cond (ltb (failed_at_ms + EarlyRetry1DelayMs) reset_ms)
+            (record { has_retry = true; at_ms = failed_at_ms + EarlyRetry1DelayMs; kind = EarlyRetryOne })
+            (record { has_retry = true; at_ms = reset_ms; kind = LimitResume })
+      | Exhausted ↦
+          record { has_retry = true; at_ms = reset_ms; kind = LimitResume } ])
+
+abbrev pub next_thread_retry : NextThreadRetryInput → NextRetry
+next_thread_retry i =
+  cond (not i.armed || not i.recovery_auto_resume || not i.reset_valid || (not i.explicit_resume_known && i.workflow_step))
+    (record { has_retry = false; at_ms = NoTime; kind = LimitResume })
+    (let base = next_run_retry i.failed_at_ms i.reset_ms (i.refused_continuation_backoff || i.workflow_step) i.attempt in
+     let at_ms = cond (i.has_snooze && ltb base.at_ms i.snoozed_until_ms) i.snoozed_until_ms base.at_ms in
+     let kind = cond (ltb at_ms i.reset_ms) base.kind LimitResume in
+     record { has_retry = true; at_ms = at_ms; kind = kind })
+
+abbrev pub decide_limit_recovery : RecoveryTiming → RecoveryState → RecoveryDecision
+decide_limit_recovery t s =
+  cond (not s.eligible || not t.reset_valid || not (ltb t.failed_at_ms t.reset_ms))
+    skip_decision
+    (cond (not (s.same_run && s.same_reset))
+      (cond (ltb (t.reset_ms + MaxOverdueArmMs) t.now_ms)
+        skip_decision
+        (let carry = s.allow_early_retry && s.recovery_auto_resume && (s.same_run || is_early_attempt s.attempt) in
+         let eff = s.auto_resume_pref || carry in
+         let resumes = (eff && not s.workflow_step) || (s.recovery_auto_resume && s.recovery_matches_refused_source) in
+         let arm_snooze = s.snooze_pref && ltb t.now_ms t.reset_ms in
+         cond (not resumes && not arm_snooze)
+           skip_decision
+           (record { action = Arm; arm_auto_resume = resumes; arm_snooze = arm_snooze; dispatch_kind = LimitResume })))
+      (cond (s.recovery_auto_resume && not s.explicit_resume_known && s.workflow_step)
+        (record { action = RearmLegacyWorkflow; arm_auto_resume = true; arm_snooze = false; dispatch_kind = LimitResume })
+        (cond (not s.recovery_auto_resume || (t.has_snooze && ltb t.now_ms t.snoozed_until_ms))
+          skip_decision
+          (cond s.allow_early_retry
+            (let retry = next_thread_retry (record
+                  { armed = true
+                  ; recovery_auto_resume = true
+                  ; explicit_resume_known = s.explicit_resume_known
+                  ; workflow_step = s.workflow_step
+                  ; reset_valid = true
+                  ; refused_continuation_backoff = s.refused_continuation_backoff
+                  ; failed_at_ms = t.failed_at_ms
+                  ; reset_ms = t.reset_ms
+                  ; has_snooze = t.has_snooze
+                  ; snoozed_until_ms = t.snoozed_until_ms
+                  ; attempt = s.attempt
+                  }) in
+             cond (not retry.has_retry || ltb t.now_ms retry.at_ms)
+               skip_decision
+               (record
+                 { action = Dispatch
+                 ; arm_auto_resume = false
+                 ; arm_snooze = false
+                 ; dispatch_kind = cond (ltb t.now_ms t.reset_ms) retry.kind LimitResume
+                 }))
+            (cond (ltb t.now_ms t.reset_ms)
+              skip_decision
+              (record { action = Dispatch; arm_auto_resume = false; arm_snooze = false; dispatch_kind = LimitResume }))))))

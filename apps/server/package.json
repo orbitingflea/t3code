@@ -99,6 +99,7 @@
     "@t3tools/audio-cpp": "workspace:*",
     "@t3tools/browser-extension": "workspace:*",
     "@t3tools/contracts": "workspace:*",
+    "@t3tools/limit-recovery": "workspace:*",
     "@t3tools/message-line": "workspace:*",
     "@t3tools/provider-testing": "workspace:*",
     "@t3tools/secret-provider-core": "workspace:*",

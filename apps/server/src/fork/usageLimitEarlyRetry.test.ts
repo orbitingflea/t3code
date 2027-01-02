@@ -1125,8 +1125,10 @@ it.layer(layerTest)("usage-limit early retry", (it) => {
 it.each([
   ["user-message", 1, null],
   ["user-message", 2, "limit-retry:0"],
+  ["user-message", 300, "limit-resume"],
   ["limit-retry:0:thread:run", 27, null],
   ["limit-retry:0:thread:run", 28, "limit-retry:1"],
+  ["limit-retry:0:thread:run", 300, "limit-resume"],
   ["limit-retry:1:thread:run", 299, null],
   ["limit-retry:1:thread:run", 300, "limit-resume"],
   ["limit-resume:thread:run", 2, "limit-retry:0"],
