@@ -52,6 +52,7 @@ import type {
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  toolOnlyHiddenItemIds,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -583,6 +584,7 @@ export interface TimelineEntriesProjection {
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
   reusableWorkEntries?: ReadonlyMap<OrchestrationV2ProjectedTurnItem, WorkLogEntry>,
+  hiddenToolOnlyIds?: ReadonlySet<OrchestrationV2TurnItem["id"]>,
 ): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
@@ -617,11 +619,12 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         : [],
     ),
   );
+  const toolOnlyHidden = hiddenToolOnlyIds ?? toolOnlyHiddenItemIds(input.visibleTurnItems);
   for (const row of input.visibleTurnItems) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
-    if (turnItemIsWithdrawnReply(item)) continue;
+    if (turnItemIsWithdrawnReply(item, toolOnlyHidden)) continue;
     if (isHiddenSilentSteerTurnItem(item)) continue;
     if (item.status === "pending" && isQueueOnlyInput(item)) continue;
     if (
@@ -1091,16 +1094,21 @@ function reuseTimelineEntries(
     if (!canRederiveInPlace(input, previousItem, item)) return null;
     changedItems.push(item);
   }
+  const hiddenToolOnlyIds = toolOnlyHiddenItemIds(input.visibleTurnItems);
   // One batch keeps the attempt/node/plan lookups to a single build.
   const rederived =
     changedItems.length === 0
       ? []
-      : deriveTimelineEntriesFromVisibleTurnItems({
-          ...input,
-          visibleTurnItems: changedItems,
-          optimisticMessages: [],
-          anchoredMessages: [],
-        });
+      : deriveTimelineEntriesFromVisibleTurnItems(
+          {
+            ...input,
+            visibleTurnItems: changedItems,
+            optimisticMessages: [],
+            anchoredMessages: [],
+          },
+          undefined,
+          hiddenToolOnlyIds,
+        );
   if (
     rederived.length !== changedItems.length ||
     rederived.some((entry, index) => entry.id !== changedItems[index]!.item.id)
@@ -1136,10 +1144,14 @@ function reuseTimelineEntries(
   if (rederivedCount !== rederivedEntries.size) return null;
   if (appended) {
     entries.push(
-      ...deriveTimelineEntriesFromVisibleTurnItems({
-        ...input,
-        visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
-      }),
+      ...deriveTimelineEntriesFromVisibleTurnItems(
+        {
+          ...input,
+          visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
+        },
+        undefined,
+        hiddenToolOnlyIds,
+      ),
     );
   }
   return entries;

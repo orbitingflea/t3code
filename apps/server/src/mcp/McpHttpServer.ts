@@ -42,6 +42,7 @@ import {
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   type PreviewAutomationConsoleEntry,
@@ -87,6 +88,10 @@ import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
+import {
+  extractLiveVoiceContext,
+  speakingPolicyOfLiveVoice,
+} from "@t3tools/shared/fork/liveVoicePrompt";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   compactT3McpToolOutput,
@@ -618,6 +623,24 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     const forge =
       limited.thread === undefined ? undefined : yield* lookupForge(limited.thread.threadId);
+    const speakingPolicy =
+      limited.thread !== undefined &&
+      isVoiceFastThreadId(limited.thread.threadId) &&
+      Option.isSome(projections)
+        ? yield* projections.value
+            .getThreadRecords(limited.thread.threadId, ["messages"], {
+              messageRoles: ["user"],
+              recentMessageLimit: 1,
+            })
+            .pipe(
+              Effect.map(({ messages }) =>
+                messages[0] === undefined
+                  ? undefined
+                  : speakingPolicyOfLiveVoice(extractLiveVoiceContext(messages[0].context)),
+              ),
+              Effect.orElseSucceed(() => undefined),
+            )
+        : undefined;
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
@@ -632,6 +655,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       origin,
       ...(forge === undefined ? {} : { forge }),
+      ...(speakingPolicy === undefined ? {} : { speakingPolicy }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
@@ -2235,9 +2259,14 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 
 const layerVoiceToolLimit = McpServer.visibility(
   Effect.succeed(({ target }: McpServer.MiddlewareOptions) =>
-    Effect.map(Effect.serviceOption(McpInvocationContext.McpInvocationContext), (scope) =>
-      VoiceDuplexTools.voiceToolVisible(target, Option.getOrUndefined(scope)?.thread?.threadId),
-    ),
+    Effect.map(Effect.serviceOption(McpInvocationContext.McpInvocationContext), (scope) => {
+      const current = Option.getOrUndefined(scope);
+      return VoiceDuplexTools.voiceToolVisible(
+        target,
+        current?.thread?.threadId,
+        current?.speakingPolicy,
+      );
+    }),
   ),
   { global: true },
 );

@@ -23,11 +23,16 @@ import {
   liveVoiceSelectionsOf,
 } from "./liveVoiceSelections.ts";
 import {
+  defaultVoiceDuplexSpeakingPolicy,
   formatVoiceDuplexPrompt,
   formatVoiceDuplexUpdates,
   formatVoiceFastPreliminaryPrompt,
+  isSilentSpokenCallReply,
+  parsePrefixSpeakSilentReply,
+  speakingPolicyOfLiveVoice,
   SPOKEN_CALL_CONFIRM_PROMPT,
   SPOKEN_CALL_SILENT_REPLY,
+  SPOKEN_CALL_SPEAK_PREFIX,
   SPOKEN_CALL_STYLE_PROMPT,
 } from "./voiceDuplexPrompt.ts";
 
@@ -39,10 +44,14 @@ export const LIVE_VOICE_SYSTEM_PROMPT = [
   "If selected screen text is attached, treat it as optional reference only; the user may not have selected it intentionally.",
 ].join("\n");
 
-export { SPOKEN_CALL_SILENT_REPLY };
-
-export const isSilentSpokenCallReply = (reply: string): boolean =>
-  reply.trim() !== "" && reply.replaceAll(SPOKEN_CALL_SILENT_REPLY, "").trim() === "";
+export {
+  defaultVoiceDuplexSpeakingPolicy,
+  isSilentSpokenCallReply,
+  parsePrefixSpeakSilentReply,
+  speakingPolicyOfLiveVoice,
+  SPOKEN_CALL_SILENT_REPLY,
+  SPOKEN_CALL_SPEAK_PREFIX,
+};
 
 export const SPOKEN_CALL_SYSTEM_PROMPT = [
   `The user is on a live voice call (messages without this note are typed). Plain assistant text is NOT read aloud during a call; call \`${VOICE_SPEAK_TOOL_NAME}\` with \`afterMessageId\` set to the latest user message ID below whenever you speak aloud, and do not repeat spoken text in your plain reply.`,
@@ -182,7 +191,8 @@ export function appendLiveVoicePromptContext(
         ? SPOKEN_CALL_SYSTEM_PROMPT
         : LIVE_VOICE_SYSTEM_PROMPT,
   ];
-  const latestUserMessageId = duplex?.track === "fast" ? duplex.latestUserMessageId : messageId;
+  const latestUserMessageId =
+    duplex?.latestUserMessageId ?? (duplex?.track === "fast" ? undefined : messageId);
   if ((spoken || duplex !== undefined) && latestUserMessageId !== undefined) {
     promptLines.push(`Latest user message ID: ${latestUserMessageId}`);
   }

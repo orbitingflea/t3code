@@ -33,6 +33,7 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 import {
   createLiveVoiceContextRecord,
   extractLiveVoiceContext,
+  speakingPolicyOfLiveVoice,
 } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -265,6 +266,9 @@ const layerThreads = Layer.effect(
               return Queue.offer(world.toCopy, command);
             }
             if (command.type !== "message.dispatch") return Effect.die(command.type);
+            if (!world.messages.has(command.messageId)) {
+              world.messages.set(command.messageId, command.context);
+            }
             if (command.threadId === THREAD) return Queue.offer(world.toSlow, command);
             if (command.threadId !== FAST) return Queue.offer(world.toCopy, command);
             if (world.refusals === 0 && !world.refused.has(command.commandId)) {
@@ -397,7 +401,7 @@ describe("VoiceDuplexService", () => {
     Effect.gen(function* () {
       const { send, fast } = yield* conversation;
       const own = yield* send(QUESTION, spoken);
-      expect(own?.duplex).toEqual({ track: "slow" });
+      expect(own?.duplex).toEqual({ track: "slow", speakingPolicy: "tool_only" });
       const copy = yield* fast;
       expect(copy).toMatchObject({
         threadId: FAST,
@@ -405,7 +409,11 @@ describe("VoiceDuplexService", () => {
         deliveryIntent: "restart",
         modelSelection: { instanceId: "antigravity", model: "gemini-helium" },
       });
-      expect(duplexOf(copy)).toEqual({ track: "fast", latestUserMessageId: QUESTION });
+      expect(duplexOf(copy)).toEqual({
+        track: "fast",
+        speakingPolicy: "tool_only",
+        latestUserMessageId: QUESTION,
+      });
     }).pipe(Effect.scoped, Effect.provide(layer())),
   );
 
@@ -451,7 +459,7 @@ describe("VoiceDuplexService", () => {
       expect(call).toEqual({ replyMode: "spoken" });
       expect(yield* Queue.size(toFast)).toBe(0);
       const meeting = yield* send(MessageId.make("meeting"), voiceContext({ surface: "meeting" }));
-      expect(meeting?.duplex).toEqual({ track: "slow" });
+      expect(meeting?.duplex).toEqual({ track: "slow", speakingPolicy: "tool_only" });
     }).pipe(Effect.scoped, Effect.provide(layer({ voiceDuplexCalls: false }))),
   );
 
@@ -900,11 +908,12 @@ describe("VoiceDuplexService", () => {
 
       const fastMsgId = MessageId.make("text-fast");
       const dual = yield* send(fastMsgId, voiceContext({ replyMode: "text", fastAgent: true }));
-      expect(dual?.duplex).toEqual({ track: "slow" });
+      expect(dual?.duplex).toEqual({ track: "slow", speakingPolicy: "tool_only" });
       const fastCopy = yield* fast;
       expect(fastCopy.deliveryIntent).toBe("auto");
       expect(duplexOf(fastCopy)).toEqual({
         track: "fast",
+        speakingPolicy: "prefix_speak_silent",
         latestUserMessageId: fastMsgId,
       });
 
@@ -1776,6 +1785,214 @@ describe("VoiceDuplexService", () => {
           .pipe(Effect.flip);
         expect(lateError.code).toBe("stale_generation");
       }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect(
+      "enforces prefix_speak_silent on fast text runner: commits [SPEAK], bounces once on violation, queues FYI on 2nd",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* World;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const store = yield* makeLogicalSessionStore;
+          const duplex = yield* VoiceDuplexService.VoiceDuplexService;
+          const { send, fast } = yield* conversation;
+          const now = yield* DateTime.now;
+
+          yield* eventSink.write({
+            events: [
+              threadCreatedEvent(EventId.make("e:fast-thread"), makeThread(FAST, now)),
+              threadCreatedEvent(EventId.make("e:main-thread"), makeThread(THREAD, now)),
+            ],
+          });
+
+          const firstSlow = yield* send(QUESTION, textVoice);
+          const firstFast = yield* fast;
+          expect(extractLiveVoiceContext(firstFast.context)?.duplex?.speakingPolicy).toBe(
+            "prefix_speak_silent",
+          );
+          expect(firstSlow?.duplex?.speakingPolicy).toBe("tool_only");
+
+          let fastOrdinal = 0;
+          const completeRun = (
+            threadId: ThreadId,
+            runId: RunId,
+            userMessageId: MessageId,
+            text: string,
+          ) =>
+            Effect.gen(function* () {
+              fastOrdinal += 1;
+              const run = makeRun(threadId, runId, now, {
+                ordinal: fastOrdinal,
+                userMessageId,
+                status: "completed",
+                completedAt: now,
+              });
+              yield* eventSink.write({
+                events: [
+                  runEvent(EventId.make(`e:run:${runId}`), "run.updated", run),
+                  turnItemUpdatedEvent(
+                    EventId.make(`e:item:${runId}`),
+                    makeTurnItem(threadId, TurnItemId.make(`item:${runId}`), now, {
+                      ordinal: fastOrdinal,
+                      type: "assistant_message",
+                      runId,
+                      messageId: MessageId.make(`msg:${runId}`),
+                      text,
+                      streaming: false,
+                    }),
+                  ),
+                ],
+              });
+              yield* Queue.offer(
+                world.domainEvents,
+                runEvent(EventId.make(`e:dom:${runId}`), "run.updated", run),
+              );
+            });
+
+          // 1st violation: missing [SPEAK] / [SILENT] bounces back immediately once.
+          yield* completeRun(FAST, RunId.make("run-v1"), firstFast.messageId, "Forgot the prefix.");
+          const bounce1 = yield* fast;
+          expect(bounce1.text).toContain("[SPEAK]");
+          expect(bounce1.text).toContain("[SILENT]");
+
+          // 2nd consecutive violation: no second bounce, queues FYI for next wakeup.
+          yield* completeRun(FAST, RunId.make("run-v2"), bounce1.messageId, "Still forgot it.");
+          yield* TestClock.adjust("10 millis");
+          // Send next user message -> receives queued FYI in <voice_updates>.
+          const nextQuestion = MessageId.make("question-after-fyi");
+          yield* send(nextQuestion, textVoice);
+          const woken = yield* fast;
+          expect(extractLiveVoiceContext(woken.context)?.duplex?.updates).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                kind: "fyi",
+                text: expect.stringContaining("not sent to the user"),
+              }),
+            ]),
+          );
+
+          // Valid [SPEAK] commits stripped text through the write gate and resets violation count.
+          yield* completeRun(
+            FAST,
+            RunId.make("run-speak"),
+            woken.messageId,
+            "[SPEAK] Checking that now.",
+          );
+          // A second completed run.updated event (e.g. checkpoint capture) must not double-speak.
+          yield* Queue.offer(
+            world.domainEvents,
+            runEvent(
+              EventId.make("e:dom:run-speak-checkpoint"),
+              "run.updated",
+              makeRun(FAST, RunId.make("run-speak"), now, {
+                ordinal: fastOrdinal,
+                userMessageId: woken.messageId,
+                status: "completed",
+                completedAt: now,
+              }),
+            ),
+          );
+          yield* TestClock.adjust("10 millis");
+          yield* TestClock.adjust("10 millis");
+          // Primary's next wakeup receives the committed speech (stripped of [SPEAK]) exactly once.
+          const afterSpeak = yield* send(MessageId.make("typed-after-prefix-speak"), undefined);
+          expect(afterSpeak?.duplex?.updates).toEqual([
+            { kind: "speech", text: "Checking that now." },
+          ]);
+          expect(speakingPolicyOfLiveVoice(afterSpeak)).toBe("direct");
+
+          // After a valid reply, a later formatting violation bounces once again (counter reset).
+          const thirdQuestion = MessageId.make("question-3");
+          yield* send(thirdQuestion, textVoice);
+          const fast3 = yield* fast;
+          // Primary speaks first so fast's [SPEAK] hits unread_agent_speech OCC block and bounces with missed speech.
+          yield* duplex.speak({
+            callerThreadId: THREAD,
+            text: "Slow answered first.",
+            afterMessageId: thirdQuestion,
+          });
+          yield* completeRun(
+            FAST,
+            RunId.make("run-occ"),
+            fast3.messageId,
+            "[SPEAK] Stale fast guess.",
+          );
+          const occBounce = yield* fast;
+          expect(occBounce.text).toContain("Slow answered first.");
+          expect((yield* store.getState(THREAD)).runners.length).toBe(2);
+        }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect(
+      "enforces tool_only on primary runner: bounces once on non-[SILENT] plain text and queues FYI on 2nd",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* World;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const { send, fast } = yield* conversation;
+          const now = yield* DateTime.now;
+
+          yield* eventSink.write({
+            events: [threadCreatedEvent(EventId.make("e:main-tool-only"), makeThread(THREAD, now))],
+          });
+
+          yield* send(QUESTION, textVoice);
+          yield* fast;
+
+          let slowOrdinal = 0;
+          const completeSlowRun = (runId: RunId, userMessageId: MessageId, text: string) =>
+            Effect.gen(function* () {
+              slowOrdinal += 1;
+              const run = makeRun(THREAD, runId, now, {
+                ordinal: slowOrdinal,
+                userMessageId,
+                status: "completed",
+                completedAt: now,
+              });
+              yield* eventSink.write({
+                events: [
+                  runEvent(EventId.make(`e:srun:${runId}`), "run.updated", run),
+                  turnItemUpdatedEvent(
+                    EventId.make(`e:sitem:${runId}`),
+                    makeTurnItem(THREAD, TurnItemId.make(`sitem:${runId}`), now, {
+                      ordinal: slowOrdinal,
+                      type: "assistant_message",
+                      runId,
+                      messageId: MessageId.make(`smsg:${runId}`),
+                      text,
+                      streaming: false,
+                    }),
+                  ),
+                ],
+              });
+              yield* Queue.offer(
+                world.domainEvents,
+                runEvent(EventId.make(`e:sdom:${runId}`), "run.updated", run),
+              );
+            });
+
+          // 1st violation on tool_only primary runner bounces immediately once.
+          yield* completeSlowRun(RunId.make("slow-v1"), QUESTION, "Plain text leaked.");
+          const slowBounce = yield* Queue.take(world.toSlow);
+          expect(slowBounce.text).toContain("voice_speak");
+          expect(slowBounce.text).toContain("[SILENT]");
+          expect(extractLiveVoiceContext(slowBounce.context)?.duplex?.latestUserMessageId).toBe(
+            QUESTION,
+          );
+
+          // 2nd consecutive violation drops and attaches FYI on next wakeup.
+          yield* completeSlowRun(RunId.make("slow-v2"), slowBounce.messageId, "Still plain text.");
+          yield* TestClock.adjust("10 millis");
+          const nextSlow = yield* send(MessageId.make("question-after-slow-fyi"), textVoice);
+          expect(nextSlow?.duplex?.updates).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                kind: "fyi",
+                text: expect.stringContaining("not sent to the user"),
+              }),
+            ]),
+          );
+        }).pipe(Effect.scoped, Effect.provide(layer())),
     );
   });
 });

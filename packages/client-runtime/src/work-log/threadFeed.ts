@@ -11,6 +11,7 @@ import {
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
 import {
+  toolOnlyHiddenItemIds,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
@@ -3870,6 +3871,7 @@ export function buildThreadFeed(
   const prefix = restart === null ? [] : previous!.feed.slice(0, restart.feedLength);
   const restarts = restart === null ? [] : previous!.restarts.slice(0, restartIndex + 1);
 
+  const hiddenToolOnlyIds = toolOnlyHiddenItemIds(visibleTurnItems);
   const entries: RawThreadFeedEntry[] = [];
   const entryRows: number[] = [];
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
@@ -3877,7 +3879,7 @@ export function buildThreadFeed(
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
-    if (turnItemIsWithdrawnReply(item)) continue;
+    if (turnItemIsWithdrawnReply(item, hiddenToolOnlyIds)) continue;
     if (isHiddenSilentSteerTurnItem(item)) continue;
     if (item.status === "pending" && isQueueOnlyInput(item)) continue;
     if (

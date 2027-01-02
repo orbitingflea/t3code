@@ -14,7 +14,9 @@ import {
   formatLiveVoiceChunkPrompt,
   isSilentSpokenCallReply,
   LIVE_VOICE_SYSTEM_PROMPT,
+  parsePrefixSpeakSilentReply,
   SPOKEN_CALL_SILENT_REPLY,
+  SPOKEN_CALL_SPEAK_PREFIX,
   SPOKEN_CALL_SYSTEM_PROMPT,
 } from "./liveVoicePrompt.ts";
 
@@ -230,6 +232,20 @@ describe("liveVoicePrompt", () => {
       duplex: { track: "fast", latestUserMessageId: MessageId.make("user-id") },
     });
     expect(textFast).not.toContain("voice_release_draft");
+    expect(textFast).not.toContain("`voice_speak`");
+    expect(textFast).toContain(`\`${SPOKEN_CALL_SPEAK_PREFIX}\``);
+    expect(textSlow).toContain("final plain reply is not shown to the user");
+
+    const fyi = prompt({
+      replyMode: "text",
+      fastAgent: true,
+      duplex: {
+        track: "fast",
+        latestUserMessageId: MessageId.make("user-id"),
+        updates: [{ kind: "fyi", text: "Previous reply was not sent." }],
+      },
+    });
+    expect(fyi).toContain("[FYI]\nPrevious reply was not sent.");
 
     const meetingSlow = prompt({
       replyMode: "spoken",
@@ -247,6 +263,17 @@ describe("liveVoicePrompt", () => {
 
     expect(slow).toContain("rejected because the user spoke");
     expect(fast).toContain("voice_release_draft");
+
+    const slowBounce = prompt({
+      replyMode: "spoken",
+      duplex: {
+        track: "slow",
+        speakingPolicy: "tool_only",
+        latestUserMessageId: MessageId.make("human-msg"),
+      },
+    });
+    expect(slowBounce).toContain("Latest user message ID: human-msg");
+    expect(slowBounce).not.toContain("own-id");
   });
 
   it("recognizes a silent reply only when it is the whole reply", () => {
@@ -254,5 +281,22 @@ describe("liveVoicePrompt", () => {
     expect(isSilentSpokenCallReply(SPOKEN_CALL_SILENT_REPLY.repeat(2))).toBe(true);
     expect(isSilentSpokenCallReply(`${SPOKEN_CALL_SILENT_REPLY} Sure.`)).toBe(false);
     expect(isSilentSpokenCallReply("")).toBe(false);
+  });
+
+  it("parses [SPEAK] / [SILENT] prefixed replies strictly", () => {
+    expect(parsePrefixSpeakSilentReply("[SILENT]")).toEqual({ kind: "silent" });
+    expect(parsePrefixSpeakSilentReply("  [SILENT]\n")).toEqual({ kind: "silent" });
+    expect(parsePrefixSpeakSilentReply("[SPEAK] Checking now.")).toEqual({
+      kind: "speak",
+      text: "Checking now.",
+    });
+    expect(parsePrefixSpeakSilentReply("[SPEAK]\nLine one.\nLine two.")).toEqual({
+      kind: "speak",
+      text: "Line one.\nLine two.",
+    });
+    expect(parsePrefixSpeakSilentReply("[SPEAK]   ")).toEqual({ kind: "violation" });
+    expect(parsePrefixSpeakSilentReply("[SPEAK]NoSpace")).toEqual({ kind: "violation" });
+    expect(parsePrefixSpeakSilentReply("Plain unprefixed reply.")).toEqual({ kind: "violation" });
+    expect(parsePrefixSpeakSilentReply("")).toEqual({ kind: "violation" });
   });
 });

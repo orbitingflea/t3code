@@ -21,6 +21,8 @@ import type {
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { LIVE_VOICE_CONTEXT_KIND } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
@@ -1620,6 +1622,98 @@ describe("incremental v2 timeline entries", () => {
     expect(next.entries.find((entry) => entry.kind === "proposed-plan")).toMatchObject({
       proposedPlan: { status: "superseded" },
     });
+  });
+
+  it("hides an incrementally appended plain assistant reply on a tool_only voice run", () => {
+    const threadId = ThreadId.make("thread-voice-inc");
+    const runId = RunId.make("run-voice-inc");
+    const t0 = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
+    const t1 = DateTime.makeUnsafe("2026-06-20T00:00:02.000Z");
+    const userRow: OrchestrationV2ProjectedTurnItem = {
+      item: {
+        id: TurnItemId.make("item-voice-user"),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt: t0,
+        completedAt: t0,
+        updatedAt: t0,
+        createdBy: "user",
+        creationSource: "web",
+        type: "user_message",
+        messageId: MessageId.make("msg-voice-user"),
+        inputIntent: "turn_start",
+        text: "Hello",
+        attachments: [],
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              contextId: ComposerContextId.make("fork_live_voice"),
+              kind: LIVE_VOICE_CONTEXT_KIND,
+              label: "Live voice",
+              payload: {
+                replyMode: "text",
+                duplex: { track: "slow", speakingPolicy: "tool_only" },
+              },
+            },
+          ],
+        },
+      },
+      position: 0,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("item-voice-user"),
+    };
+    const leakedRow: OrchestrationV2ProjectedTurnItem = {
+      item: {
+        id: TurnItemId.make("item-voice-leaked"),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: t1,
+        completedAt: t1,
+        updatedAt: t1,
+        type: "assistant_message",
+        messageId: MessageId.make("msg-voice-leaked"),
+        text: "Leaked plain reply.",
+        streaming: false,
+      },
+      position: 1,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("item-voice-leaked"),
+    };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      visibleTurnItems: [userRow],
+      optimisticMessages: [],
+    });
+    const nextInput = {
+      visibleTurnItems: [userRow, leakedRow],
+      optimisticMessages: [],
+    };
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
+    expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
+    expect(
+      next.entries.filter(
+        (entry) => entry.kind === "message" && entry.message.role === "assistant",
+      ),
+    ).toEqual([]);
   });
 });
 

@@ -67,12 +67,18 @@ describe("fast voice agent limits", () => {
       "bash",
       "t3_thread_send",
     ];
-    expect(tools.filter((tool) => voiceToolVisible(tool, FAST))).toEqual([
+    expect(tools.filter((tool) => voiceToolVisible(tool, FAST, "tool_only"))).toEqual([
       "voice_speak",
       "voice_release_draft",
     ]);
-    expect(tools.filter((tool) => voiceToolVisible(tool, THREAD))).toEqual([
+    expect(tools.filter((tool) => voiceToolVisible(tool, FAST, "prefix_speak_silent"))).toEqual([]);
+    expect(tools.filter((tool) => voiceToolVisible(tool, THREAD, "tool_only"))).toEqual([
       "voice_speak",
+      "voice_share_notes",
+      "bash",
+      "t3_thread_send",
+    ]);
+    expect(tools.filter((tool) => voiceToolVisible(tool, THREAD, "prefix_speak_silent"))).toEqual([
       "voice_share_notes",
       "bash",
       "t3_thread_send",

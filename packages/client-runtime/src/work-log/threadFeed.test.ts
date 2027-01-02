@@ -18,6 +18,8 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { LIVE_VOICE_CONTEXT_KIND } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   resolveT3McpToolDefinition,
@@ -872,6 +874,65 @@ describe("buildThreadFeed", () => {
     };
     const feed = buildThreadFeed([projected(withdrawn, 0), projected(reply, 1)]);
     expect(feed).toMatchObject([{ type: "message", message: { text: "Done" } }]);
+  });
+
+  it("hides plain assistant replies on tool-only voice duplex segments while keeping typed steers in the same run visible", () => {
+    const sharedRun = RunId.make("run-duplex");
+    const duplexUser: OrchestrationV2TurnItem = {
+      ...userMessage("2026-06-20T00:00:01.000Z"),
+      runId: sharedRun,
+      context: {
+        version: 1,
+        records: [
+          {
+            version: 1,
+            contextId: ComposerContextId.make("fork_live_voice"),
+            kind: LIVE_VOICE_CONTEXT_KIND,
+            label: "Live voice",
+            payload: { replyMode: "text", duplex: { track: "slow", speakingPolicy: "tool_only" } },
+          },
+        ],
+      },
+    };
+    const leakedPlain: OrchestrationV2TurnItem = {
+      ...assistantMessage(),
+      ...base("item-leaked", "2026-06-20T00:00:02.000Z", 1),
+      runId: sharedRun,
+      text: "Leaked plain text that should stay hidden.",
+    };
+    const typedSteer: OrchestrationV2TurnItem = {
+      ...userMessage("2026-06-20T00:00:03.000Z"),
+      ...base("item-typed-user", "2026-06-20T00:00:03.000Z", 2),
+      runId: sharedRun,
+      context: {
+        version: 1,
+        records: [
+          {
+            version: 1,
+            contextId: ComposerContextId.make("fork_live_voice"),
+            kind: LIVE_VOICE_CONTEXT_KIND,
+            label: "Live voice",
+            payload: { surface: "typed", duplex: { track: "slow" } },
+          },
+        ],
+      },
+    };
+    const typedReply: OrchestrationV2TurnItem = {
+      ...assistantMessage(),
+      ...base("item-typed-reply", "2026-06-20T00:00:04.000Z", 3),
+      runId: sharedRun,
+      text: "Visible typed reply.",
+    };
+    const feed = buildThreadFeed([
+      projected(duplexUser, 0),
+      projected(leakedPlain, 1),
+      projected(typedSteer, 2),
+      projected(typedReply, 3),
+    ]);
+    const assistantTexts = feed
+      .filter((entry) => entry.type === "message" && entry.message.role === "assistant")
+      .map((entry) => (entry.type === "message" ? entry.message.text : ""));
+    expect(assistantTexts).toEqual(["Visible typed reply."]);
   });
 
   it("times a run from its own rows when the prompt above it is another run's", () => {
