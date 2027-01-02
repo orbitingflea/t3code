@@ -2303,6 +2303,7 @@ interface ActiveAcpTurn {
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
   readonly unawaitedToolCallIds: Set<string>;
+  readonly daemonToolCallIds: Set<string>;
   readonly plans: Map<
     string,
     {
@@ -3921,8 +3922,31 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const unassignedEndedDetachedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         // Ended detached awaited command ids owned by the currently offered continuation wake.
         const activeContinuationEndedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        const isTurnDaemonTool = (
+          context: ActiveAcpTurn | null | undefined,
+          tool: AcpToolCallState,
+        ): boolean =>
+          context?.daemonToolCallIds.has(tool.toolCallId) === true ||
+          flavor.toolDaemonOutlivesPrompt?.(tool) === true;
+
+        const isAnyDaemonTool = (tool: AcpToolCallState): boolean => {
+          const active = Ref.getUnsafe(activeTurn);
+          if (active?.tools.has(tool.toolCallId) === true) return isTurnDaemonTool(active, tool);
+          return isTurnDaemonTool(Ref.getUnsafe(detachedUnawaitedTools).get(tool.toolCallId), tool);
+        };
+
+        const isTurnAwaitedOutlivingTool = (
+          context: ActiveAcpTurn | null | undefined,
+          tool: AcpToolCallState,
+        ): boolean =>
+          !isTurnDaemonTool(context, tool) && flavor.toolOutlivesPrompt?.(tool) === true;
+
+        const isAnyAwaitedOutlivingTool = (tool: AcpToolCallState): boolean =>
+          !isAnyDaemonTool(tool) && flavor.toolOutlivesPrompt?.(tool) === true;
+
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
+          !isAnyDaemonTool(tool) &&
           flavor.postSettleCommandHold?.isCommand(tool) === true;
         /** Progress of a command that runs on after the reply; it does not reopen the reply. */
         const isSilentCommandProgress = (
@@ -3940,6 +3964,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const tool = context.tools.get(update.toolCallId);
           return tool !== undefined && isDetachableOpenPromptCommand(tool);
         };
+
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
           sessionId: string | null,
           options?: { readonly excludeHoldExpired?: boolean; readonly commandsOnly?: boolean },
@@ -3956,7 +3981,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               continue;
             }
             const tool = owner.tools.get(toolCallId);
-            if (tool === undefined || flavor.toolDaemonOutlivesPrompt?.(tool) === true) continue;
+            if (tool === undefined || isTurnDaemonTool(owner, tool)) continue;
             if (options?.commandsOnly) {
               if (isDetachableOpenPromptCommand(tool)) return true;
               continue;
@@ -4171,12 +4196,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const endedDetachedToolLimit = 16;
         const detachUnawaitedTools = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           const toDetach = new Set<string>(context.unawaitedToolCallIds);
-          if (flavor.toolDaemonOutlivesPrompt !== undefined) {
+          if (flavor.toolDaemonOutlivesPrompt !== undefined || context.daemonToolCallIds.size > 0) {
             for (const tool of context.tools.values()) {
               const status = toolStatus(tool.status);
               if (
                 (status === "pending" || status === "running") &&
-                flavor.toolDaemonOutlivesPrompt(tool) === true
+                isTurnDaemonTool(context, tool)
               ) {
                 toDetach.add(tool.toolCallId);
               }
@@ -6926,7 +6951,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 toolStatus(tool.status) === "running" &&
                 !context.unawaitedToolCallIds.has(tool.toolCallId) &&
                 !idlePinTracker.isTracked(context.nativeThreadId, tool.toolCallId) &&
-                flavor.toolOutlivesPrompt(tool)
+                isTurnAwaitedOutlivingTool(context, tool)
               )
                 return true;
             }
@@ -7374,6 +7399,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : next;
           const toolCall = flavor.normalizeToolCall?.(merged) ?? merged;
           context.tools.set(toolCall.toolCallId, toolCall);
+          if (flavor.toolDaemonOutlivesPrompt?.(toolCall) === true) {
+            context.daemonToolCallIds.add(toolCall.toolCallId);
+          }
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
           if (
@@ -8279,7 +8307,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             active.finalizedStatus === "completed" &&
             activeTool !== undefined &&
             (active.unawaitedToolCallIds.has(update.toolCallId) ||
-              flavor.toolDaemonOutlivesPrompt?.(activeTool) === true)
+              isTurnDaemonTool(active, activeTool))
               ? active
               : undefined) ?? (yield* Ref.get(detachedUnawaitedTools)).get(update.toolCallId);
           if (owner === undefined) return none;
@@ -11656,7 +11684,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (options?.keepsRunningCommands === true && isDetachableOpenPromptCommand(tool)) {
               continue;
             }
-            if (!acpCompletedTurnShouldTerminalizeTool(tool, { ...flavor, extractSubagentUpdate }))
+            if (
+              !acpCompletedTurnShouldTerminalizeTool(tool, {
+                ...flavor,
+                toolDaemonOutlivesPrompt: (t) => isTurnDaemonTool(context, t),
+                extractSubagentUpdate,
+              })
+            )
               continue;
             if (options?.unstartedOnly === true && tool.status !== "pending") continue;
             yield* emitTool(context, tool, status);
@@ -11824,7 +11858,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* keepAwaitingTools(
               context,
               (tool) =>
-                toolStatus(tool.status) === "running" && flavor.toolOutlivesPrompt?.(tool) === true,
+                toolStatus(tool.status) === "running" && isTurnAwaitedOutlivingTool(context, tool),
             );
           }
           const settledStatus = context.interrupted ? "interrupted" : status;
@@ -12536,8 +12570,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           carryoverSubagents,
           idleOutlivingSubagents,
           nativeMetadataBySessionId,
-          toolOutlivesPrompt: flavor.toolOutlivesPrompt,
-          toolDaemonOutlivesPrompt: flavor.toolDaemonOutlivesPrompt,
+          toolOutlivesPrompt:
+            flavor.toolOutlivesPrompt === undefined ? undefined : isAnyAwaitedOutlivingTool,
+          toolDaemonOutlivesPrompt:
+            flavor.toolDaemonOutlivesPrompt === undefined ? undefined : isAnyDaemonTool,
           promptFailure: flavor.promptFailure,
           isSubagentTool: (tool) => extractSubagentUpdate(tool) !== undefined,
           isCompactionMessage,
@@ -13657,7 +13693,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           hasRunningDetachedCommand: () => {
             for (const [toolCallId, owner] of Ref.getUnsafe(detachedUnawaitedTools)) {
               const tool = owner.tools.get(toolCallId);
-              if (tool === undefined || flavor.toolDaemonOutlivesPrompt?.(tool) === true) continue;
+              if (tool === undefined || isTurnDaemonTool(owner, tool)) continue;
               const status = toolStatus(tool.status);
               if (status === "pending" || status === "running") return true;
             }
@@ -13680,8 +13716,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           promptFailure: flavor.promptFailure,
           clearPromptDelivery: (c) => promptDelivery.clearTurnDelivery(c),
           isBlockingTool: (tool) =>
-            acpCompletedTurnShouldTerminalizeTool(tool, { ...flavor, extractSubagentUpdate }) ||
-            toolStatus(tool.status) === "waiting",
+            acpCompletedTurnShouldTerminalizeTool(tool, {
+              ...flavor,
+              toolDaemonOutlivesPrompt: isAnyDaemonTool,
+              extractSubagentUpdate,
+            }) || toolStatus(tool.status) === "waiting",
           subagentBlocksSettlement: acpSubagentStatusBlocksTurnSettlement,
           quarantineNativeTransport: quarantineNativeTransportAtGeneration,
           advanceCallbackGeneration: advanceRuntimeCallbackGeneration,
@@ -14034,6 +14073,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               subagentsBySessionId: new Map(),
               pendingSubagentNotifications: new Map(),
               unawaitedToolCallIds: new Set(),
+              daemonToolCallIds: new Set(),
               plans: new Map(),
               interrupted: false,
               interruptRequested: false,
@@ -15231,6 +15271,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           return owner.nativeThreadId === context.nativeThreadId &&
                             tool !== undefined &&
                             toolStatus(tool.status) === "running" &&
+                            !isTurnDaemonTool(owner, tool) &&
                             outlives(tool)
                             ? [toolCallId]
                             : [];
@@ -15283,6 +15324,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (tool) =>
                       toolStatus(tool.status) === "running" &&
                       !idlePinTracker.isTracked(context.nativeThreadId, tool.toolCallId) &&
+                      !isTurnDaemonTool(context, tool) &&
                       outlives(tool),
                   );
                   if (awaited) {

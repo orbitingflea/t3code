@@ -40,6 +40,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import { T3BashUnavailableError } from "../../fork/backgroundJobs/BashAccess.ts";
 import { makeTurnInput as makeBaseTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
 import { makeStubAcpSessionRuntime } from "./antigravityForegroundIdle.testkit.ts";
+import { antigravityToolKeepsSessionAlive } from "../acpIdlePinning/antigravityDaemonPin.ts";
 import {
   antigravityAwaitedToolOutlivesPrompt,
   antigravityToolDaemonOutlivesPrompt,
@@ -91,6 +92,7 @@ function makeHarness(
       ProviderAdapter.ProviderAdapterProtocolError
     >;
     readonly supportsCompaction?: boolean;
+    readonly toolKeepsSessionAlive?: AcpAdapterFlavor["toolKeepsSessionAlive"];
   },
 ) {
   const sessionId = options?.sessionId ?? "sess-1";
@@ -208,6 +210,9 @@ function makeHarness(
     steersWithPrompt: () => true,
     toolOutlivesPrompt: antigravityAwaitedToolOutlivesPrompt,
     toolDaemonOutlivesPrompt: antigravityToolDaemonOutlivesPrompt,
+    ...(options?.toolKeepsSessionAlive === undefined
+      ? {}
+      : { toolKeepsSessionAlive: options.toolKeepsSessionAlive }),
     extractSubagentUpdate: (tool: AcpToolCallState) => {
       if (tool.title !== "Run invoke_subagent") return undefined;
       return {
@@ -1905,6 +1910,79 @@ describe("ACP foreground-idle early release", () => {
         const tm2 = yield* Effect.forkChild(hMissing.takeTerminal(missingOpened.eventQueue));
         yield* Deferred.succeed(pmCompact, { stopReason: "end_turn" });
         assert.strictEqual((yield* Fiber.join(tm2)).status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps daemon tools detached across turns when a progress update clears rawInput to null",
+    () =>
+      Effect.gen(function* () {
+        const h = makeHarness({
+          toolKeepsSessionAlive: antigravityToolKeepsSessionAlive,
+          probeDiskSandwich: () => Effect.succeed({ kind: "error" }),
+        });
+        const { session, thread, eventQueue } = yield* h.open();
+
+        // Turn 1 starts a daemon tool, then receives a progress update with rawInput: null.
+        yield* session.startTurn(h.makeTurnInput(thread, 1, "start dev server"));
+        const p1 = yield* h.awaitPrompt(0);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "daemon-null-input",
+          kind: "execute",
+          title: "Run dev server",
+          status: "in_progress",
+          rawInput: { CommandLine: "vite", IsDaemon: true },
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "daemon-null-input",
+          status: "in_progress",
+          rawInput: null,
+        });
+        yield* h.emitUpdate({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Dev server started." },
+        });
+
+        // Turn 1 completes while the daemon stays running.
+        const term1Fiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(p1, { stopReason: "end_turn" });
+        yield* TestClock.adjust("1 second");
+        const term1 = yield* Fiber.join(term1Fiber);
+        assert.strictEqual(term1.status, "completed");
+
+        const daemonUpdatesAfterT1 = h.eventsLog.filter(
+          (e): e is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn_item.updated" }> =>
+            e.type === "turn_item.updated" &&
+            e.turnItem.nativeItemRef?.nativeId === "daemon-null-input",
+        );
+        // Daemon must not be falsely terminalized when Turn 1 completes.
+        assert.isFalse(daemonUpdatesAfterT1.some((e) => e.turnItem.status === "completed"));
+
+        // Start Turn 2, then complete the daemon from Turn 1.
+        yield* session.startTurn(h.makeTurnInput(thread, 2, "follow-up"));
+        const p2 = yield* h.awaitPrompt(1);
+        yield* h.emitUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "daemon-null-input",
+          status: "completed",
+        });
+
+        const term2Fiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* Deferred.succeed(p2, { stopReason: "end_turn" });
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual((yield* Fiber.join(term2Fiber)).status, "completed");
+
+        const completedDaemon = h.eventsLog.findLast(
+          (e): e is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn_item.updated" }> =>
+            e.type === "turn_item.updated" &&
+            e.turnItem.nativeItemRef?.nativeId === "daemon-null-input" &&
+            e.turnItem.status === "completed",
+        );
+        assert.isDefined(completedDaemon);
+        // Completion must stay attributed to Turn 1, not Turn 2.
+        assert.strictEqual(completedDaemon.turnItem.runId, RunId.make("run:thread-1:1"));
       }).pipe(Effect.provide(layerSession)),
   );
 });
