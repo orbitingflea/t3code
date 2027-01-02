@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
@@ -43,7 +44,9 @@ const makeAgent = Effect.fnUntraced(function* (
   const child = ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Deferred.await(exit),
-    exitStatus: Effect.never,
+    exitStatus: Deferred.await(exit).pipe(
+      Effect.map((code): ChildProcessSpawner.ExitStatus => ({ _tag: "Exited", code })),
+    ),
     isRunning: Deferred.isDone(exit).pipe(Effect.map((done) => !done)),
     kill: () => end(143),
     stdin: Sink.forEach((chunk: Uint8Array) =>
@@ -340,5 +343,82 @@ describe("makeSharedAcpProcesses", () => {
       const failure = yield* b.runtime.prompt({ prompt: [] }).pipe(Effect.flip);
       expect(failure).toMatchObject({ _tag: "AcpProcessExitedError", code: 143 });
     }),
+  );
+
+  it.effect(
+    "completes containment when one client closes while another keeps the shared process alive",
+    () =>
+      Effect.gen(function* () {
+        const { agents, connect } = yield* setup();
+        const [a, b] = yield* Effect.all([connect("a"), connect("b")]);
+        yield* a.runtime.start();
+        yield* b.runtime.start();
+        const agent = agents[0]!;
+
+        yield* a.close;
+        yield* a.runtime.containAfterClose!;
+
+        yield* agent.say(chunk("session-2", "still alive"));
+        expect(yield* Queue.take(b.updates)).toBe("session-2:still alive");
+
+        yield* b.close;
+        yield* b.runtime.containAfterClose!;
+        expect(yield* agent.exited).toBe(143);
+      }),
+  );
+
+  it.effect(
+    "reports detached connection exitStatus and isRunning without masking a stopped process",
+    () =>
+      Effect.gen(function* () {
+        const processes = yield* makeSharedAcpProcesses<void>();
+        const agent = yield* makeAgent(answerLikeAnAgent);
+        const start = Effect.succeed({ launch: undefined, agent: agent.agent });
+
+        const scopeA = yield* Scope.make();
+        const connA = yield* processes
+          .connect({ key: "agent", start, onSession: () => Effect.void })
+          .pipe(Effect.provideService(Scope.Scope, scopeA));
+
+        const scopeB = yield* Scope.make();
+        const connB = yield* processes
+          .connect({ key: "agent", start, onSession: () => Effect.void })
+          .pipe(Effect.provideService(Scope.Scope, scopeB));
+
+        expect(yield* connA.agent.child.isRunning).toBe(true);
+        expect(yield* connB.agent.child.isRunning).toBe(true);
+
+        yield* Scope.close(scopeA, Exit.void);
+        const detachedStatus = yield* connA.agent.child.exitStatus.pipe(
+          Effect.timeoutOption("50 millis"),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("50 millis");
+        expect(yield* Fiber.join(detachedStatus)).toEqual(
+          Option.some({
+            _tag: "Exited",
+            code: ChildProcessSpawner.ExitCode(0),
+          }),
+        );
+        expect(yield* connA.agent.child.isRunning).toBe(false);
+        expect(yield* connB.agent.child.isRunning).toBe(true);
+
+        yield* Scope.close(scopeB, Exit.void);
+        const exitStatusSettled = yield* Deferred.make<ChildProcessSpawner.ExitStatus>();
+        const exitStatusFiber = yield* connB.agent.child.exitStatus.pipe(
+          Effect.tap((status) => Deferred.succeed(exitStatusSettled, status)),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Effect.yieldNow;
+        expect(yield* Deferred.isDone(exitStatusSettled)).toBe(false);
+        expect(yield* connB.agent.child.isRunning).toBe(true);
+
+        yield* agent.end(143);
+        expect(yield* Fiber.join(exitStatusFiber)).toEqual({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(143),
+        });
+        expect(yield* connB.agent.child.isRunning).toBe(false);
+      }),
   );
 });
