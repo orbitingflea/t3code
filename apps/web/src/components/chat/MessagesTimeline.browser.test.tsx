@@ -3178,6 +3178,7 @@ describe("MessagesTimeline reopened thread", () => {
 
   it("follows live growth smoothly after a sync that brought nothing new", async () => {
     setup();
+    using _showAll = useShowAllToolCalls();
     const routeThreadKey = `environment-local:thread-resync-${Math.random().toString(36).slice(2)}`;
     const entries = [
       message("Do the task", {}, "resync-prompt"),
