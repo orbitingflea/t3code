@@ -71,7 +71,7 @@ export function toolOnlyHiddenItemIds(
       const previous = visibilityByRun.get(item.runId);
       visibilityByRun.set(item.runId, {
         policy,
-        allowsSilent: policy !== "direct" || previous?.allowsSilent === true,
+        allowsSilent: policy !== "direct" || previous?.allowsSilent !== false,
       });
     } else if (
       item.deferredWork !== undefined ||

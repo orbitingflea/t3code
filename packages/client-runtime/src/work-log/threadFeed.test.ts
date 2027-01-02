@@ -1011,6 +1011,25 @@ describe("buildThreadFeed", () => {
     expect(midRunTexts("[SIL", true)).toEqual([]);
     expect(midRunTexts("Visible mid-run reply")).toEqual(["Visible mid-run reply"]);
 
+    const midRunWithNotification = buildThreadFeed([
+      projected(userMessage("2026-06-20T00:00:01.000Z"), 0),
+      projected(
+        {
+          ...base("item-mid-run-notif", "2026-06-20T00:00:03.000Z", 1),
+          runId: midRunId,
+          type: "notification",
+          source: { kind: "background_task" },
+          outcome: "completed",
+          summary: "Background task finished.",
+        },
+        1,
+      ),
+      projected(midRunAssistant("[SILENT]"), 2),
+    ]).flatMap((entry) =>
+      entry.type === "message" && entry.message.role === "assistant" ? [entry.message.text] : [],
+    );
+    expect(midRunWithNotification).toEqual([]);
+
     const collapsedRunId = RunId.make("run-collapsed-runner-create");
     const collapsedTexts = (text: string) =>
       buildThreadFeed([
