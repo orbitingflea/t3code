@@ -7,6 +7,7 @@ import { Volume2Icon } from "lucide-react";
 import { use } from "react";
 
 import { AssistantCitationSource } from "../../components/chat/AssistantCitationSource";
+import { threadLinkOrigins } from "../../components/chat/MarkdownThreadLink";
 import { toastReadAloudError } from "../../components/chat/ReadAloudButton";
 import { AssistantMessageMeta } from "../../components/chat/TimelineAssistantRows";
 import { TimelineRowCtx, type TimelineRow } from "../../components/chat/timelineRowContext";
@@ -32,7 +33,9 @@ export function SpokenMessageTimelineRow({
   const gt = useGT();
   const { spokenMessage } = row;
   const speaking = spokenMessage.status === "speaking";
-  const renderedMarkdown = spokenCallMessageMarkdown(spokenMessage);
+  const renderedMarkdown = spokenCallMessageMarkdown(spokenMessage, {
+    appOrigins: threadLinkOrigins(ctx.threadRef?.environmentId ?? null),
+  });
   const speechMatchesRendered = renderedMarkdown === spokenMessage.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.id}`;
 

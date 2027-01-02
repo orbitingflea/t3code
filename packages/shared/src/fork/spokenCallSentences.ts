@@ -1,8 +1,8 @@
 import { GFM, parser as markdownParser } from "@lezer/markdown";
 
-import { decodeMarkdownString } from "../markdownLinks.ts";
+import { parseAssistantCitationHref } from "../assistantCitations.ts";
+import { decodeMarkdownString, normalizeMarkdownLinkDestination } from "../markdownLinks.ts";
 import { parseThreadLinkHref } from "../threadLinks.ts";
-import { parseUrl } from "../url.ts";
 
 export interface SpokenCallSentenceSpan {
   readonly text: string;
@@ -21,6 +21,11 @@ export interface SpokenCallCutoffResult {
   readonly cutoffCharIndex: number;
 }
 
+export interface SpokenCallMessageMarkdownOptions {
+  /** Origins serving T3 Code whose thread links render as chips instead of keeping their label. */
+  readonly appOrigins?: ReadonlyArray<string> | undefined;
+}
+
 const CUTOFF_MARKER = "[Stopped here]";
 const CUTOFF_MARKER_LABEL = normalizeLinkLabel(CUTOFF_MARKER.slice(1, -1));
 const cutoffMarkdownParser = markdownParser.configure(GFM);
@@ -29,6 +34,7 @@ type MarkdownTree = ReturnType<typeof cutoffMarkdownParser.parse>;
 type MarkdownNode = ReturnType<MarkdownTree["resolveInner"]>;
 
 const INLINE_LINK_NODE_NAMES = new Set(["Link", "Image", "Autolink", "URL"]);
+const CODE_NODE_NAMES = new Set(["InlineCode", "CodeBlock", "FencedCode"]);
 const TABLE_ROW_NODE_NAMES = new Set(["TableHeader", "TableRow"]);
 const LIST_MARKER_RE = /(?:[-*+]|\d+[.)])(?=\s|$)/g;
 const CONTAINER_PREFIX_RE = /^(?:[ \t]*>|[ \t]*(?:[-*+]|\d+[.)])(?=[ \t]|$)|[ \t]+)*/;
@@ -47,11 +53,6 @@ function normalizeLinkLabel(label: string): string {
   return label.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-function unwrapDestination(raw: string): string {
-  const trimmed = raw.trim();
-  return trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;
-}
-
 function collectDefinedLinkDestinations(text: string, tree: MarkdownTree): Map<string, string> {
   const destinations = new Map<string, string>();
   tree.iterate({
@@ -64,7 +65,9 @@ function collectDefinedLinkDestinations(text: string, tree: MarkdownTree): Map<s
           const urlNode = ref.node.getChild("URL");
           destinations.set(
             key,
-            urlNode === null ? "" : unwrapDestination(text.slice(urlNode.from, urlNode.to)),
+            urlNode === null
+              ? ""
+              : normalizeMarkdownLinkDestination(text.slice(urlNode.from, urlNode.to)),
           );
         }
       }
@@ -107,7 +110,10 @@ function resolveLinkOrImage(
 
   if (openParen !== null) {
     return {
-      href: urlNode === null ? "" : unwrapDestination(text.slice(urlNode.from, urlNode.to)),
+      href:
+        urlNode === null
+          ? ""
+          : normalizeMarkdownLinkDestination(text.slice(urlNode.from, urlNode.to)),
       labelEnd: closeBracket?.from ?? openParen.from - 1,
       labelIsReferenceKey: false,
     };
@@ -234,10 +240,11 @@ function insertCutoffAroundFencedCode(
   return null;
 }
 
-function isThreadLinkHref(rawHref: string): boolean {
+function isReplacedLinkHref(rawHref: string, appOrigins: ReadonlyArray<string>): boolean {
   const href = decodeMarkdownString(rawHref);
-  const origin = parseUrl(href)?.origin;
-  return parseThreadLinkHref(href, origin && origin !== "null" ? [origin] : []) !== null;
+  return (
+    parseThreadLinkHref(href, appOrigins) !== null || parseAssistantCitationHref(href) !== null
+  );
 }
 
 function adjustCutoffOutOfInlineLinks(
@@ -245,6 +252,7 @@ function adjustCutoffOutOfInlineLinks(
   tree: MarkdownTree,
   node: MarkdownNode,
   cutoff: number,
+  appOrigins: ReadonlyArray<string>,
 ): number {
   let definedDestinations: Map<string, string> | null = null;
   const getDefinedDestinations = () =>
@@ -266,7 +274,7 @@ function adjustCutoffOutOfInlineLinks(
       if (
         !inLabel ||
         resolved.labelIsReferenceKey ||
-        isThreadLinkHref(resolved.href) ||
+        isReplacedLinkHref(resolved.href, appOrigins) ||
         getDefinedDestinations().has(CUTOFF_MARKER_LABEL)
       ) {
         adjusted = cur.to;
@@ -277,6 +285,25 @@ function adjustCutoffOutOfInlineLinks(
   }
 
   return adjusted;
+}
+
+function adjustCutoffOutOfHardBreak(text: string, tree: MarkdownTree, cutoff: number): number {
+  const node = tree.resolveInner(cutoff, -1);
+  const hardBreak = findAncestor(node, "HardBreak");
+  if (hardBreak !== null && hardBreak.from < cutoff && cutoff < hardBreak.to) {
+    return hardBreak.from;
+  }
+  // @lezer/markdown only emits HardBreak for LF; match CommonMark CRLF backslash breaks too.
+  if (
+    cutoff > 0 &&
+    text[cutoff - 1] === "\\" &&
+    text.startsWith("\r\n", cutoff) &&
+    node.name !== "Escape" &&
+    findAncestor(node, CODE_NODE_NAMES) === null
+  ) {
+    return cutoff - 1;
+  }
+  return cutoff;
 }
 
 function clampTableRowCutoff(row: MarkdownNode, columnCount: number, cutoff: number): number {
@@ -325,13 +352,16 @@ function adjustCutoffInTable(text: string, tree: MarkdownTree, cutoff: number): 
  * The whole spoken text as one Markdown document, with a marker where an interrupted call
  * stopped. Splitting at the cutoff instead would break lists and emphasis that span it.
  */
-export function spokenCallMessageMarkdown(spokenMessage: {
-  readonly status: "speaking" | "completed" | "interrupted";
-  readonly text: string;
-  readonly heardCount: number;
-  readonly totalSentences: number;
-  readonly cutoffCharIndex: number;
-}): string {
+export function spokenCallMessageMarkdown(
+  spokenMessage: {
+    readonly status: "speaking" | "completed" | "interrupted";
+    readonly text: string;
+    readonly heardCount: number;
+    readonly totalSentences: number;
+    readonly cutoffCharIndex: number;
+  },
+  options?: SpokenCallMessageMarkdownOptions,
+): string {
   const { status, text, heardCount, totalSentences, cutoffCharIndex } = spokenMessage;
   if (status !== "interrupted" || heardCount >= totalSentences) return text;
   const clampedCutoff = Math.max(0, Math.min(cutoffCharIndex, text.length));
@@ -344,14 +374,26 @@ export function spokenCallMessageMarkdown(spokenMessage: {
   const fencedResult = insertCutoffAroundFencedCode(text, tree, initialNode, clampedCutoff);
   if (fencedResult !== null) return fencedResult;
 
-  const afterLinks = adjustCutoffOutOfInlineLinks(text, tree, initialNode, clampedCutoff);
-  const insertionIndex = adjustCutoffInTable(text, tree, afterLinks);
+  const appOrigins = options?.appOrigins ?? [];
+  const afterLinks = adjustCutoffOutOfInlineLinks(
+    text,
+    tree,
+    initialNode,
+    clampedCutoff,
+    appOrigins,
+  );
+  const insertionIndex = adjustCutoffOutOfHardBreak(
+    text,
+    tree,
+    adjustCutoffInTable(text, tree, afterLinks),
+  );
 
   const heard = text.slice(0, insertionIndex);
   const unheard = text.slice(insertionIndex);
-  const before = /\s$/.test(heard) ? "" : " ";
-  // A space before closing emphasis, as in `**完成。**`, would leave the asterisks as text.
-  const after = unheard.length === 0 || /^[\s*_~]/.test(unheard) ? "" : " ";
+  const before = heard.length === 0 || /\s$/.test(heard) ? "" : " ";
+  // A space before closing emphasis (`**完成。**`) or a backslash hard break (`\\\n`) would break it.
+  const after =
+    unheard.length === 0 || /^[\s*_~]/.test(unheard) || /^\\\r?\n/.test(unheard) ? "" : " ";
   return `${heard}${before}${CUTOFF_MARKER}${after}${unheard}`;
 }
 

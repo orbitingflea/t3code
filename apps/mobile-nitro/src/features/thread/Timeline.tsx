@@ -138,7 +138,11 @@ import {
 import { renderArtifactTemplate } from "./ArtifactTemplateCard.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
-import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
+import {
+  MessageMarkdown,
+  readEnvironmentAppOrigins,
+  useThreadLinkPress,
+} from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ToolActivityIconView, useMcpServerIcon } from "./ToolActivityIcon.tsx";
@@ -2396,7 +2400,11 @@ function isMessageEntry(entry: ThreadFeedEntry): entry is MessageEntry {
 /** What a message's cell renders. */
 function readMessageEntryMarkdown(threadRef: ScopedThreadRef, entry: MessageEntry): string {
   if (entry.type === "sent-message") return entry.text;
-  if (entry.type === "spoken-message") return spokenCallMessageMarkdown(entry.spokenMessage);
+  if (entry.type === "spoken-message") {
+    return spokenCallMessageMarkdown(entry.spokenMessage, {
+      appOrigins: readEnvironmentAppOrigins(threadRef.environmentId),
+    });
+  }
   const { message } = entry;
   if (message.role === "user") {
     // The prompt of an automation or of a thread move is not what the cell shows.
@@ -2507,7 +2515,9 @@ function SpokenMessageEntry(props: {
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           onCite={onCite}
-          text={spokenCallMessageMarkdown(spokenMessage)}
+          text={spokenCallMessageMarkdown(spokenMessage, {
+            appOrigins: readEnvironmentAppOrigins(threadRef.environmentId),
+          })}
           renderTemplate={renderTemplate}
         />
       </View>
