@@ -979,7 +979,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             "voice-1": {
               status: "completed",
               transcript: `Spoken follow-up https://t3.test/api/hooks/h/${"z".repeat(30)} done`,
-              selectionOffsets: [7, 16, 48],
+              selectionOffsets: [7, 16, 22, 48],
               updatedAt: "2026-12-20T01:00:00.000Z",
             },
           },
@@ -990,6 +990,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
                 selections: [
                   { atMs: 900, text: "save button" },
                   { atMs: 1_900, text: `https://t3.test/api/hooks/h/${"s".repeat(43)}` },
+                  { atMs: 2_200, text: "host" },
                   { atMs: 2_500, text: "webhook" },
                 ],
               }),
@@ -1028,7 +1029,9 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(text).toContain("[withheld]");
         expect(text).not.toContain("sss");
         expect(text).not.toContain("zzz");
-        expect(text).toContain('[withheld] [selected: "webhook"] done');
+        expect(text).toContain(
+          'https://t3.test/api/hooks/h/[withheld] [selected: "host"] [selected: "webhook"] done',
+        );
         expect(text).toContain("<assistant_citations>");
         expect(text).toContain("Quoted excerpt");
         expect(text).toContain("Clarify this");

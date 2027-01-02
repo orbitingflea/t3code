@@ -65,7 +65,7 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
   const changed = new Map<object, { readonly read: ReadSelection; readonly at: number }>();
   const watched = new Map<Window, () => void>();
   const activeTerminals = new Set<object>();
-  const pressed = new Set<Window>();
+  const pressed = new Set<object>();
   let currentEnvironmentId = target?.environmentId;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -75,11 +75,21 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
     environmentId === null ||
     environmentId === currentEnvironmentId;
 
+  const readMainWindow = () =>
+    matchesEnvironment(windowTimelineEnvironmentId(window)) ? readWindowSelection(window) : "";
+
+  const clearSource = (source: object) => {
+    changed.delete(source);
+    record(source, "", Date.now());
+  };
+
   const flush = () => {
     clearTimeout(timer);
-    if (pressed.size > 0) return;
-    for (const [source, { read, at }] of changed) record(source, read(), at);
-    changed.clear();
+    for (const [source, { read, at }] of changed) {
+      if (pressed.has(source)) continue;
+      changed.delete(source);
+      record(source, read(), at);
+    }
   };
   const settle = () => {
     clearTimeout(timer);
@@ -92,10 +102,7 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
   };
 
   const watch = (view: Window) => {
-    const read = () =>
-      view === window && !matchesEnvironment(windowTimelineEnvironmentId(window))
-        ? ""
-        : readWindowSelection(view);
+    const read = view === window ? readMainWindow : () => readWindowSelection(view);
     const onChange = () => change(view, read);
     const onPress = () => {
       pressed.add(view);
@@ -130,7 +137,7 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
       if (views.has(view)) continue;
       unwatch();
       watched.delete(view);
-      change(view, () => "");
+      clearSource(view);
     }
     for (const view of views) if (!watched.has(view)) watch(view);
   };
@@ -139,7 +146,7 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
       const entry = terminals.get(terminal);
       if (entry && matchesEnvironment(entry.environmentId)) continue;
       activeTerminals.delete(terminal);
-      change(terminal, () => "");
+      clearSource(terminal);
     }
     for (const [terminal, entry] of terminals) {
       if (!matchesEnvironment(entry.environmentId) || activeTerminals.has(terminal)) continue;
@@ -159,7 +166,7 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
       return;
     }
     if (activeTerminals.delete(terminal)) {
-      change(terminal, () => "");
+      clearSource(terminal);
     }
   };
   return {
@@ -168,9 +175,10 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
       if (next.environmentId === currentEnvironmentId) return;
       currentEnvironmentId = next.environmentId;
       syncWindows();
-      change(window, () =>
-        matchesEnvironment(windowTimelineEnvironmentId(window)) ? readWindowSelection(window) : "",
-      );
+      clearSource(window);
+      if (matchesEnvironment(windowTimelineEnvironmentId(window))) {
+        change(window, readMainWindow);
+      }
       syncTerminals();
       flush();
     },

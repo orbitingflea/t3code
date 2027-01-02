@@ -106,3 +106,25 @@ it("excludes text covered by a floating preview or clipped horizontally in a cod
     page.remove();
   }
 });
+
+it("clips right-to-left text horizontally according to rendered glyph positions", () => {
+  const page = document.createElement("div");
+  page.innerHTML = `<div data-chat-column style="position:fixed;inset:0 auto auto 0;width:400px;height:120px;font:16px/20px monospace">
+    <div id="scroll" style="height:120px;overflow:auto">
+      <div data-timeline-row-id="1" data-timeline-row-kind="message">
+        <div id="rtl" dir="rtl" style="height:30px;width:5ch;overflow:auto;white-space:pre">אבגדהוזחטי</div>
+      </div>
+    </div>
+  </div>`;
+  document.body.append(page);
+  const scroll = page.querySelector<HTMLElement>("#scroll")!;
+  const unregister = registerChatTimeline(scroll, () => scopedThreadKey(target));
+  try {
+    const shown = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
+    expect(shown).toContain("אבג");
+    expect(shown).not.toContain("חטי");
+  } finally {
+    unregister();
+    page.remove();
+  }
+});

@@ -9,6 +9,8 @@ const WEBHOOK_URL_TOKEN =
 export const withoutWebhookUrlToken = (text: string): string =>
   text.replace(WEBHOOK_URL_TOKEN, `$1${WITHHELD}`);
 
+const URL_PREFIX_BEFORE_PATH = /[A-Za-z][A-Za-z0-9+.-]*:\\*\/\\*\/[^\s"'<>]+$/;
+
 /**
  * Withholds webhook URL tokens and remaps character offsets so marks never land inside a URL.
  */
@@ -22,7 +24,7 @@ export function withoutWebhookUrlTokenWithOffsets(
   let redacted = "";
   let cursor = 0;
   const spans: Array<{
-    readonly matchStart: number;
+    readonly urlStart: number;
     readonly matchEnd: number;
     readonly redactedEnd: number;
     readonly delta: number;
@@ -32,11 +34,13 @@ export function withoutWebhookUrlTokenWithOffsets(
   for (const match of matches) {
     const matchStart = match.index;
     const matchEnd = matchStart + match[0].length;
+    const prefix = URL_PREFIX_BEFORE_PATH.exec(text.slice(cursor, matchStart));
+    const urlStart = matchStart - (prefix?.[0].length ?? 0);
     const replacement = `${match[1]}${WITHHELD}`;
     redacted += text.slice(cursor, matchStart) + replacement;
     cumulativeDelta += replacement.length - match[0].length;
     spans.push({
-      matchStart,
+      urlStart,
       matchEnd,
       redactedEnd: redacted.length,
       delta: cumulativeDelta,
@@ -49,7 +53,7 @@ export function withoutWebhookUrlTokenWithOffsets(
   const mappedOffsets = offsets.map((offset) => {
     let delta = 0;
     for (const span of spans) {
-      if (offset <= span.matchStart) return offset + delta;
+      if (offset <= span.urlStart) return offset + delta;
       if (offset <= span.matchEnd) return span.redactedEnd;
       delta = span.delta;
     }

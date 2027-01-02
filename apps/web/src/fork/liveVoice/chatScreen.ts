@@ -222,21 +222,41 @@ function textInBand(
     return low;
   };
 
-  /** The first character in [from, to) on one visual line whose middle is at or right of `x`. */
-  const firstRightOf = (x: number, from: number, to: number) => {
-    let low = from;
-    let high = to;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      const { end, box } = measureChar(middle, high);
-      if (box.width === 0 && box.height === 0) {
-        low = end;
-        continue;
-      }
-      if ((box.left + box.right) / 2 >= x) high = middle;
-      else low = end;
+  const isLowSurrogate = (index: number) => {
+    const code = text.charCodeAt(index);
+    return code >= 0xdc00 && code <= 0xdfff;
+  };
+
+  const collectHorizontal = (
+    from: number,
+    to: number,
+    intervals: ReadonlyArray<readonly [number, number]>,
+    spans: Array<[number, number]>,
+  ) => {
+    if (from >= to) return;
+    range.setStart(node, from);
+    range.setEnd(node, to);
+    const box = range.getBoundingClientRect();
+    if (box.width === 0 && box.height === 0) return;
+    if (!intervals.some(([l, r]) => box.right > l && box.left < r)) return;
+    const keep = () => {
+      const prev = spans.at(-1);
+      if (prev && prev[1] === from) prev[1] = to;
+      else spans.push([from, to]);
+    };
+    if (intervals.some(([l, r]) => box.left >= l && box.right <= r)) {
+      keep();
+      return;
     }
-    return low;
+    if (to - from <= 1 || (to - from === 2 && isLowSurrogate(from + 1))) {
+      const midX = (box.left + box.right) / 2;
+      if (intervals.some(([l, r]) => midX >= l && midX <= r)) keep();
+      return;
+    }
+    let mid = (from + to) >> 1;
+    if (isLowSurrogate(mid)) mid = mid + 1 < to ? mid + 1 : mid - 1;
+    collectHorizontal(from, mid, intervals, spans);
+    collectHorizontal(mid, to, intervals, spans);
   };
 
   const start = rect.top < band.top ? firstBelow(band.top, 0) : 0;
@@ -280,16 +300,13 @@ function textInBand(
             intervals = subtractHorizontal(intervals, occ.left, occ.right);
           }
         }
-        for (const [xLeft, xRight] of intervals) {
-          if (xRight - xLeft <= 1) continue;
-          if (lineBox.left >= xLeft && lineBox.right <= xRight) {
-            const slice = text.slice(cursor, lineEnd);
-            if (slice.length > 0) pieces.push(slice);
-            continue;
+        const visibleIntervals = intervals.filter(([l, r]) => r - l > 1);
+        if (visibleIntervals.length > 0) {
+          const spans: Array<[number, number]> = [];
+          collectHorizontal(cursor, lineEnd, visibleIntervals, spans);
+          for (const [spanStart, spanEnd] of spans) {
+            pieces.push(text.slice(spanStart, spanEnd));
           }
-          const hStart = lineBox.left < xLeft ? firstRightOf(xLeft, cursor, lineEnd) : cursor;
-          const hEnd = lineBox.right > xRight ? firstRightOf(xRight, hStart, lineEnd) : lineEnd;
-          if (hEnd > hStart) pieces.push(text.slice(hStart, hEnd));
         }
       }
       cursor = lineEnd;

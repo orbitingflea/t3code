@@ -103,6 +103,15 @@ it("ignores selections from other environments' terminals and pop-out windows", 
     notifyTerminalSelection(terminalA, () => "after switch", envA);
     observer.flush();
     expect(reported.at(-1)).toBe("after switch");
+
+    // Switching environments while the main window holds pointerdown still clears old sources.
+    observer.setTarget?.({ environmentId: envB });
+    const countBeforeSwitch = reported.length;
+    window.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    observer.setTarget?.({ environmentId: envA });
+    expect(reported.slice(countBeforeSwitch)).toContain("");
+    expect(reported.slice(countBeforeSwitch)).toContain("after switch");
+    window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
   } finally {
     observer.stop();
     notifyTerminalSelection(terminalA, null);
