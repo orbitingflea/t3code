@@ -198,6 +198,7 @@ import {
 import { withAcpThreadId } from "./fork/acpThreadEnvironment.ts";
 import {
   AcpModelCatalogUnavailableError,
+  findAdvertisedModelConfigOption,
   hasAdvertisedModels,
   isAcpModelCatalogUnavailableError,
   isAcpTurnStartRefusalError,
@@ -1201,7 +1202,7 @@ function canSwitchModelInSession(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
   models: EffectAcpSchema.SessionModelState | null | undefined,
 ): boolean {
-  return findModelConfigOption(configOptions) !== undefined || models != null;
+  return findAdvertisedModelConfigOption(configOptions, models) !== undefined || models != null;
 }
 
 const STEER_DELIVERY_BOUND = "2 seconds";
@@ -11112,8 +11113,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           )
             return;
           const configOptions = yield* runtime.getConfigOptions;
-          const option = findModelConfigOption(configOptions);
           const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+          const option = findAdvertisedModelConfigOption(configOptions, models);
+          observeAdvertisedModels(configOptions, models);
           // A picker can omit the model the session is already running.
           const current = option?.type === "select" ? option.currentValue : models?.currentModelId;
           if (current === model) return;
@@ -11122,7 +11124,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? flattenSelectChoices(option.options).some((choice) => choice.value === model)
               : models?.availableModels.some((choice) => choice.modelId === model);
           if (available === false) {
-            observeAdvertisedModels(configOptions, models);
             if (flavor.modelOptionArrivesLate !== true && !runtimeAdvertisedModels) {
               return yield* new AcpModelCatalogUnavailableError({
                 model: modelSelection.model,
@@ -11171,6 +11172,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             value: string | boolean,
           ) {
             return yield* runtime.setConfigOption(optionId, value).pipe(
+              Effect.tap((response) =>
+                Effect.sync(() =>
+                  observeAdvertisedModels(
+                    response.configOptions,
+                    startResult.sessionSetupResult.models,
+                  ),
+                ),
+              ),
               Effect.as(true),
               Effect.catchTags({
                 AcpRequestError: (error) =>
@@ -11207,8 +11216,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Stored catalog choices can expire; explicitly configured custom IDs
             // are validated by the agent instead.
             const isCustomModel = flavor.customModels?.includes(requestedModel) === true;
-            const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
             const modelState = startResult.sessionSetupResult.models;
+            const modelOption = findAdvertisedModelConfigOption(
+              yield* runtime.getConfigOptions,
+              modelState,
+            );
             if (modelOption?.type === "select") {
               if (
                 !isCustomModel &&
@@ -11221,8 +11233,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* runtime
                 .setConfigOption(modelOption.id, requestedModel, {
                   resendCurrentValue: flavor.alwaysSetModel === true,
+                  ...(isCustomModel ? { allowUnlistedValue: true } : {}),
                 })
-                .pipe(Effect.catch(rejectModel));
+                .pipe(
+                  Effect.tap((response) =>
+                    Effect.sync(() => observeAdvertisedModels(response.configOptions, modelState)),
+                  ),
+                  Effect.catch(rejectModel),
+                );
             } else if (
               modelState != null &&
               (isCustomModel ||
@@ -11448,6 +11466,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               nativeBuildConfigurationBySessionId.delete(startResult.sessionId);
             }
           }
+          observeAdvertisedModels(
+            yield* runtime.getConfigOptions,
+            startResult.sessionSetupResult.models,
+          );
           yield* validateModelSelection(modelSelection);
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);

@@ -36,13 +36,29 @@ export class AcpModelCatalogUnavailableError extends Schema.TaggedError<AcpModel
 
 export const isAcpModelCatalogUnavailableError = Schema.is(AcpModelCatalogUnavailableError);
 
+function findIdOnlyModelConfigOption(
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
+) {
+  return configOptions?.find(
+    (entry) => entry.type === "select" && entry.category == null && entry.id.trim() === "model",
+  );
+}
+
+export function findAdvertisedModelConfigOption(
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
+  models?: EffectAcpSchema.SessionModelState | null | undefined,
+) {
+  return (
+    findModelConfigOption(configOptions) ??
+    (models == null ? findIdOnlyModelConfigOption(configOptions) : undefined)
+  );
+}
+
 export function hasAdvertisedModels(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
   models: EffectAcpSchema.SessionModelState | null | undefined,
 ): boolean {
-  const option =
-    findModelConfigOption(configOptions) ??
-    configOptions?.find((entry) => entry.type === "select" && entry.id.trim() === "model");
+  const option = findModelConfigOption(configOptions) ?? findIdOnlyModelConfigOption(configOptions);
   if (
     option?.type === "select" &&
     (flattenSelectChoices(option.options).length > 0 || option.currentValue.trim().length > 0)
