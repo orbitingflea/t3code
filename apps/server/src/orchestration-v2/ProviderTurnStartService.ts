@@ -1319,9 +1319,11 @@ export const layer: Layer.Layer<
             source.ordinal >= contextBoundary,
         );
       const deliveredAttemptIds = new Set<RunAttemptId | null>();
+      const droppedTurnAttemptIds = new Set<RunAttemptId | null>();
       const deferredAttemptIds = new Set<RunAttemptId | null>();
       for (const turn of projection.providerTurns) {
         if (isDeliveredProviderTurn(turn)) deliveredAttemptIds.add(turn.runAttemptId);
+        else if (turn.runAttemptId !== null) droppedTurnAttemptIds.add(turn.runAttemptId);
         if (turn.contextDeferred === true) deferredAttemptIds.add(turn.runAttemptId);
       }
       const commandMessageIds = new Set(
@@ -1640,21 +1642,63 @@ export const layer: Layer.Layer<
               .pipe(Effect.map((records) => records.runs))
           : Effect.succeed(projection.runs),
       );
-      const unsentRunsInput = {
+      const unsentRunsBase = {
         threadId,
         run,
-        runs: projection.runs,
         attempts: projection.attempts,
         providerTurns: projection.providerTurns,
-        isSlashCommand: (messageId: MessageId) => deferringMessageIds.has(messageId),
       };
-      let missedRuns: ReadonlySet<RunId> | undefined;
-      const sessionMissedRunIds = () => (missedRuns ??= findMissedRuns(unsentRunsInput));
+      const wakeUpIdsForEarlierRuns = (runs: ReadonlyArray<OrchestrationV2Run>) => {
+        let firstUnsentOrdinal = Number.POSITIVE_INFINITY;
+        for (const source of runs) {
+          if (source.ordinal >= run.ordinal) continue;
+          if (
+            source.status === "failed" ||
+            source.status === "interrupted" ||
+            (source.status === "cancelled" && droppedTurnAttemptIds.has(source.activeAttemptId))
+          ) {
+            if (source.ordinal < firstUnsentOrdinal) firstUnsentOrdinal = source.ordinal;
+          }
+        }
+        if (!Number.isFinite(firstUnsentOrdinal)) {
+          return Effect.succeed<ReadonlySet<MessageId>>(new Set());
+        }
+        const candidateIds = runs
+          .filter(
+            (source) =>
+              source.ordinal > firstUnsentOrdinal &&
+              source.ordinal < run.ordinal &&
+              source.status === "completed" &&
+              !deferringMessageIds.has(source.userMessageId),
+          )
+          .map((source) => source.userMessageId);
+        return candidateIds.length === 0
+          ? Effect.succeed<ReadonlySet<MessageId>>(new Set())
+          : projectionStore.getProviderWakeUpIds(threadId, candidateIds);
+      };
+      const sessionMissedRunIds = yield* Effect.cached(
+        Effect.map(wakeUpIdsForEarlierRuns(projection.runs), (wakeUps) =>
+          findMissedRuns({
+            ...unsentRunsBase,
+            runs: projection.runs,
+            isSlashCommand: (messageId) =>
+              deferringMessageIds.has(messageId) || wakeUps.has(messageId),
+          }),
+        ),
+      );
       const handedOverRunIds = (delivered: ReadonlyArray<OrchestrationV2ContextHandoff>) =>
         delivered.length === 0
           ? Effect.succeed<ReadonlySet<RunId>>(new Set())
-          : Effect.map(handoffRuns, (runs) =>
-              findHandedOverRuns({ ...unsentRunsInput, runs, handoffs: delivered }),
+          : Effect.flatMap(handoffRuns, (runs) =>
+              Effect.map(wakeUpIdsForEarlierRuns(runs), (wakeUps) =>
+                findHandedOverRuns({
+                  ...unsentRunsBase,
+                  runs,
+                  handoffs: delivered,
+                  isSlashCommand: (messageId) =>
+                    deferringMessageIds.has(messageId) || wakeUps.has(messageId),
+                }),
+              ),
             );
       const resolveVoice = Effect.fn("ProviderTurnStartService.resolveVoice")(function* (
         sendsEarlierRuns: boolean,
@@ -1663,7 +1707,7 @@ export const layer: Layer.Layer<
           threadId,
           message: rawProviderMessage,
           earlierRunIds: sendsEarlierRuns
-            ? [...sessionMissedRunIds(), ...(yield* handedOverRunIds(handoffs))]
+            ? [...(yield* sessionMissedRunIds), ...(yield* handedOverRunIds(handoffs))]
             : [],
           resumedAt: manualResume ? run.requestedAt : undefined,
           modelSelections: [run.modelSelection],
@@ -3990,7 +4034,7 @@ export const layer: Layer.Layer<
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
       const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts, budget } =
         handoffContext;
-      const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      let retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
       // prompt.
@@ -4063,11 +4107,12 @@ export const layer: Layer.Layer<
                 unansweredRunIds.has(item.runId),
             );
       if (!targetSupportsNativeAudio && deliversEarlierHistory) {
+        const effectiveHandoffCount = effectiveHandoffs.length;
         const earlierVoice = yield* prepareEarlierVoiceItemsForDelivery({
           threadId: input.threadId,
           retryUserItems: retryHandoff.userItems,
           handedOffUserItems,
-          handoffs: effectiveHandoffs,
+          handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
           attachmentsDir,
           eventSink,
           projectionStore,
@@ -4087,7 +4132,11 @@ export const layer: Layer.Layer<
           });
           return;
         }
-        effectiveHandoffs = [...earlierVoice.handoffs];
+        effectiveHandoffs = earlierVoice.handoffs.slice(0, effectiveHandoffCount);
+        retryHandoff = {
+          ...retryHandoff,
+          handoffs: earlierVoice.handoffs.slice(effectiveHandoffCount),
+        };
       }
       const pendingAttachments = (retry: typeof retryHandoff) =>
         [...retry.userItems, ...handedOffUserItems]
