@@ -35,6 +35,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -109,11 +110,18 @@ const make = Effect.gen(function* () {
   const recordingKey = (threadId: ThreadId, messageId: MessageId, attachmentId: string) =>
     `${threadId}\0${messageId}\0${attachmentId}`;
 
-  const isWanted = (threadId: ThreadId, message: OrchestrationV2ConversationMessage) =>
-    message.runId === null || parseTreeChatVoiceNodeId(message.id) !== null
+  const isWanted = (threadId: ThreadId, messageId: MessageId) =>
+    parseTreeChatVoiceNodeId(messageId) !== null
       ? Effect.succeed(true)
-      : projections.getRun(threadId, message.runId).pipe(
-          Effect.map((run) => run === undefined || !cancelledBeforeStart(run)),
+      : projections.getMessagesById(threadId, [messageId]).pipe(
+          Effect.flatMap((messages) => {
+            const latestRunId = messages.get(messageId)?.runId;
+            return latestRunId == null
+              ? Effect.succeed(true)
+              : projections
+                  .getRun(threadId, latestRunId)
+                  .pipe(Effect.map((run) => run === undefined || !cancelledBeforeStart(run)));
+          }),
           Effect.orElseSucceed(() => true),
         );
 
@@ -134,10 +142,9 @@ const make = Effect.gen(function* () {
     if (parentMessage === undefined || entry === undefined || entry.status === "completed") {
       return entry;
     }
-    if (
-      entry.status === "pending" &&
-      inFlight.has(recordingKey(parentThreadId, parentMessageId, attachmentId))
-    ) {
+    const parentInFlight = () =>
+      inFlight.has(recordingKey(parentThreadId, parentMessageId, attachmentId));
+    if (entry.status === "pending" && parentInFlight()) {
       return entry;
     }
     if (parentMessage.runId !== null && parseTreeChatVoiceNodeId(parentMessage.id) === null) {
@@ -148,7 +155,7 @@ const make = Effect.gen(function* () {
         Option.isNone(parentRun) ||
         (parentRun.value !== undefined && cancelledBeforeStart(parentRun.value))
       ) {
-        return undefined;
+        return entry.status === "pending" && parentInFlight() ? entry : undefined;
       }
     }
     if (entry.status !== "pending") return entry;
@@ -156,9 +163,10 @@ const make = Effect.gen(function* () {
     const parentShell = yield* projections
       .getThreadShell(parentThreadId)
       .pipe(Effect.retry(STORE_RETRY), Effect.option);
-    return Option.isNone(parentShell) ||
+    return (Option.isNone(parentShell) ||
       parentShell.value === null ||
-      parentShell.value.deletedAt !== null
+      parentShell.value.deletedAt !== null) &&
+      !parentInFlight()
       ? undefined
       : entry;
   });
@@ -258,7 +266,7 @@ const make = Effect.gen(function* () {
                       },
                 logContext: { threadId, messageId: message.id, attachmentId },
                 projectId: projection.value.thread.projectId,
-                isWanted: isWanted(threadId, message),
+                isWanted: isWanted(threadId, message.id),
               }));
 
             const persisted = yield* random.uuidV4().pipe(
@@ -288,12 +296,13 @@ const make = Effect.gen(function* () {
             );
             return { applied: persisted, outcome: resolved };
           }),
-        () =>
+        (_, exit) =>
           Effect.sync(() => {
             inFlight.delete(key);
           }).pipe(
             Effect.andThen(
-              extractLiveVoiceContext(message.context)?.duplex?.track === "slow"
+              !(Exit.isSuccess(exit) && exit.value.applied) &&
+                extractLiveVoiceContext(message.context)?.duplex?.track === "slow"
                 ? wakeFastThread(threadId, message.id)
                 : Effect.void,
             ),
@@ -489,13 +498,13 @@ const make = Effect.gen(function* () {
     const { context, voiceTranscripts } = event.payload;
     if (hasPendingVoiceTranscripts(voiceTranscripts)) {
       yield* transcribePending(event.threadId);
-      return;
     }
     if (
       voiceTranscripts !== undefined &&
-      extractLiveVoiceContext(context)?.duplex?.track === "slow"
+      extractLiveVoiceContext(context)?.duplex?.track === "slow" &&
+      Object.values(voiceTranscripts).some((entry) => entry.status !== "pending")
     ) {
-      yield* transcribePending(voiceFastThreadIdOf(event.threadId));
+      yield* wakeFastThread(event.threadId, event.payload.id);
     }
   });
 

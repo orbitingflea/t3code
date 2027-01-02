@@ -4679,3 +4679,125 @@ it.effect(
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "still runs the plain fallback when a queued voice message is promoted to an active run mid-transcription",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-promoted-fallback-" });
+      const projectId = ProjectId.make("project-voice-promoted-fallback");
+      const threadId = ThreadId.make("thread-voice-promoted-fallback");
+      const clip = makeVoiceAttachment("voice-promoted-fallback-clip");
+      const longWav = encodeSpeechWav(new Float32Array(32_000).fill(0.1));
+      const firstStarted = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      let calls = 0;
+
+      const layer = makeTestLayer("voice-promoted-fallback", baseDir, () =>
+        Effect.gen(function* () {
+          calls += 1;
+          if (calls === 1) {
+            yield* Deferred.succeed(firstStarted, undefined);
+            yield* Deferred.await(releaseFirst);
+            return "No times here";
+          }
+          return "Promoted fallback words";
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        const config = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const filePath = resolveAttachmentPath({
+          attachmentsDir: config.attachmentsDir,
+          attachment: clip,
+        })!;
+        yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+        yield* fs.writeFile(filePath, longWav);
+
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+        const activeMsgId = MessageId.make("msg-promoted-active");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:promoted-active"),
+          threadId,
+          messageId: activeMsgId,
+          text: "Active turn",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const promotedMsgId = MessageId.make("msg-promoted-voice");
+        const baseContext = makeVoiceContext([{ contextId: "file_promoted", attachment: clip }]);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:promoted-voice"),
+          threadId,
+          messageId: promotedMsgId,
+          text: "[Voice](t3-context://v1/file/file_promoted)",
+          attachments: [clip],
+          context: {
+            ...baseContext,
+            records: [
+              ...baseContext.records,
+              createLiveVoiceContextRecord({
+                selections: [{ text: "target", atMs: 500 }],
+              }),
+            ],
+          },
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* Deferred.await(firstStarted);
+
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const activeRun = runs.find((run) => run.userMessageId === activeMsgId)!;
+        const queuedRun = runs.find((run) => run.userMessageId === promotedMsgId)!;
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd:promoted-cancel-old"),
+          threadId,
+          runId: queuedRun.id,
+        });
+        const stored = (yield* projections.getMessagesById(threadId, [promotedMsgId])).get(
+          promotedMsgId,
+        )!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("evt:promoted-rebind-run"),
+              type: "message.updated",
+              threadId,
+              runId: activeRun.id,
+              ...(stored.nodeId === null ? {} : { nodeId: stored.nodeId }),
+              occurredAt: now,
+              payload: { ...stored, runId: activeRun.id },
+            },
+          ],
+        });
+
+        yield* Deferred.succeed(releaseFirst, undefined);
+        const completed = yield* waitForVoiceMessage(
+          threadId,
+          promotedMsgId,
+          (message) => message.voiceTranscripts?.[clip.id]?.status === "completed",
+        );
+        assert.strictEqual(
+          completed.voiceTranscripts?.[clip.id]?.transcript,
+          "Promoted fallback words",
+        );
+        assert.strictEqual(calls, 2);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
