@@ -43,6 +43,7 @@ const start = (
 ) => {
   const child = NodeChildProcess.spawn(command, args, {
     cwd,
+    env: { ...process.env, AGENTKIT_AUTOMATED: "1" },
     stdio: ["pipe", "pipe", "pipe"],
     timeout: TIMEOUT_MS,
     signal,

@@ -109,7 +109,11 @@ const command = Command.make(
       ? yield* fs.readFileString(baseline).pipe(Effect.flatMap(decodeBaseline))
       : [];
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-suggestion-eval-" });
-    const { client } = yield* withCodexAppServerClient({ cwd, binaryPath: "codex" });
+    const { client } = yield* withCodexAppServerClient({
+      cwd,
+      binaryPath: "codex",
+      environment: { ...process.env, AGENTKIT_AUTOMATED: "1" },
+    });
     const results = [];
     const summary = [];
     for (const test of cases) {
