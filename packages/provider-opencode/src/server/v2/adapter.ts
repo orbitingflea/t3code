@@ -2809,7 +2809,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
             for (const { id, shell } of nextStep.unconfirmed) {
               if (shell.running && shell.unconfirmed === true)
-                yield* confirmShell(id, shell).pipe(Effect.ignore({ log: true }));
+                yield* confirmShell(id, shell).pipe(Effect.ignoreCause({ log: true }));
             }
             const isPollSnapshotCurrent = (snapshot: (typeof nextStep.snapshots)[number]) => {
               const shell = shells.get(snapshot.id);
@@ -2846,7 +2846,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                         )
                       : Effect.void,
                   ),
-                  Effect.ignore({ log: true }),
+                  Effect.ignoreCause({ log: true }),
                 ),
               { concurrency: 4, discard: true },
             );

@@ -69,7 +69,6 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     threadId: ThreadId,
     operation: Schema.Literals(["interrupt", "restart", "steer"]),
     providerTurnId: ProviderTurnId,
-    turnCompleted: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
@@ -168,16 +167,6 @@ export const layer: Layer.Layer<
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
 
-    /** The turn is over for a steer: it completed, or Stop interrupted it. */
-    const steerMissedTurn = Effect.fn("ProviderTurnControlService.steerMissedTurn")(function* (
-      threadId: ThreadId,
-      { run, providerTurn }: ProjectionStore.ProjectionProviderControlContext,
-    ) {
-      if (providerTurn?.status === "completed") return true;
-      if (providerTurn?.status !== "interrupted" || run === undefined) return false;
-      return yield* projections.hasRunInterruptRequest(threadId, run.id);
-    });
-
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
       readonly providerSessionId: ProviderSessionId;
@@ -224,7 +213,6 @@ export const layer: Layer.Layer<
             threadId: input.threadId,
             operation: "steer",
             providerTurnId: input.providerTurnId,
-            turnCompleted: yield* steerMissedTurn(input.threadId, context),
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }
@@ -598,18 +586,17 @@ export const layer: Layer.Layer<
               }),
             ),
         }),
-        Effect.catch((cause) =>
-          Effect.gen(function* () {
-            if (isProviderTurnControlError(cause)) return yield* cause;
-            const current = yield* projections.getProviderControlContext(input.threadId, input);
-            return yield* new ProviderTurnControlError({
-              threadId: input.threadId,
-              operation: "steer",
-              providerTurnId: input.providerTurnId,
-              turnCompleted: yield* steerMissedTurn(input.threadId, current),
-              cause,
-            });
-          }),
+        Effect.catchIf(
+          (cause) => !isProviderTurnControlError(cause),
+          (cause) =>
+            Effect.fail(
+              new ProviderTurnControlError({
+                threadId: input.threadId,
+                operation: "steer",
+                providerTurnId: input.providerTurnId,
+                cause,
+              }),
+            ),
         ),
       );
       if (untoldMoves.length > 0) {

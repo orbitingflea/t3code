@@ -46,7 +46,9 @@ function runWorker(
   }
 
   const send = (message: unknown) => {
-    if (process.connected) process.send?.(message);
+    // An application killed just now fails the write. Unhandled, that error ends this process before
+    // `disconnect` can stop the commands.
+    if (process.connected) process.send?.(message, () => {});
   };
 
   const serializeError = (error: unknown) => {

@@ -842,7 +842,7 @@ interface CompactionMessageFields {
 }
 
 /** A command the provider runs itself, so no agent reads or answers it. */
-export function isNativeMaintenanceCommand(message: {
+function isNativeMaintenanceCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<unknown>;
 }): boolean {

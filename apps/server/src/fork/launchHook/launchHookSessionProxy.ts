@@ -372,6 +372,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     let generation = 0;
     let current: InnerGeneration | null = null;
     let lastProviderSessionSnapshot: ProviderAdapter.ProviderAdapterSessionRuntime["providerSession"];
+    let latestProcessExit: Effect.Effect<void> | undefined = undefined;
     let latestProviderThread: OrchestrationV2ProviderThread | undefined = undefined;
     let pendingRestart: LaunchHookRestartRequiredEvent | undefined = undefined;
     let pendingDeadline: LaunchHookRestartRequiredEvent | undefined = undefined;
@@ -1173,6 +1174,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     ) {
       generation = opened.gen;
       lastProviderSessionSnapshot = opened.runtime.providerSession;
+      latestProcessExit = opened.runtime.processExit;
       pendingRestart = opened.consumeBufferedRestart();
       pendingDeadline = opened.consumeBufferedDeadline();
       const forwarder = yield* startForwarder(opened.gen, opened.runtime);
@@ -1905,7 +1907,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         return currentRuntime()?.waitForCloseBeforeReopen ?? supported.waitForCloseBeforeReopen;
       },
       backgroundTasksEndWithProcess: supported.backgroundTasksEndWithProcess,
-      processExit: Effect.suspend(() => currentRuntime()?.processExit ?? Effect.void),
+      processExit: Effect.suspend(
+        () => currentRuntime()?.processExit ?? latestProcessExit ?? Effect.never,
+      ),
       reportsSteerAcceptance: supported.reportsSteerAcceptance,
       reportsLaunchNoticeReads: supported.reportsLaunchNoticeReads,
       closeSessionOnStop: supported.closeSessionOnStop,

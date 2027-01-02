@@ -11206,7 +11206,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     pendingSteers.has(clientUserMessageId)
                       ? emitProviderEvent({
                           ...pendingSteer,
-                          status: turnInput.requeuedIfUnread === true ? "cancelled" : "completed",
+                          status: "cancelled",
                         })
                       : Effect.void,
                   ),

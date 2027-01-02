@@ -1581,7 +1581,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             ? [
                 {
                   messageId: steerMessageId,
-                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
+                  status: scenario.recorded ? "completed" : "cancelled",
                   runId: turn.runId,
                 },
               ]

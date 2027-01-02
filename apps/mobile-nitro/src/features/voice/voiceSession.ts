@@ -169,7 +169,11 @@ function canStartVoice(rawAudio: boolean): boolean {
   if (rawAudio) return appAtomRegistry.get(rawAudioEnabledAtom);
   if (!appAtomRegistry.get(dictationEnabledAtom)) return false;
   const route = appAtomRegistry.get(voiceRouteAtom);
-  return route === null || route.transcriber !== null;
+  return (
+    route === null ||
+    route.transcriber !== null ||
+    appAtomRegistry.get(disconnectedVoiceDestinationAtom) !== null
+  );
 }
 
 /**
