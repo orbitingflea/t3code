@@ -5,7 +5,7 @@ import type {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { useThreadPopoutStore } from "../../threadPopoutStore";
-import { subscribeChatTimelines, windowTimelineEnvironmentId } from "./chatScreen";
+import { windowTimelineEnvironmentId } from "./chatScreen";
 
 /** Long enough for a double or triple click to count as one selection. */
 const SETTLE_MS = 300;
@@ -120,10 +120,7 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
     onChange();
   };
   const syncWindows = () => {
-    const views = new Set<Window>();
-    if (matchesEnvironment(windowTimelineEnvironmentId(window))) {
-      views.add(window);
-    }
+    const views = new Set<Window>([window]);
     for (const popout of useThreadPopoutStore.getState().popouts) {
       if (matchesEnvironment(popout.threadRef.environmentId)) {
         views.add(popout.window);
@@ -155,7 +152,6 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
   syncWindows();
   flush();
   const unsubscribePopouts = useThreadPopoutStore.subscribe(syncWindows);
-  const unsubscribeTimelines = subscribeChatTimelines(syncWindows);
   onTerminalSelection = (terminal, entry) => {
     if (entry !== null && matchesEnvironment(entry.environmentId)) {
       activeTerminals.add(terminal);
@@ -172,13 +168,15 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
       if (next.environmentId === currentEnvironmentId) return;
       currentEnvironmentId = next.environmentId;
       syncWindows();
+      change(window, () =>
+        matchesEnvironment(windowTimelineEnvironmentId(window)) ? readWindowSelection(window) : "",
+      );
       syncTerminals();
       flush();
     },
     stop: () => {
       clearTimeout(timer);
       unsubscribePopouts();
-      unsubscribeTimelines();
       onTerminalSelection = null;
       for (const unwatch of watched.values()) unwatch();
     },

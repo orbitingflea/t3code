@@ -25,24 +25,10 @@ const MESSAGE_ROW_KINDS: ReadonlySet<string | undefined> = new Set([
 
 /** The mounted chats, each with a way to ask which thread it shows now. */
 const timelines = new Map<HTMLElement, () => string>();
-const timelineListeners = new Set<() => void>();
-
-function notifyTimelineListeners(): void {
-  for (const listener of timelineListeners) listener();
-}
 
 export function registerChatTimeline(scrollNode: HTMLElement, threadKey: () => string): () => void {
   timelines.set(scrollNode, threadKey);
-  notifyTimelineListeners();
-  return () => {
-    timelines.delete(scrollNode);
-    notifyTimelineListeners();
-  };
-}
-
-export function subscribeChatTimelines(listener: () => void): () => void {
-  timelineListeners.add(listener);
-  return () => timelineListeners.delete(listener);
+  return () => timelines.delete(scrollNode);
 }
 
 /** The environment currently shown in a window's chat timeline, if any is mounted. */

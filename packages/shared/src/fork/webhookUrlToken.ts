@@ -49,7 +49,7 @@ export function withoutWebhookUrlTokenWithOffsets(
   const mappedOffsets = offsets.map((offset) => {
     let delta = 0;
     for (const span of spans) {
-      if (offset < span.matchStart) return offset + delta;
+      if (offset <= span.matchStart) return offset + delta;
       if (offset <= span.matchEnd) return span.redactedEnd;
       delta = span.delta;
     }
