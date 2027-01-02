@@ -2,14 +2,28 @@ import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES } from "@t3tools/contracts/cha
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Headers from "effect/http/Headers";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import {
   allowsDirectLargeAttachmentUpload,
   resolveDirectFileAttachmentCapabilities,
 } from "./directLargeAttachments.ts";
 
-const makeRequest = (peer: string, headers: Record<string, string> = {}) =>
-  ({ headers, source: { remoteAddress: peer } }) as never;
+const makeRequest = (
+  peer: string,
+  headers: Record<string, string> = {},
+): HttpServerRequest.HttpServerRequest => {
+  const base = HttpServerRequest.fromWeb(new Request("http://127.0.0.1/")).modify({
+    headers: Headers.fromInput(headers),
+  });
+  return new Proxy(base, {
+    get(target, prop, receiver) {
+      if (prop === "source") return { remoteAddress: peer };
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+};
 
 describe("directLargeAttachments", () => {
   it.effect("keeps upstream behavior when T3CODE_ALLOW_PUBLIC_DIRECT_UPLOADS is unset", () =>
