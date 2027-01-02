@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -1428,5 +1429,37 @@ describe("quotaPoolApi", () => {
         expect(expiredTenMin.sources[0]?.retentionDays).toBe(5);
         expect(calls).toBe(5);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("maps ECONNREFUSED transport errors to a plain user-facing message", () =>
+    Effect.gen(function* () {
+      const api = yield* makeQuotaPoolApi.pipe(
+        Effect.provide(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({
+                    request,
+                    cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:8731"), {
+                      code: "ECONNREFUSED",
+                    }),
+                  }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const result = yield* api
+        .readAccounts({ url: "http://127.0.0.1:8731", bearerKey: "pool-key" })
+        .pipe(Effect.result);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure.detail).toBe("Could not reach the quota pool.");
+        expect(result.failure.detail).not.toContain("ECONNREFUSED");
+      }
+    }),
   );
 });

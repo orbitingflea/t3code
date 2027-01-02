@@ -886,3 +886,34 @@ export function getMobileThemePreviewColors(
 export function iconTileColor(card: string, fill: string): string {
   return themeColorWithContrast(flattenThemeColor(fill, card), card, 1.3);
 }
+
+function isAchromaticColor(color: string): boolean {
+  const channels = rgbChannels(color);
+  if (!channels) return true;
+  return Math.max(...channels) - Math.min(...channels) <= 8;
+}
+
+/** High-contrast bar track, fill, refill tint, and badge foreground for usage limit meters. */
+export function usageLimitBarColors(input: {
+  readonly card: string;
+  readonly subtle: string;
+  readonly accent: string;
+}): {
+  readonly track: string;
+  readonly fill: string;
+  readonly refill: string;
+  readonly badgeForeground: string;
+} {
+  const card = flattenThemeColor(input.card, "#000000");
+  const track = themeColorWithContrast(flattenThemeColor(input.subtle, card), card, 1.45);
+  const accent = flattenThemeColor(input.accent, track);
+  const fill = isAchromaticColor(accent)
+    ? themeColorWithContrast(accent, [track, card], 3)
+    : themeAccentWithContrast(accent, [track, card], 3);
+  const refill = themeColorWithAlpha(fill, 0.32);
+  const badgeForeground =
+    themeColorContrastRatio("#ffffff", fill) >= themeColorContrastRatio("#000000", fill)
+      ? "#ffffff"
+      : "#000000";
+  return { track, fill, refill, badgeForeground };
+}

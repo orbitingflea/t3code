@@ -9,6 +9,7 @@ import {
   toggleNavigationTabVisibility,
   visibleNavigationTabs,
 } from "./navigationTabs.ts";
+import { shouldShowComposeFab } from "./splitView.logic.ts";
 
 const NEVER_CHANGED = { navigationTabOrder: [], hiddenNavigationTabs: [] };
 
@@ -55,5 +56,28 @@ describe("navigationTabs", () => {
     const hidden = toggleNavigationTabVisibility(NEVER_CHANGED, "usage");
     expect(visibleNavigationTabs(hidden)).toEqual(["threads", "system", "issues"]);
     expect(overflowNavigationTabs(hidden)).toEqual([]);
+  });
+
+  it("hides the floating compose button on Usage screens and keeps it on other tabs", () => {
+    expect(
+      shouldShowComposeFab({
+        activeTab: "UsageTab",
+        activeRouteName: "Usage",
+        tabBarHidden: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowComposeFab({
+        activeTab: "SettingsTab",
+        activeRouteName: "OverflowUsage",
+        tabBarHidden: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowComposeFab({ activeTab: "Chats", activeRouteName: "Home", tabBarHidden: false }),
+    ).toBe(true);
+    expect(
+      shouldShowComposeFab({ activeTab: "Chats", activeRouteName: "Thread", tabBarHidden: true }),
+    ).toBe(false);
   });
 });
