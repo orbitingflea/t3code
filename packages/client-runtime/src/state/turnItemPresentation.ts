@@ -6,6 +6,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  extractLiveVoiceContext,
   isSilentSpokenCallReply,
   SPOKEN_CALL_SILENT_REPLY,
 } from "@t3tools/shared/fork/liveVoicePrompt";
@@ -27,22 +28,53 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
   );
 }
 
-/** Plain assistant items preceded by a `tool_only` message in the same run, so they stay hidden. */
+interface RunReplyVisibility {
+  readonly policy: LogicalSpeakingPolicy;
+  readonly spokenCall: boolean;
+}
+
+function isSilentAssistantReply(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>,
+): boolean {
+  return (
+    item.text.length > 0 &&
+    (isSilentSpokenCallReply(item.text) ||
+      (item.streaming && SPOKEN_CALL_SILENT_REPLY.startsWith(item.text.trim())))
+  );
+}
+
+/** Plain assistant items suppressed by a run's speaking policy or spoken-call silence filter. */
 export function toolOnlyHiddenItemIds(
   rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
 ): ReadonlySet<OrchestrationV2TurnItem["id"]> {
-  const policyByRun = new Map<OrchestrationV2Run["id"], LogicalSpeakingPolicy>();
+  const visibilityByRun = new Map<OrchestrationV2Run["id"], RunReplyVisibility>();
   const hiddenIds = new Set<OrchestrationV2TurnItem["id"]>();
   for (const { item } of rows) {
     if (item.runId === null) continue;
     if (item.type === "user_message") {
       if (item.steerDropped === true || item.status === "pending") continue;
-      policyByRun.set(item.runId, speakingPolicyOfContext(item.context));
+      const liveVoice = extractLiveVoiceContext(item.context);
+      visibilityByRun.set(item.runId, {
+        policy: speakingPolicyOfContext(item.context),
+        spokenCall:
+          liveVoice !== null && liveVoice.surface !== "typed" && liveVoice.replyMode === "spoken",
+      });
     } else if (item.type === "notification") {
       if (item.steerDropped === true || item.status === "pending") continue;
-      policyByRun.set(item.runId, item.speakingPolicy ?? "direct");
-    } else if (item.type === "assistant_message" && policyByRun.get(item.runId) === "tool_only") {
-      hiddenIds.add(item.id);
+      const previous = visibilityByRun.get(item.runId);
+      visibilityByRun.set(item.runId, {
+        policy: item.speakingPolicy ?? "direct",
+        spokenCall: previous?.spokenCall === true,
+      });
+    } else if (item.type === "assistant_message" && !item.attachments?.length) {
+      const visibility = visibilityByRun.get(item.runId);
+      if (
+        visibility?.policy === "tool_only" ||
+        ((visibility?.policy === "prefix_speak_silent" || visibility?.spokenCall === true) &&
+          isSilentAssistantReply(item))
+      ) {
+        hiddenIds.add(item.id);
+      }
     }
   }
   return hiddenIds;
@@ -58,11 +90,7 @@ export function turnItemIsWithdrawnReply(
   }
   if (item.type !== "assistant_message" || item.attachments?.length) return false;
   if (toolOnlyHiddenIds?.has(item.id)) return true;
-  if (item.text.length === 0) return item.status === "cancelled";
-  return (
-    isSilentSpokenCallReply(item.text) ||
-    (item.streaming && SPOKEN_CALL_SILENT_REPLY.startsWith(item.text.trim()))
-  );
+  return item.text.length === 0 && item.status === "cancelled";
 }
 
 export function workspacePreparationRetryRunIds(
