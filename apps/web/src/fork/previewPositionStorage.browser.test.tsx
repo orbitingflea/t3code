@@ -426,16 +426,11 @@ describe("code preview persisted line-link reveal behavior", () => {
       return Promise.resolve(new Response(stream, { status: 200 }));
     });
 
-    let frames = 0;
-    const origRaf = window.requestAnimationFrame.bind(window);
-    using _raf = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((cb) => origRaf((ts) => (cb(ts), (frames += 1))));
-
     await using _screen = await render(renderPanel(relativePath, null));
     await vi.waitFor(() => {
       expect(controller).not.toBeNull();
-      expect(frames).toBeGreaterThanOrEqual(31);
+      expect(scroller()?.scrollTop).toBeGreaterThan(0);
+      expect(scroller()?.style.opacity).toBe("");
       const row = revealedRow(savedLine);
       expect(row).not.toBeNull();
       const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
