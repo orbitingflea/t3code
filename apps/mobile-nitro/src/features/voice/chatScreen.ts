@@ -9,7 +9,11 @@ import { useIsFocused } from "../../lib/screenState.ts";
 import { currentAppState } from "../../platform/deviceSignals.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { describeChatScreen, resolveAttachedMessageRows } from "./chatScreen.logic.ts";
+import {
+  describeChatScreen,
+  isRowAttachedToWindow,
+  resolveMessageTextBounds,
+} from "./chatScreen.logic.ts";
 
 interface Chat {
   readonly ref: ScopedThreadRef;
@@ -72,17 +76,27 @@ function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
   const screen = root.view.getFrameInWindow();
   const top = screen.y + root.view.safeAreaInsets.top;
   const composer = composers.get(threadKey)?.getFrameInWindow();
-  const candidates = [...messages].flatMap(([view, message]) => {
+  const rows = [...messages].flatMap(([view, message]) => {
     if (message.threadKey !== threadKey) return [];
     const rowFrame = view.getFrameInWindow();
+    if (
+      !isRowAttachedToWindow({
+        screenX: screen.x,
+        rowFrame,
+        safeAreaInsets: rowFrame.y === 0 ? view.safeAreaInsets : ZERO_INSETS,
+      })
+    ) {
+      return [];
+    }
     const textFrame = textViews.get(messageTextKey(threadKey, message.key))?.getFrameInWindow();
+    const { textTop, textBottom } = resolveMessageTextBounds(rowFrame, textFrame);
     return [
       {
-        key: message.key,
-        rowFrame,
-        textFrame,
-        safeAreaInsets: rowFrame.y === 0 ? view.safeAreaInsets : ZERO_INSETS,
-        readMarkdown: message.readMarkdown,
+        ...message,
+        top: rowFrame.y,
+        bottom: rowFrame.y + rowFrame.height,
+        textTop,
+        textBottom,
       },
     ];
   });
@@ -91,7 +105,7 @@ function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
     top,
     bottom: composer?.y ?? screen.y + screen.height,
     lastKey: readLastMessageKey(),
-    rows: resolveAttachedMessageRows({ screenX: screen.x, top, candidates }),
+    rows,
   });
 }
 
