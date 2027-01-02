@@ -284,7 +284,12 @@ export function isAntigravityAccountChanged(
   return baseline.email === null || current.email !== baseline.email;
 }
 
-export const makeAntigravityAccountChangedProbe = Effect.fn("makeAntigravityAccountChangedProbe")(
+export interface AntigravityAccountTracking {
+  readonly accountChanged: Effect.Effect<boolean>;
+  readonly sharedProcessAccount: string | undefined;
+}
+
+export const makeAntigravityAccountTracking = Effect.fn("makeAntigravityAccountTracking")(
   function* (input: {
     readonly enabled: boolean;
     readonly spawnState: AntigravityRuntimeState;
@@ -292,13 +297,16 @@ export const makeAntigravityAccountChangedProbe = Effect.fn("makeAntigravityAcco
     readonly digest: Digest.Digest["Service"];
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
-  }): Effect.fn.Return<Effect.Effect<boolean>> {
+  }): Effect.fn.Return<AntigravityAccountTracking> {
     if (
       !input.enabled ||
       input.spawnState.runtime !== "cli" ||
       !antigravityAuthUsesBrowser(input.authMethod)
     ) {
-      return Effect.succeed(false);
+      return {
+        accountChanged: Effect.succeed(false),
+        sharedProcessAccount: undefined,
+      };
     }
     const tokenPath = input.path.join(
       input.spawnState.root,
@@ -307,9 +315,17 @@ export const makeAntigravityAccountChangedProbe = Effect.fn("makeAntigravityAcco
     );
     const services = { digest: input.digest, fileSystem: input.fileSystem };
     const baseline = yield* readAntigravityCliAccount(tokenPath, services);
-    return readAntigravityCliAccount(tokenPath, services).pipe(
-      Effect.map((current) => isAntigravityAccountChanged(baseline, current)),
-    );
+    return {
+      accountChanged: readAntigravityCliAccount(tokenPath, services).pipe(
+        Effect.map((current) => isAntigravityAccountChanged(baseline, current)),
+      ),
+      sharedProcessAccount:
+        baseline === null
+          ? "none"
+          : baseline.email === null
+            ? `key:${baseline.key}`
+            : `account:${baseline.key}:${baseline.email}`,
+    };
   },
 );
 
