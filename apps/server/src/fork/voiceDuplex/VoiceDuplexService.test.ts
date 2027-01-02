@@ -1878,9 +1878,23 @@ describe("VoiceDuplexService", () => {
             woken.messageId,
             "[SPEAK] Checking that now.",
           );
+          // A second completed run.updated event (e.g. checkpoint capture) must not double-speak.
+          yield* Queue.offer(
+            world.domainEvents,
+            runEvent(
+              EventId.make("e:dom:run-speak-checkpoint"),
+              "run.updated",
+              makeRun(FAST, RunId.make("run-speak"), now, {
+                ordinal: fastOrdinal,
+                userMessageId: woken.messageId,
+                status: "completed",
+                completedAt: now,
+              }),
+            ),
+          );
           yield* TestClock.adjust("10 millis");
           yield* TestClock.adjust("10 millis");
-          // Primary's next wakeup receives the committed speech (stripped of [SPEAK]).
+          // Primary's next wakeup receives the committed speech (stripped of [SPEAK]) exactly once.
           const afterSpeak = yield* send(MessageId.make("typed-after-prefix-speak"), undefined);
           expect(afterSpeak?.duplex?.updates).toEqual([
             { kind: "speech", text: "Checking that now." },

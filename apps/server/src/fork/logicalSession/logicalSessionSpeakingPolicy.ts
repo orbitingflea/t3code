@@ -1,9 +1,14 @@
 import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { LogicalSpeakingPolicy } from "@t3tools/contracts/fork/logicalSession";
-import type { SpokenCallError } from "@t3tools/contracts/fork/spokenCall";
+import {
+  type SpokenCallError,
+  VOICE_SPEAK_MAX_TEXT_LENGTH,
+} from "@t3tools/contracts/fork/spokenCall";
 import { silentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import { voiceParentMessageIdOf } from "@t3tools/contracts/fork/voiceDuplex";
-import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   extractLiveVoiceContext,
   isSilentSpokenCallReply,
@@ -21,10 +26,8 @@ import type { LogicalSessionStore } from "./LogicalSessionStore.ts";
 
 const PREFIX_VIOLATION_BOUNCE =
   "Your previous reply was not shown to the user because it did not follow the required format. Start replies meant for the user with [SPEAK] (for example: [SPEAK] Got it, checking now.), or reply only [SILENT] if you have nothing to say.";
-
 const TOOL_ONLY_VIOLATION_BOUNCE =
   "Your final plain reply was not shown to the user. To say something to the user, call voice_speak; otherwise end your turn with only [SILENT].";
-
 const REPEATED_VIOLATION_FYI =
   "Your previous reply was not sent to the user because it did not follow the required format.";
 
@@ -32,12 +35,33 @@ const VIOLATION_BOUNCE_MARKER = "speaking-policy-violation:";
 const OCC_BOUNCE_PREFIX = "speaking-policy-occ-";
 const MAX_OCC_BOUNCES = 2;
 
-const isViolationBounce = (messageId: MessageId): boolean =>
-  messageId.includes(VIOLATION_BOUNCE_MARKER);
-
 const occBounceDepth = (messageId: MessageId): number => {
   const match = /speaking-policy-occ-(\d+):/.exec(messageId);
   return match === null ? 0 : Number.parseInt(match[1]!, 10);
+};
+
+const latestUserMessageOf = (turnItems: ReadonlyArray<OrchestrationV2TurnItem>) => {
+  let fallback: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> | undefined;
+  for (let i = turnItems.length - 1; i >= 0; i -= 1) {
+    const item = turnItems[i]!;
+    if (item.type !== "user_message" || item.steerDropped === true) continue;
+    if (item.status !== "pending") return item;
+    fallback ??= item;
+  }
+  return fallback;
+};
+
+const trailingAssistantTextOf = (turnItems: ReadonlyArray<OrchestrationV2TurnItem>): string => {
+  for (let i = turnItems.length - 1; i >= 0; i -= 1) {
+    const item = turnItems[i]!;
+    if (item.type === "assistant_message") {
+      if (!item.streaming) return item.text;
+      continue;
+    }
+    if (item.type === "reasoning" || item.type === "checkpoint") continue;
+    break;
+  }
+  return "";
 };
 
 export interface LogicalSessionSpeakingPolicyDeps {
@@ -69,87 +93,22 @@ export const makeLogicalSessionSpeakingPolicyHandler = ({
   random,
   speak,
 }: LogicalSessionSpeakingPolicyDeps) => {
-  const bounce = Effect.fn("LogicalSessionSpeakingPolicy.bounce")(function* (input: {
-    readonly run: OrchestrationV2Run;
-    readonly marker: string;
-    readonly text: string;
-    readonly voice: NonNullable<ReturnType<typeof extractLiveVoiceContext>>;
-    readonly speakingPolicy: LogicalSpeakingPolicy;
-    readonly afterMessageId: MessageId | undefined;
-  }) {
-    const id = MessageId.make(`${input.marker}${yield* random.uuidV4()}`);
-    const duplex =
-      input.voice.duplex === undefined
-        ? undefined
-        : {
-            track: input.voice.duplex.track,
-            speakingPolicy: input.speakingPolicy,
-            ...(input.afterMessageId === undefined
-              ? {}
-              : { latestUserMessageId: input.afterMessageId }),
-          };
-    const context = newVoiceContext({
-      ...(input.voice.replyMode === undefined ? {} : { replyMode: input.voice.replyMode }),
-      ...(input.voice.surface === undefined ? {} : { surface: input.voice.surface }),
-      ...(input.voice.fastAgent === true ? { fastAgent: true } : {}),
-      ...(duplex === undefined ? {} : { duplex }),
-    });
-    yield* threads
-      .dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(id),
-        threadId: input.run.threadId,
-        messageId: silentTriggerMessageId(id),
-        text: input.text,
-        attachments: [],
-        context,
-        modelSelection: input.run.modelSelection,
-        deliveryIntent: "auto",
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "system",
-        creationSource: "server",
-      })
-      .pipe(Effect.ignore({ log: "Warn" }));
-  });
-
-  const handleViolation = Effect.fn("LogicalSessionSpeakingPolicy.handleViolation")(
-    function* (input: {
-      readonly sessionThreadId: ThreadId;
-      readonly runnerId: Parameters<LogicalSessionStore["addHandoff"]>[0]["targetRunnerId"];
-      readonly run: OrchestrationV2Run;
-      readonly bounceText: string;
-      readonly voice: NonNullable<ReturnType<typeof extractLiveVoiceContext>>;
-      readonly speakingPolicy: LogicalSpeakingPolicy;
-      readonly afterMessageId: MessageId | undefined;
-    }) {
-      if (!isViolationBounce(input.run.userMessageId)) {
-        yield* bounce({
-          run: input.run,
-          marker: VIOLATION_BOUNCE_MARKER,
-          text: input.bounceText,
-          voice: input.voice,
-          speakingPolicy: input.speakingPolicy,
-          afterMessageId: input.afterMessageId,
-        });
-        return;
-      }
-      yield* store.addHandoff({
-        threadId: input.sessionThreadId,
-        authorRunnerId: input.runnerId,
-        targetRunnerId: input.runnerId,
-        kind: "fyi",
-        text: REPEATED_VIOLATION_FYI,
-      });
-    },
-  );
-
   const enforceRun = Effect.fn("LogicalSessionSpeakingPolicy.onRunCompleted")(function* (
     run: OrchestrationV2Run,
   ) {
-    const userMessage = (yield* threads.getMessagesById(run.threadId, [run.userMessageId])).get(
-      run.userMessageId,
-    );
-    const voice = extractLiveVoiceContext(userMessage?.context);
+    const { turnItems } = yield* projections
+      .getThreadRecords(run.threadId, ["turnItems"], { turnItemRunIds: [run.id] })
+      .pipe(Effect.orElseSucceed(() => ({ turnItems: [] })));
+
+    const triggerItem = latestUserMessageOf(turnItems);
+    const triggerMessageId = triggerItem?.messageId ?? run.userMessageId;
+    const triggerContext =
+      triggerItem !== undefined
+        ? triggerItem.context
+        : (yield* threads.getMessagesById(run.threadId, [run.userMessageId])).get(run.userMessageId)
+            ?.context;
+
+    const voice = extractLiveVoiceContext(triggerContext);
     const speakingPolicy = speakingPolicyOfLiveVoice(voice);
     if (voice === null || speakingPolicy === "direct") return;
 
@@ -160,78 +119,85 @@ export const makeLogicalSessionSpeakingPolicyHandler = ({
     const { generation } = yield* store.ensureVersions(runner.threadId);
     if (runner.generation < generation) return;
 
-    const { turnItems } = yield* projections
-      .getThreadRecords(run.threadId, ["turnItems"], { turnItemRunIds: [run.id] })
-      .pipe(Effect.orElseSucceed(() => ({ turnItems: [] })));
-    let finalText = "";
-    for (let i = turnItems.length - 1; i >= 0; i -= 1) {
-      const item = turnItems[i]!;
-      if (item.type === "assistant_message") {
-        if (!item.streaming) {
-          finalText = item.text;
-          break;
-        }
-        continue;
-      }
-      if (item.type === "reasoning" || item.type === "checkpoint" || item.type === "user_message") {
-        continue;
-      }
-      break;
-    }
-
+    const finalText = trailingAssistantTextOf(turnItems);
     const afterMessageId =
       voice.duplex?.latestUserMessageId ??
       (voice.duplex?.track === "fast"
-        ? voiceParentMessageIdOf(run.userMessageId)
-        : run.userMessageId);
+        ? voiceParentMessageIdOf(triggerMessageId)
+        : triggerMessageId);
+
+    const bounce = Effect.fn("LogicalSessionSpeakingPolicy.bounce")(function* (
+      marker: string,
+      text: string,
+    ) {
+      const id = MessageId.make(`${marker}${yield* random.uuidV4()}`);
+      const duplex =
+        voice.duplex === undefined
+          ? undefined
+          : {
+              track: voice.duplex.track,
+              speakingPolicy,
+              ...(afterMessageId === undefined ? {} : { latestUserMessageId: afterMessageId }),
+            };
+      yield* threads
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId: run.threadId,
+          messageId: silentTriggerMessageId(id),
+          text,
+          attachments: [],
+          context: newVoiceContext({
+            ...(voice.replyMode === undefined ? {} : { replyMode: voice.replyMode }),
+            ...(voice.surface === undefined ? {} : { surface: voice.surface }),
+            ...(voice.fastAgent === true ? { fastAgent: true } : {}),
+            ...(duplex === undefined ? {} : { duplex }),
+          }),
+          modelSelection: run.modelSelection,
+          deliveryIntent: "auto",
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "system",
+          creationSource: "server",
+        })
+        .pipe(Effect.ignore({ log: "Warn" }));
+    });
+
+    const recordViolation = (bounceText: string) =>
+      triggerMessageId.includes(VIOLATION_BOUNCE_MARKER)
+        ? store.addHandoff({
+            threadId: runner.threadId,
+            authorRunnerId: runner.runnerId,
+            targetRunnerId: runner.runnerId,
+            kind: "fyi",
+            text: REPEATED_VIOLATION_FYI,
+          })
+        : bounce(VIOLATION_BOUNCE_MARKER, bounceText);
 
     if (speakingPolicy === "tool_only") {
       if (finalText.trim() === "" || isSilentSpokenCallReply(finalText)) return;
-      yield* handleViolation({
-        sessionThreadId: runner.threadId,
-        runnerId: runner.runnerId,
-        run,
-        bounceText: TOOL_ONLY_VIOLATION_BOUNCE,
-        voice,
-        speakingPolicy,
-        afterMessageId,
-      });
-      return;
+      return yield* recordViolation(TOOL_ONLY_VIOLATION_BOUNCE);
     }
 
     const parsed = parsePrefixSpeakSilentReply(finalText);
     if (parsed.kind === "silent") return;
-    if (parsed.kind === "violation") {
-      yield* handleViolation({
-        sessionThreadId: runner.threadId,
-        runnerId: runner.runnerId,
-        run,
-        bounceText: PREFIX_VIOLATION_BOUNCE,
-        voice,
-        speakingPolicy,
-        afterMessageId,
-      });
-      return;
-    }
+    if (parsed.kind === "violation") return yield* recordViolation(PREFIX_VIOLATION_BOUNCE);
     if (afterMessageId === undefined) return;
-    yield* speak({
-      callerThreadId: run.threadId,
-      text: parsed.text,
-      afterMessageId,
-    }).pipe(
+
+    const text =
+      parsed.text.length <= VOICE_SPEAK_MAX_TEXT_LENGTH
+        ? parsed.text
+        : `${parsed.text.slice(0, VOICE_SPEAK_MAX_TEXT_LENGTH - 1)}…`;
+    yield* speak({ callerThreadId: run.threadId, text, afterMessageId }).pipe(
       Effect.catchIf(
         (error) => error.code === "unread_agent_speech",
         (error) => {
-          const depth = occBounceDepth(run.userMessageId);
-          if (depth >= MAX_OCC_BOUNCES) return Effect.void;
-          return bounce({
-            run,
-            marker: `${OCC_BOUNCE_PREFIX}${depth + 1}:`,
-            text: `${error.message}\nReply with [SPEAK] <text> only if you still have something to add, or [SILENT].`,
-            voice,
-            speakingPolicy,
-            afterMessageId,
-          });
+          const depth = occBounceDepth(triggerMessageId);
+          return depth >= MAX_OCC_BOUNCES
+            ? Effect.void
+            : bounce(
+                `${OCC_BOUNCE_PREFIX}${depth + 1}:`,
+                `${error.message}\nReply with [SPEAK] <text> only if you still have something to add, or [SILENT].`,
+              );
         },
       ),
       Effect.ignore({ log: "Warn" }),

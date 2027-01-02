@@ -263,6 +263,17 @@ describe("liveVoicePrompt", () => {
 
     expect(slow).toContain("rejected because the user spoke");
     expect(fast).toContain("voice_release_draft");
+
+    const slowBounce = prompt({
+      replyMode: "spoken",
+      duplex: {
+        track: "slow",
+        speakingPolicy: "tool_only",
+        latestUserMessageId: MessageId.make("human-msg"),
+      },
+    });
+    expect(slowBounce).toContain("Latest user message ID: human-msg");
+    expect(slowBounce).not.toContain("own-id");
   });
 
   it("recognizes a silent reply only when it is the whole reply", () => {

@@ -42,7 +42,18 @@ export const startLogicalSessionLifecycle: (
     const scope = yield* Effect.scope;
     /** Maps each runId already handled to whether force-stop was already applied. */
     const handledStopRuns = new Map<RunId, boolean>();
+    const handledCompletedRuns = new Set<RunId>();
     const lastRollbackAtByThread = new Map<ThreadId, number>();
+
+    const shouldHandleCompleted = (runId: RunId) => {
+      if (handledCompletedRuns.has(runId)) return false;
+      if (handledCompletedRuns.size >= MAX_HANDLED_STOP_RUNS) {
+        const oldest = handledCompletedRuns.values().next().value;
+        if (oldest !== undefined) handledCompletedRuns.delete(oldest);
+      }
+      handledCompletedRuns.add(runId);
+      return true;
+    };
 
     const shouldHandleStop = (runId: RunId | null | undefined, force: boolean) => {
       if (runId == null) return true;
@@ -134,7 +145,11 @@ export const startLogicalSessionLifecycle: (
             if (!shouldHandleStop(event.payload.id, false)) return;
             return yield* stopSession(event.threadId, false);
           }
-          if (event.payload.status === "completed" && onRunCompleted !== undefined) {
+          if (
+            event.payload.status === "completed" &&
+            onRunCompleted !== undefined &&
+            shouldHandleCompleted(event.payload.id)
+          ) {
             const sessionThreadId = voiceParentThreadIdOf(event.threadId) ?? event.threadId;
             if (yield* store.hasSession(sessionThreadId).pipe(Effect.orElseSucceed(() => false))) {
               yield* onRunCompleted(event.payload).pipe(Effect.ignoreCause, Effect.forkIn(scope));

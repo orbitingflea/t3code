@@ -191,7 +191,8 @@ export function appendLiveVoicePromptContext(
         ? SPOKEN_CALL_SYSTEM_PROMPT
         : LIVE_VOICE_SYSTEM_PROMPT,
   ];
-  const latestUserMessageId = duplex?.track === "fast" ? duplex.latestUserMessageId : messageId;
+  const latestUserMessageId =
+    duplex?.latestUserMessageId ?? (duplex?.track === "fast" ? undefined : messageId);
   if ((spoken || duplex !== undefined) && latestUserMessageId !== undefined) {
     promptLines.push(`Latest user message ID: ${latestUserMessageId}`);
   }

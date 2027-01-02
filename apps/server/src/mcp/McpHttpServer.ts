@@ -624,19 +624,16 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       isVoiceFastThreadId(limited.thread.threadId) &&
       Option.isSome(projections)
         ? yield* projections.value
-            .getThreadRecords(limited.thread.threadId, ["turnItems"], {
-              turnItemTypes: ["user_message"],
+            .getThreadRecords(limited.thread.threadId, ["messages"], {
+              messageRoles: ["user"],
+              recentMessageLimit: 1,
             })
             .pipe(
-              Effect.map(({ turnItems }) => {
-                for (let i = turnItems.length - 1; i >= 0; i -= 1) {
-                  const item = turnItems[i];
-                  if (item?.type === "user_message") {
-                    return speakingPolicyOfLiveVoice(extractLiveVoiceContext(item.context));
-                  }
-                }
-                return undefined;
-              }),
+              Effect.map(({ messages }) =>
+                messages[0] === undefined
+                  ? undefined
+                  : speakingPolicyOfLiveVoice(extractLiveVoiceContext(messages[0].context)),
+              ),
               Effect.orElseSucceed(() => undefined),
             )
         : undefined;

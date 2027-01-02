@@ -1,3 +1,4 @@
+import type { LogicalSpeakingPolicy } from "@t3tools/contracts/fork/logicalSession";
 import { VOICE_SHARE_NOTES_TOOL_NAME } from "@t3tools/contracts/fork/voiceDuplex";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
@@ -27,30 +28,34 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
   );
 }
 
-/** Runs whose primary runner speaks only through `voice_speak`, so plain assistant text is hidden. */
-export function toolOnlySpeakingRunIds(
+/** Plain assistant items preceded by a `tool_only` user message in the same run, so they stay hidden. */
+export function toolOnlyHiddenItemIds(
   rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
-): ReadonlySet<OrchestrationV2Run["id"]> {
-  const ids = new Set<OrchestrationV2Run["id"]>();
+): ReadonlySet<OrchestrationV2TurnItem["id"]> {
+  const policyByRun = new Map<OrchestrationV2Run["id"], LogicalSpeakingPolicy>();
+  const hiddenIds = new Set<OrchestrationV2TurnItem["id"]>();
   for (const { item } of rows) {
-    if (item.type !== "user_message" || item.runId === null) continue;
-    if (speakingPolicyOfLiveVoice(extractLiveVoiceContext(item.context)) === "tool_only") {
-      ids.add(item.runId);
+    if (item.runId === null) continue;
+    if (item.type === "user_message") {
+      if (item.steerDropped === true || item.status === "pending") continue;
+      policyByRun.set(item.runId, speakingPolicyOfLiveVoice(extractLiveVoiceContext(item.context)));
+    } else if (item.type === "assistant_message" && policyByRun.get(item.runId) === "tool_only") {
+      hiddenIds.add(item.id);
     }
   }
-  return ids;
+  return hiddenIds;
 }
 
 /** Nothing for the user: a reply withdrawn after a retry, a voice agent's silence, or its notes to the other one. */
 export function turnItemIsWithdrawnReply(
   item: OrchestrationV2TurnItem,
-  toolOnlyRuns?: ReadonlySet<OrchestrationV2Run["id"]>,
+  toolOnlyHiddenIds?: ReadonlySet<OrchestrationV2TurnItem["id"]>,
 ): boolean {
   if (item.type === "dynamic_tool") {
     return resolveT3McpToolId(item.toolName) === VOICE_SHARE_NOTES_TOOL_NAME;
   }
   if (item.type !== "assistant_message" || item.attachments?.length) return false;
-  if (item.runId !== null && toolOnlyRuns?.has(item.runId)) return true;
+  if (toolOnlyHiddenIds?.has(item.id)) return true;
   if (item.text.length === 0) return item.status === "cancelled";
   return (
     isSilentSpokenCallReply(item.text) ||
