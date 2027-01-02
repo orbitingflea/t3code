@@ -104,24 +104,41 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
       Effect.map((rows) => rows.map(({ physical_thread_id }) => physical_thread_id)),
     );
 
-  const ensureGeneration = Effect.fn("LogicalSessionStore.ensureGeneration")(function* (
+  const ensureVersions = Effect.fn("LogicalSessionStore.ensureVersions")(function* (
     threadId: ThreadId,
   ) {
-    const existing = yield* sql<{ readonly generation: number }>`
-      SELECT generation FROM fork_logical_sessions WHERE thread_id = ${threadId}
+    const existing = yield* sql<{
+      readonly generation: number;
+      readonly reset_generation: number;
+    }>`
+      SELECT generation, reset_generation FROM fork_logical_sessions WHERE thread_id = ${threadId}
     `.pipe(NodeSqliteClient.readOnly);
-    if (existing[0] !== undefined) return existing[0].generation;
+    if (existing[0] !== undefined) {
+      return {
+        generation: existing[0].generation,
+        resetGeneration: existing[0].reset_generation,
+      };
+    }
     const now = yield* nowIso;
     yield* sql`
-      INSERT INTO fork_logical_sessions (thread_id, generation, updated_at)
-      VALUES (${threadId}, 1, ${now})
+      INSERT INTO fork_logical_sessions (thread_id, generation, reset_generation, updated_at)
+      VALUES (${threadId}, 1, 1, ${now})
       ON CONFLICT (thread_id) DO NOTHING
     `.pipe(Effect.asVoid);
-    const rows = yield* sql<{ readonly generation: number }>`
-      SELECT generation FROM fork_logical_sessions WHERE thread_id = ${threadId}
+    const rows = yield* sql<{
+      readonly generation: number;
+      readonly reset_generation: number;
+    }>`
+      SELECT generation, reset_generation FROM fork_logical_sessions WHERE thread_id = ${threadId}
     `.pipe(NodeSqliteClient.readOnly);
-    return rows[0]?.generation ?? 1;
+    return {
+      generation: rows[0]?.generation ?? 1,
+      resetGeneration: rows[0]?.reset_generation ?? 1,
+    };
   });
+
+  const ensureGeneration = (threadId: ThreadId) =>
+    Effect.map(ensureVersions(threadId), ({ generation }) => generation);
 
   const getRunner = (threadId: ThreadId, runnerId: LogicalRunnerId) =>
     sql<RunnerRow>`
@@ -241,10 +258,11 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
       Effect.gen(function* () {
         const now = yield* nowIso;
         const rows = yield* sql<{ readonly generation: number }>`
-          INSERT INTO fork_logical_sessions (thread_id, generation, updated_at)
-          VALUES (${threadId}, 2, ${now})
+          INSERT INTO fork_logical_sessions (thread_id, generation, reset_generation, updated_at)
+          VALUES (${threadId}, 2, 2, ${now})
           ON CONFLICT (thread_id) DO UPDATE SET
             generation = generation + 1,
+            reset_generation = reset_generation + 1,
             updated_at = ${now}
           RETURNING generation
         `;
@@ -274,18 +292,31 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
     readonly text: string;
     readonly heard?: string | undefined;
     readonly selfUnseen?: boolean | undefined;
+    readonly expectedResetGeneration?: number | undefined;
   }) {
-    const rows = yield* sql<UpdateRow>`
-      INSERT INTO fork_logical_session_updates (
-        thread_id, author_runner_id, target_runner_id, kind, text, heard, self_unseen
-      )
-      VALUES (
-        ${input.threadId}, ${input.authorRunnerId}, NULL, 'speech', ${input.text},
-        ${input.heard ?? null}, ${input.selfUnseen === true ? 1 : 0}
-      )
-      RETURNING seq, target_runner_id, kind, text, heard
-    `;
-    return updateFromRow(rows[0]!);
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        if (input.expectedResetGeneration !== undefined) {
+          const current = yield* sql<{ readonly reset_generation: number }>`
+            SELECT reset_generation FROM fork_logical_sessions WHERE thread_id = ${input.threadId}
+          `;
+          if ((current[0]?.reset_generation ?? 1) !== input.expectedResetGeneration) {
+            return null;
+          }
+        }
+        const rows = yield* sql<UpdateRow>`
+          INSERT INTO fork_logical_session_updates (
+            thread_id, author_runner_id, target_runner_id, kind, text, heard, self_unseen
+          )
+          VALUES (
+            ${input.threadId}, ${input.authorRunnerId}, NULL, 'speech', ${input.text},
+            ${input.heard ?? null}, ${input.selfUnseen === true ? 1 : 0}
+          )
+          RETURNING seq, target_runner_id, kind, text, heard
+        `;
+        return updateFromRow(rows[0]!);
+      }),
+    );
   });
 
   const addHandoff = Effect.fn("LogicalSessionStore.addHandoff")(function* (input: {
@@ -465,6 +496,7 @@ export const makeLogicalSessionStore = Effect.gen(function* () {
   return {
     hasSession,
     nonPrimaryPhysicalThreads,
+    ensureVersions,
     ensureGeneration,
     getRunner,
     listRunners,

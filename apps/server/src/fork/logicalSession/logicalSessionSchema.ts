@@ -10,9 +10,19 @@ export const ensureLogicalSessionSchema = Effect.fn("LogicalSessionStore.ensureS
     CREATE TABLE IF NOT EXISTS fork_logical_sessions (
       thread_id TEXT PRIMARY KEY,
       generation INTEGER NOT NULL DEFAULT 1,
+      reset_generation INTEGER NOT NULL DEFAULT 1,
       updated_at TEXT NOT NULL
     )
   `;
+  const sessionColumns = yield* sql<{ readonly name: string }>`
+    PRAGMA table_info(fork_logical_sessions)
+  `;
+  if (!sessionColumns.some(({ name }) => name === "reset_generation")) {
+    yield* sql`
+      ALTER TABLE fork_logical_sessions
+      ADD COLUMN reset_generation INTEGER NOT NULL DEFAULT 1
+    `.pipe(Effect.asVoid);
+  }
   yield* sql`
     CREATE TABLE IF NOT EXISTS fork_logical_session_runners (
       thread_id TEXT NOT NULL,

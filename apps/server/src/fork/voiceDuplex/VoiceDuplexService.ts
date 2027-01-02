@@ -455,6 +455,7 @@ const make = Effect.gen(function* () {
     readonly role: LogicalRunnerRole;
     readonly physicalThreadId: ThreadId;
     readonly expectedGeneration: number;
+    readonly expectedResetGeneration: number;
     readonly text: string;
     readonly afterMessageId: MessageId;
     readonly voice: LiveVoiceContextPayload | null;
@@ -466,6 +467,7 @@ const make = Effect.gen(function* () {
       role,
       physicalThreadId,
       expectedGeneration,
+      expectedResetGeneration,
       afterMessageId,
       voice,
       cancelled,
@@ -588,29 +590,42 @@ const make = Effect.gen(function* () {
             )
         : shownInFull(text);
 
-      const postGeneration = yield* store
-        .ensureGeneration(threadId)
-        .pipe(Effect.mapError(unavailable));
-      if (postGeneration !== expectedGeneration) {
+      const post = yield* store.ensureVersions(threadId).pipe(Effect.mapError(unavailable));
+      const keepHeardAfterStop =
+        isSpoken &&
+        result.spokenMessage.heardCount > 0 &&
+        post.resetGeneration === expectedResetGeneration;
+      if (post.generation !== expectedGeneration && !keepHeardAfterStop) {
         yield* item?.write({ status: "failed" }) ?? Effect.void;
         return yield* new SpokenCallError({
           code: "stale_generation",
           message: "Speech cancelled: this session was stopped or rolled back.",
         });
       }
-      yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
 
       const wasCancelled = yield* Deferred.isDone(cancelled);
       const heard = heardOf(result.spokenMessage);
       if (result.spokenMessage.heardCount > 0) {
-        yield* store.recordSpeech({
-          threadId,
-          authorRunnerId: runnerId,
-          text,
-          heard,
-          selfUnseen: wasCancelled,
-        });
+        const recorded = yield* store
+          .recordSpeech({
+            threadId,
+            authorRunnerId: runnerId,
+            text,
+            heard,
+            selfUnseen: wasCancelled,
+            expectedResetGeneration,
+          })
+          .pipe(Effect.mapError(unavailable));
+        if (recorded === null) {
+          yield* item?.write({ status: "failed" }) ?? Effect.void;
+          return yield* new SpokenCallError({
+            code: "stale_generation",
+            message: "Speech cancelled: this session was stopped or rolled back.",
+          });
+        }
+        yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
       } else {
+        yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
         if (role === "primary" && result.spokenMessage.interruptReason === "barge_in") {
           yield* handToFast(threadId, text, voice);
         }
@@ -673,9 +688,8 @@ const make = Effect.gen(function* () {
           ...(voice?.surface === "meeting" ? { gateOnUserSpeech: false } : {}),
         });
       }
-      const expectedGeneration = yield* store
-        .ensureGeneration(threadId)
-        .pipe(Effect.mapError(unavailable));
+      const { generation: expectedGeneration, resetGeneration: expectedResetGeneration } =
+        yield* store.ensureVersions(threadId).pipe(Effect.mapError(unavailable));
       const cancelled = yield* Deferred.make<void>();
       const playback = yield* gate
         .withLock(
@@ -686,6 +700,7 @@ const make = Effect.gen(function* () {
             role: resolved.role,
             physicalThreadId: callerThreadId,
             expectedGeneration,
+            expectedResetGeneration,
             text,
             afterMessageId,
             voice,

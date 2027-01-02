@@ -1528,6 +1528,144 @@ describe("VoiceDuplexService", () => {
     );
 
     it.effect(
+      "preserves confirmed partial playback when stopped mid-speech after hearing a sentence",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* World;
+          const duplex = yield* VoiceDuplexService.VoiceDuplexService;
+          const { call, send, fast, playback } = yield* conversation;
+          const now = yield* DateTime.now;
+
+          yield* send(QUESTION, spoken);
+          yield* fast;
+
+          const speaking = yield* duplex
+            .speak({
+              callerThreadId: FAST,
+              text: "First sentence heard. Second sentence cut off.",
+              afterMessageId: QUESTION,
+            })
+            .pipe(Effect.forkChild);
+          const played = yield* Queue.take(playback);
+          expect(played.type).toBe("play");
+          if (played.type !== "play") return;
+
+          yield* Queue.offer(
+            world.domainEvents,
+            turnItemUpdatedEvent(
+              EventId.make("event:interrupt-partial"),
+              makeTurnItem(THREAD, TurnItemId.make("item:interrupt-partial"), now, {
+                type: "run_interrupt_request",
+                status: "completed",
+                runId: RunId.make("run-partial-stop"),
+                message: "Stopped by user",
+              }),
+            ),
+          );
+
+          expect((yield* Queue.take(playback)).type).toBe("cancel");
+          expect(yield* Queue.take(world.toCopy)).toMatchObject({
+            type: "thread.stop",
+            threadId: FAST,
+          });
+          // Even if a new turn activates the runner before the final playback report arrives,
+          // resetGeneration did not change so the confirmed heard sentence is preserved.
+          const store = yield* makeLogicalSessionStore;
+          yield* store.activateRunner({
+            threadId: THREAD,
+            runnerId: LogicalRunnerId.make("fast"),
+            role: "fast",
+            physicalThreadId: FAST,
+          });
+          yield* call.reportPlayback({
+            threadId: THREAD,
+            clientId: CLIENT,
+            utteranceId: played.utteranceId,
+            outcome: "interrupted",
+            interruptReason: "manual_stop",
+            spokenSentenceCount: 1,
+          });
+          const result = yield* Fiber.join(speaking);
+          expect(result.spokenMessage.heardCount).toBe(1);
+
+          const nextTurn = yield* send(MessageId.make("after-partial-stop"), undefined);
+          expect(nextTurn?.duplex?.updates).toEqual([
+            {
+              kind: "speech",
+              text: "First sentence heard. Second sentence cut off.",
+              heard: 'interrupted; the user heard only up to: "First sentence heard."',
+            },
+          ]);
+        }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect(
+      "discards pre-rollback spoken playback even if a new turn and stop happen before the report",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* World;
+          const duplex = yield* VoiceDuplexService.VoiceDuplexService;
+          const store = yield* makeLogicalSessionStore;
+          const { call, send, fast, playback } = yield* conversation;
+          const now = yield* DateTime.now;
+
+          yield* send(QUESTION, spoken);
+          yield* fast;
+
+          const speaking = yield* duplex
+            .speak({
+              callerThreadId: FAST,
+              text: "Pre-rollback sentence one. Pre-rollback sentence two.",
+              afterMessageId: QUESTION,
+            })
+            .pipe(Effect.flip, Effect.forkChild);
+          const played = yield* Queue.take(playback);
+          expect(played.type).toBe("play");
+          if (played.type !== "play") return;
+
+          yield* Queue.offer(
+            world.domainEvents,
+            runEvent(
+              EventId.make("event:rb-during-playback"),
+              "run.updated",
+              makeRun(THREAD, RunId.make("run-rb-during-playback"), now, {
+                status: "rolled_back",
+                completedAt: now,
+              }),
+            ),
+          );
+          expect((yield* Queue.take(playback)).type).toBe("cancel");
+          expect(yield* Queue.take(world.toCopy)).toMatchObject({
+            type: "thread.stop",
+            threadId: FAST,
+          });
+
+          // Simulate a subsequent turn and stop changing runner status to "stopped".
+          yield* store.activateRunner({
+            threadId: THREAD,
+            runnerId: LogicalRunnerId.make("fast"),
+            role: "fast",
+            physicalThreadId: FAST,
+          });
+          yield* store.bumpGeneration(THREAD, "stopped");
+
+          yield* call.reportPlayback({
+            threadId: THREAD,
+            clientId: CLIENT,
+            utteranceId: played.utteranceId,
+            outcome: "interrupted",
+            interruptReason: "manual_stop",
+            spokenSentenceCount: 1,
+          });
+          const error = yield* Fiber.join(speaking);
+          expect(error.code).toBe("stale_generation");
+
+          const afterTyped = yield* send(MessageId.make("typed-after-rb-race"), undefined);
+          expect(afterTyped).toBeNull();
+        }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect(
       "clears discarded speech only on committed rollback and restarts the fast runner with freshContext",
       () =>
         Effect.gen(function* () {
