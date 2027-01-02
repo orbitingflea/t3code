@@ -114,7 +114,7 @@ function ProviderLimitsCard({
     query.historyInput,
     query.fallbackEnvironmentIds,
     query.provider.driver,
-    query.scopeEnvironmentIds,
+    { environmentIds: query.scopeEnvironmentIds },
   );
   const panel = buildProviderLimitsPanelView({
     presentations,

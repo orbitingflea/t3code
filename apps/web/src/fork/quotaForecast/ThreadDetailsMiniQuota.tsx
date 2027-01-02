@@ -281,7 +281,10 @@ export function ThreadDetailsMiniQuota({
     query?.historyInput ?? { lookbackSeconds: 172_800, stepSeconds: 1_800 },
     [],
     undefined,
-    query?.scopeEnvironmentIds,
+    {
+      environmentIds: query?.scopeEnvironmentIds,
+      ...(routedHubIds !== null ? { sourceIds: [...routedHubIds].sort() } : {}),
+    },
   );
   const scopedHistories =
     routedHubIds === null

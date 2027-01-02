@@ -80,11 +80,13 @@ const BACKGROUND_WARM_INTERVAL_MS = 2 * 60_000;
 
 interface RollingHistoryWindow {
   readonly spanSeconds: number;
+  readonly durationSeconds: number;
   readonly untilOffsetSeconds: number;
 }
 
 interface RecentRollingQuery {
   readonly spanSeconds: number;
+  readonly durationSeconds: number;
   readonly untilOffsetSeconds: number;
   readonly provider: GetQuotaForecastHistoryInput["provider"];
   readonly stepSeconds: GetQuotaForecastHistoryInput["stepSeconds"];
@@ -136,10 +138,12 @@ function rollingHistoryWindow(
   const until = input.until ?? nowSeconds;
   const untilOffset = until - nowSeconds;
   if (Math.abs(untilOffset) > ROLLING_WINDOW_TOLERANCE_SECONDS) return null;
-  const spanSeconds = Math.round((until - input.since) / 60) * 60;
+  const durationSeconds = Math.round(until - input.since);
+  const spanSeconds = Math.round(durationSeconds / 60) * 60;
   if (spanSeconds < MIN_ROLLING_SPAN_SECONDS) return null;
   return {
     spanSeconds,
+    durationSeconds,
     untilOffsetSeconds: Math.max(
       -ROLLING_WINDOW_TOLERANCE_SECONDS,
       Math.min(ROLLING_WINDOW_TOLERANCE_SECONDS, Math.round(untilOffset)),
@@ -190,6 +194,7 @@ const makeInternal = Effect.gen(function* () {
     recentRollingQueries.delete(cacheKey);
     recentRollingQueries.set(cacheKey, {
       spanSeconds: window.spanSeconds,
+      durationSeconds: window.durationSeconds,
       untilOffsetSeconds: window.untilOffsetSeconds,
       provider: input.provider,
       stepSeconds: input.stepSeconds,
@@ -317,7 +322,7 @@ const makeInternal = Effect.gen(function* () {
           const currentSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
           const until = currentSeconds + query.untilOffsetSeconds;
           const input: GetQuotaForecastHistoryInput = {
-            since: until - query.spanSeconds,
+            since: until - query.durationSeconds,
             until,
             ...(query.provider !== undefined ? { provider: query.provider } : {}),
             ...(query.stepSeconds !== undefined ? { stepSeconds: query.stepSeconds } : {}),

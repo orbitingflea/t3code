@@ -23,8 +23,9 @@ import { errorDisplayMessage } from "../../errors/translatable.ts";
 import { request } from "../../rpc/client.ts";
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
 import { persistQuery, type QueryPersistence } from "../../state/queryPersistence.ts";
-import { createEnvironmentQueryAtomFamily } from "../../state/runtime.ts";
+import { createEnvironmentQueryAtomFamily, queryPersistenceKey } from "../../state/runtime.ts";
 
+const HISTORY_QUERY_LABEL = "environment-data:quota-forecast:history";
 const HISTORY_STALE_TIME_MS = 60_000;
 const BUDGETS_STALE_TIME_MS = 5 * 60_000;
 const GLOBAL_RESETS_STALE_TIME_MS = 5 * 60_000;
@@ -37,6 +38,16 @@ const HISTORY_LIMIT = 2_000;
 export interface QuotaForecastHistoryQueryKey {
   readonly lookbackSeconds: number;
   readonly stepSeconds: number;
+}
+
+export interface QuotaForecastHistoryScope {
+  readonly environmentIds?: ReadonlyArray<EnvironmentId> | undefined;
+  readonly sourceIds?: ReadonlyArray<UsageLimitSourceSnapshot["id"]> | undefined;
+}
+
+interface QuotaForecastHistoryAtomInput extends QuotaForecastHistoryQueryKey {
+  readonly poolSources: ReadonlyArray<string>;
+  readonly skipSourceIds?: ReadonlyArray<UsageLimitSourceSnapshot["id"]> | undefined;
 }
 
 export interface QuotaForecastHistoryEntry {
@@ -66,17 +77,20 @@ function persistRecent<A extends { readonly now: number }, I, Input = unknown>(
   schema: Schema.Codec<A, I>,
   isComplete: (value: A) => boolean,
   maxAgeSecondsForInput: (input: Input | undefined) => number = () => PERSIST_MAX_AGE_SECONDS,
+  storageKeyForInput: (key: string, input: Input | undefined) => string = (key) => key,
 ): QueryPersistence<A, Input> {
   const base = persistQuery(schema);
   return {
     load: Effect.fn("quotaForecastPersistence.load")(function* (environmentId, key, input) {
-      const stored = yield* base.load(environmentId, key);
+      const stored = yield* base.load(environmentId, storageKeyForInput(key, input));
       const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
       const maxAgeSeconds = maxAgeSecondsForInput(input);
       return Option.filter(stored, (value) => Math.abs(nowSeconds - value.now) <= maxAgeSeconds);
     }),
-    save: (environmentId, key, value) =>
-      isComplete(value) ? base.save(environmentId, key, value) : Effect.void,
+    save: (environmentId, key, value, input) =>
+      isComplete(value)
+        ? base.save(environmentId, storageKeyForInput(key, input), value)
+        : Effect.void,
   };
 }
 
@@ -197,23 +211,25 @@ export function createQuotaForecastQueries<R, ER>(
   const trackedHistoryInputs = new Map<string, QuotaForecastHistoryQueryKey>();
 
   const historyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
-    label: "environment-data:quota-forecast:history",
+    label: HISTORY_QUERY_LABEL,
     persistence: persistRecent(
       GetQuotaForecastHistoryResult,
       (value) => value.sources.every((source) => source.error === undefined),
-      (input: QuotaForecastHistoryQueryKey | undefined) =>
+      (input: QuotaForecastHistoryAtomInput | undefined) =>
         input === undefined
           ? PERSIST_MAX_AGE_SECONDS
           : Math.min(PERSIST_MAX_AGE_SECONDS, Math.floor(input.lookbackSeconds / 2)),
+      (key, input) => {
+        if (input?.skipSourceIds === undefined) return key;
+        const { skipSourceIds: _skipSourceIds, ...rest } = input;
+        return queryPersistenceKey(HISTORY_QUERY_LABEL, rest);
+      },
     ),
     staleTimeMs: HISTORY_STALE_TIME_MS,
     idleTtlMs: IDLE_TTL_MS,
     refreshIntervalMs: REFRESH_INTERVAL_MS,
     execute: Effect.fn("quotaForecastHistory.execute")(function* (
-      input: QuotaForecastHistoryQueryKey & {
-        readonly poolSources: ReadonlyArray<string>;
-        readonly skipSourceIds?: ReadonlyArray<UsageLimitSourceSnapshot["id"]> | undefined;
-      },
+      input: QuotaForecastHistoryAtomInput,
     ) {
       const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const force = forcedHistoryRefreshKeys.delete(historyForceKey(target.environmentId, input));
@@ -237,14 +253,10 @@ export function createQuotaForecastQueries<R, ER>(
     input: QuotaForecastHistoryQueryKey,
   ) => {
     const skipSourceIds = skippedPoolSourceIds(presentations, environmentId);
-    const skippedSet = new Set(skipSourceIds);
     const sources = Object.entries(
       presentations.get(environmentId)?.serverConfig?.settings?.usageLimitSources ?? {},
     )
-      .filter(
-        ([id, s]) =>
-          s.enabled && s.kind === "pool" && !skippedSet.has(id as UsageLimitSourceSnapshot["id"]),
-      )
+      .filter(([, s]) => s.enabled && s.kind === "pool")
       .map(([id, s]) => JSON.stringify([id, s.url]))
       .sort();
     return historyQueryAtom({
@@ -271,6 +283,7 @@ export function createQuotaForecastQueries<R, ER>(
       readonly environmentIds: ReadonlyArray<EnvironmentId>;
       readonly fallbackEnvironmentIds: ReadonlyArray<EnvironmentId>;
       readonly scopeEnvironmentIds?: ReadonlyArray<EnvironmentId> | undefined;
+      readonly scopeSourceIds?: ReadonlyArray<UsageLimitSourceSnapshot["id"]> | undefined;
       readonly input: QuotaForecastHistoryQueryKey;
       readonly driver?: string | undefined;
     };
@@ -280,8 +293,25 @@ export function createQuotaForecastQueries<R, ER>(
         ...parsed.fallbackEnvironmentIds,
         ...(parsed.scopeEnvironmentIds ?? []),
       ]);
+      const allowedSourceIds =
+        parsed.scopeSourceIds !== undefined ? new Set(parsed.scopeSourceIds) : null;
       const presentations = new Map(
-        [...get(presentationsAtom)].filter(([environmentId]) => asked.has(environmentId)),
+        [...get(presentationsAtom)]
+          .filter(([environmentId]) => asked.has(environmentId))
+          .map(([environmentId, presentation]) => [
+            environmentId,
+            allowedSourceIds !== null && presentation.serverConfig !== null
+              ? {
+                  ...presentation,
+                  serverConfig: {
+                    ...presentation.serverConfig,
+                    usageLimitSources: (presentation.serverConfig.usageLimitSources ?? []).filter(
+                      (source) => allowedSourceIds.has(source.id),
+                    ),
+                  },
+                }
+              : presentation,
+          ]),
       );
       const primary = parsed.environmentIds.map((environmentId) => ({
         environmentId,
@@ -381,7 +411,7 @@ export function createQuotaForecastQueries<R, ER>(
     input: QuotaForecastHistoryQueryKey,
     fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
     driver?: string,
-    scopeEnvironmentIds?: ReadonlyArray<EnvironmentId>,
+    scope?: QuotaForecastHistoryScope,
   ) =>
     historyResultsForKeyAtom(
       JSON.stringify({
@@ -389,7 +419,10 @@ export function createQuotaForecastQueries<R, ER>(
         fallbackEnvironmentIds,
         input,
         driver,
-        ...(scopeEnvironmentIds !== undefined ? { scopeEnvironmentIds } : {}),
+        ...(scope?.environmentIds !== undefined
+          ? { scopeEnvironmentIds: scope.environmentIds }
+          : {}),
+        ...(scope?.sourceIds !== undefined ? { scopeSourceIds: scope.sourceIds } : {}),
       }),
     );
 
@@ -411,7 +444,7 @@ export function createQuotaForecastQueries<R, ER>(
     input: QuotaForecastHistoryQueryKey,
     fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
     driver?: string,
-    scopeEnvironmentIds?: ReadonlyArray<EnvironmentId>,
+    scope?: QuotaForecastHistoryScope,
   ) =>
     historiesForKeyAtom(
       JSON.stringify({
@@ -419,7 +452,10 @@ export function createQuotaForecastQueries<R, ER>(
         fallbackEnvironmentIds,
         input,
         driver,
-        ...(scopeEnvironmentIds !== undefined ? { scopeEnvironmentIds } : {}),
+        ...(scope?.environmentIds !== undefined
+          ? { scopeEnvironmentIds: scope.environmentIds }
+          : {}),
+        ...(scope?.sourceIds !== undefined ? { scopeSourceIds: scope.sourceIds } : {}),
       }),
     );
 

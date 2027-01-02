@@ -1380,22 +1380,22 @@ describe("quotaPoolApi", () => {
           const forecast = yield* QuotaForecastService.QuotaForecastService;
 
           const laggedInitial = yield* forecast.getHistory({
-            since: NOW_S - 3_660,
+            since: NOW_S - 3_689,
             until: NOW_S - 60,
             stepSeconds: 60,
             limit: 2_000,
           });
           expect(laggedInitial.sources[0]?.retentionDays).toBe(1);
-          expect(seenSpans).toEqual([3_600]);
+          expect(seenSpans).toEqual([3_629]);
 
           yield* TestClock.adjust("2 minutes");
           yield* Effect.yieldNow;
           yield* Effect.yieldNow;
           expect(calls).toBe(2);
-          expect(seenSpans).toEqual([3_600, 3_600]);
+          expect(seenSpans).toEqual([3_629, 3_629]);
 
           const laggedAfterWarm = yield* forecast.getHistory({
-            since: NOW_S + 120 - 3_660,
+            since: NOW_S + 120 - 3_689,
             until: NOW_S + 120 - 60,
             stepSeconds: 60,
             limit: 2_000,

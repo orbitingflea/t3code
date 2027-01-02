@@ -1028,6 +1028,26 @@ describe("quotaForecastQueries", () => {
             unmountLong();
           }
 
+          const offlineAfterCovered = yield* makeHarness(
+            () => Effect.die("unexpected RPC"),
+            records,
+            "offline",
+          );
+          const offlineRegistry = AtomRegistry.make();
+          try {
+            const restored = yield* awaitAtomResult(
+              offlineRegistry,
+              offlineAfterCovered.queries.historyAtom(
+                uncoveredPresentations,
+                mixedEnv,
+                QUERY_INPUT,
+              ),
+            );
+            expect(restored.sources.map((source) => source.sourceId)).toEqual(["pool-separate"]);
+          } finally {
+            offlineRegistry.dispose();
+          }
+
           const uncoveredAtom = online.queries.historyAtom(
             uncoveredPresentations,
             mixedEnv,
@@ -1044,7 +1064,7 @@ describe("quotaForecastQueries", () => {
             QUERY_INPUT,
             [],
             "claudeAgent",
-            [speakerEnv, mixedEnv],
+            { environmentIds: [speakerEnv, mixedEnv] },
           );
           const unmountScoped = registry.mount(scopedAtom);
           try {
@@ -1052,6 +1072,55 @@ describe("quotaForecastQueries", () => {
             expect(seenInputs[5]?.skipSourceIds).toEqual(["pool-dup"]);
           } finally {
             unmountScoped();
+          }
+
+          const sameEnvCoveringPresentations = new Map<
+            EnvironmentId,
+            EnvironmentPresentationWithProviders
+          >([
+            [
+              mixedEnv,
+              {
+                ...coveredPresentations.get(mixedEnv)!,
+                serverConfig: {
+                  ...coveredPresentations.get(mixedEnv)!.serverConfig!,
+                  usageLimitSources: [
+                    {
+                      id: UsageLimitSourceId.make("pool-whole"),
+                      kind: "pool",
+                      label: "Whole Pool",
+                      endpoint: "http://pool-whole.test",
+                      poolId: "pool-id-1",
+                      coversWholePool: true,
+                      checkedAt: "2030-06-15T12:00:00.000Z",
+                      accounts: [],
+                    },
+                    ...coveredPresentations.get(mixedEnv)!.serverConfig!.usageLimitSources!,
+                  ],
+                },
+              } as unknown as EnvironmentPresentationWithProviders,
+            ],
+          ]);
+          const sourceScopedQueries = createQuotaForecastQueries(
+            online.runtime,
+            Atom.make(sameEnvCoveringPresentations),
+          );
+          const sourceScopedAtom = sourceScopedQueries.historyResultsAtom(
+            [mixedEnv],
+            QUERY_INPUT,
+            [],
+            undefined,
+            {
+              environmentIds: [mixedEnv],
+              sourceIds: [UsageLimitSourceId.make("pool-dup")],
+            },
+          );
+          const unmountSourceScoped = registry.mount(sourceScopedAtom);
+          try {
+            yield* Queue.take(online.saved);
+            expect(seenInputs[6]?.skipSourceIds).toBeUndefined();
+          } finally {
+            unmountSourceScoped();
           }
         } finally {
           registry.dispose();
