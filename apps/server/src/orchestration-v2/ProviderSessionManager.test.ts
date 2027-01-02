@@ -4693,7 +4693,7 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
       yield* runtime.resumeTurn!({ ...turn, messageId });
       yield* runtime.compactThread!({ ...turn, message });
       // The prompt waits for the files that agent hooks read.
-      assert.deepEqual(feedbackModes, ["settled", "auto", "auto", "auto"]);
+      assert.deepEqual(feedbackModes, ["settled", "auto", "settled", "auto", "settled", "auto"]);
     }).pipe(
       Effect.provide(
         layerTest({

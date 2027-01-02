@@ -2471,7 +2471,10 @@ const layerBase: Layer.Layer<
       afterProviderCommit: (effect) =>
         Effect.flatMap(inProviderBatch, (batched) => (batched ? sql.afterCommit(effect) : effect)),
       consumeProviderEvents: coordinator.consume,
-      commitHookSettled: onCommitted?.settled ?? Effect.void,
+      commitHookSettled:
+        onCommitted?.settled === undefined
+          ? Effect.void
+          : publishLane.withPermits(1)(Effect.void).pipe(Effect.andThen(onCommitted.settled)),
       withProviderBatch,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(

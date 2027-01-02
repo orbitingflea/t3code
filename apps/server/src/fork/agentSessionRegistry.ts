@@ -2,10 +2,11 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   OrchestrationV2TurnItemJson,
 } from "@t3tools/contracts/orchestrationV2";
-import { EventId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EventId, type ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import type * as Cause from "effect/Cause";
@@ -23,7 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
-import { isScheduledFreshRun } from "../orchestration-v2/contextBoundary.ts";
+import { scheduledRunTaskId } from "../orchestration-v2/contextBoundary.ts";
 import type { StoredEventsCommitHook } from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
@@ -158,18 +159,63 @@ export const makeCommitHook = Effect.gen(function* () {
     Queue.end(queue).pipe(Effect.andThen(Fiber.await(fiber)), Effect.asVoid),
   );
 
-  /** The provider thread that serves an event's run now; a queued message has none yet. */
-  const servingProviderThread = Effect.fnUntraced(function* (event: HandledEvent) {
-    if (event.type === "provider-thread.updated") return event.payload;
+  const affectedProviderThreads = Effect.fnUntraced(function* (event: HandledEvent) {
+    if (event.type === "provider-thread.updated") return [event.payload];
     const { threadId, runId } = event.payload;
-    if (runId === null) return undefined;
+    if (runId === null) return [];
     const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
     const run = runs[0];
-    if (run === undefined || run.providerThreadId === null) return undefined;
+    if (run === undefined) return [];
+    const providerThreadIds = new Set<ProviderThreadId>();
+    if (run.providerThreadId !== null) providerThreadIds.add(run.providerThreadId);
+    if (run.status === "queued") {
+      const { runs: activeRuns } = yield* projections.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["preparing", "starting", "running", "waiting"],
+      });
+      for (const activeRun of activeRuns) {
+        if (activeRun.providerThreadId !== null) {
+          providerThreadIds.add(activeRun.providerThreadId);
+        }
+      }
+    }
+    if (providerThreadIds.size === 0) return [];
     const { providerThreads } = yield* projections.getThreadRecords(threadId, ["providerThreads"], {
-      providerThreadIds: [run.providerThreadId],
+      providerThreadIds: [...providerThreadIds],
     });
-    return providerThreads.find((candidate) => candidate.lastRunOrdinal === run.ordinal);
+    return providerThreads.filter((candidate) => candidate.lastRunOrdinal !== null);
+  });
+
+  const firstRunPrompt = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
+  ) {
+    const { turnItems: byMessage } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      firstUserMessageItemForMessageId: run.userMessageId,
+    });
+    if (
+      byMessage.some(
+        (item) =>
+          item.type === "user_message" &&
+          (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn"),
+      )
+    ) {
+      return byMessage;
+    }
+    const firstRunPromptRows = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json
+      FROM orchestration_v2_projection_turn_items
+        INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+      WHERE inline_work_output >= 0
+        AND run_id = ${run.id}
+        AND thread_id = ${threadId}
+        AND type = 'user_message'
+        AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+      ORDER BY ordinal ASC, turn_item_id ASC
+      LIMIT 1
+    `;
+    return firstRunPromptRows[0] === undefined
+      ? []
+      : [yield* decodeTurnItem(firstRunPromptRows[0].payload_json)];
   });
 
   const isScheduledTurn = Effect.fnUntraced(function* (
@@ -183,10 +229,13 @@ export const makeCommitHook = Effect.gen(function* () {
     const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
       messageRunIds: [run.id],
     });
-    return (
-      messages.some((message) => message.scheduledTaskId !== undefined) &&
-      !messages.some(isPersonMessage)
-    );
+    if (messages.some(isPersonMessage)) return false;
+    const starter = messages.find((message) => message.id === run.userMessageId);
+    if (messages.length <= 1) return starter?.scheduledTaskId !== undefined;
+    if (!messages.some((message) => message.scheduledTaskId !== undefined)) return false;
+    const promptItems = yield* firstRunPrompt(threadId, run);
+    if (promptItems.length > 0) return scheduledRunTaskId(run, promptItems) !== undefined;
+    return starter?.scheduledTaskId !== undefined;
   });
 
   // Untraced: runs inside the enclosing EventSink write span on the active transaction connection.
@@ -200,103 +249,79 @@ export const makeCommitHook = Effect.gen(function* () {
     const records: Array<PublicAgentSessionRecord> = [];
     for (const { event } of storedEvents) {
       if (!isHandledEvent(event)) continue;
-      const providerThread = yield* servingProviderThread(event).pipe(
+      const providerThreads = yield* affectedProviderThreads(event).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Failed to find the provider thread of a message", {
             threadId: event.threadId,
             error: String(error),
-          }).pipe(Effect.as(undefined)),
+          }).pipe(Effect.as([])),
         ),
       );
-      if (providerThread === undefined) continue;
-      const agent = DRIVER_TO_AGENT[providerThread.driver];
-      const sessionId = providerThread.nativeThreadRef?.nativeId;
-      if (agent === undefined || providerThread.ownerNodeId !== null || sessionId == null) {
-        continue;
-      }
-      const threadId = providerThread.appThreadId ?? event.threadId;
-      const originRunOrdinal = providerThread.firstRunOrdinal ?? providerThread.lastRunOrdinal;
-      const resolved = yield* Effect.gen(function* () {
-        if (originRunOrdinal === null) {
-          const { thread } = yield* projections.getThreadRecords(threadId, []);
-          return isProviderNativeSubagentThread(thread)
-            ? undefined
-            : { scheduledFresh: false, runId: undefined };
+      for (const providerThread of providerThreads) {
+        const agent = DRIVER_TO_AGENT[providerThread.driver];
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        if (agent === undefined || providerThread.ownerNodeId !== null || sessionId == null) {
+          continue;
         }
-        const { thread, runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
-          runOrdinal: originRunOrdinal,
-        });
-        if (isProviderNativeSubagentThread(thread)) {
-          return undefined;
-        }
-        const run = runs[0];
-        if (run === undefined) {
-          return undefined;
-        }
-        if (run.freshContext !== true) {
-          return { scheduledFresh: isScheduledFreshRun(run, []), runId: undefined };
-        }
-        const { turnItems: byMessage } = yield* projections.getThreadRecords(
-          threadId,
-          ["turnItems"],
-          {
-            firstUserMessageItemForMessageId: run.userMessageId,
-          },
+        const threadId = providerThread.appThreadId ?? event.threadId;
+        const originRunOrdinal = providerThread.firstRunOrdinal ?? providerThread.lastRunOrdinal;
+        const resolved = yield* Effect.gen(function* () {
+          if (originRunOrdinal === null) {
+            const { thread } = yield* projections.getThreadRecords(threadId, []);
+            return isProviderNativeSubagentThread(thread)
+              ? undefined
+              : { scheduledFresh: false, runId: undefined };
+          }
+          const { thread, runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+            runOrdinal: originRunOrdinal,
+          });
+          if (isProviderNativeSubagentThread(thread)) {
+            return undefined;
+          }
+          const run = runs[0];
+          if (run === undefined) {
+            return undefined;
+          }
+          if (run.freshContext !== true) {
+            return { scheduledFresh: false, runId: undefined };
+          }
+          const scheduledFresh =
+            scheduledRunTaskId(run, yield* firstRunPrompt(threadId, run)) !== undefined;
+          return {
+            scheduledFresh,
+            runId: scheduledFresh ? run.id : undefined,
+          };
+        }).pipe(
+          Effect.flatMap((resolved) =>
+            resolved === undefined
+              ? Effect.undefined
+              : Effect.map(
+                  isScheduledTurn(threadId, providerThread.lastRunOrdinal),
+                  (scheduledTurn) => ({
+                    ...resolved,
+                    scheduledTurn,
+                  }),
+                ),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("Failed to prepare public agent session file", {
+              threadId,
+              driver: providerThread.driver,
+              error: String(error),
+            }).pipe(Effect.as(undefined)),
+          ),
         );
-        if (isScheduledFreshRun(run, byMessage)) {
-          return { scheduledFresh: true, runId: run.id };
+        if (resolved === undefined) {
+          continue;
         }
-        const firstRunPromptRows = yield* sql<{ readonly payload_json: string }>`
-          SELECT payload_json
-          FROM orchestration_v2_projection_turn_items
-            INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
-          WHERE inline_work_output >= 0
-            AND run_id = ${run.id}
-            AND thread_id = ${threadId}
-            AND type = 'user_message'
-            AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
-          ORDER BY ordinal ASC, turn_item_id ASC
-          LIMIT 1
-        `;
-        const firstRunPrompt =
-          firstRunPromptRows[0] === undefined
-            ? []
-            : [yield* decodeTurnItem(firstRunPromptRows[0].payload_json)];
-        const scheduledFresh = isScheduledFreshRun(run, firstRunPrompt);
-        return {
-          scheduledFresh,
-          runId: scheduledFresh ? run.id : undefined,
-        };
-      }).pipe(
-        Effect.flatMap((resolved) =>
-          resolved === undefined
-            ? Effect.undefined
-            : Effect.map(
-                isScheduledTurn(threadId, providerThread.lastRunOrdinal),
-                (scheduledTurn) => ({
-                  ...resolved,
-                  scheduledTurn,
-                }),
-              ),
-        ),
-        Effect.catch((error) =>
-          Effect.logWarning("Failed to prepare public agent session file", {
-            threadId,
-            driver: providerThread.driver,
-            error: String(error),
-          }).pipe(Effect.as(undefined)),
-        ),
-      );
-      if (resolved === undefined) {
-        continue;
+        records.push({
+          agent,
+          sessionId,
+          threadId,
+          ...resolved,
+          ...(nestedTransaction ? { verifyEventId: event.id } : {}),
+        });
       }
-      records.push({
-        agent,
-        sessionId,
-        threadId,
-        ...resolved,
-        ...(nestedTransaction ? { verifyEventId: event.id } : {}),
-      });
     }
     if (records.length === 0) return Effect.void;
     return Effect.suspend(() => {
