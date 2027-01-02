@@ -658,6 +658,99 @@ it.effect(
     ),
 );
 
+it.effect("leaves a delegated thread alone while it waits for its usage limit to reset", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    const lookedUp = yield* Deferred.make<void>();
+    const warnings: Array<unknown> = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(message);
+    });
+    const dependencies = Layer.mergeAll(
+      PendingSettleScripts.layer,
+      pullRequestServiceTestLayer(),
+      gitManagerTestLayer({
+        branchPullRequest: () => Deferred.succeed(lookedUp, undefined).pipe(Effect.as(null)),
+      }),
+    ).pipe(
+      Layer.provideMerge(
+        makeMcpTestBaseLayer({
+          settings: { sidebarAutoSettleOnMerge: true, sidebarAutoSettleAfterDays: null },
+        }),
+      ),
+      Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
+    );
+    yield* Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const fs = yield* FileSystem.FileSystem;
+      yield* projects.create({
+        projectId: ProjectId.make("project:settlement"),
+        commandId: CommandId.make("settlement:limited:project"),
+        title: "Limited",
+        workspaceRoot: yield* fs.makeTempDirectoryScoped(),
+      });
+      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+      // Its branch lookup runs after the sweep has tried to settle the delegated threads.
+      const parent = yield* createThread("limited-parent");
+      const createLimitedChild = Effect.fn(function* (name: string, autoResume: boolean) {
+        const runId = RunId.make(`run:thread:settlement:${name}:1`);
+        const child = yield* createThread(name, {
+          lineage: {
+            parentThreadId: parent,
+            relationshipToParent: "subagent",
+            rootThreadId: parent,
+          },
+          limitRecovery: { runId, resetAt, autoResume, snooze: false },
+        });
+        assert.equal(yield* createRun(child, "failed"), runId);
+        yield* store.apply({
+          id: EventId.make(`event:limit:${runId}`),
+          type: "turn-item.updated",
+          threadId: child,
+          occurredAt: old,
+          payload: {
+            id: TurnItemId.make(`limit:${runId}`),
+            type: "error",
+            threadId: child,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: old,
+            completedAt: old,
+            updatedAt: old,
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              code: "usageLimitExceeded",
+              retryable: null,
+              resetAt,
+            },
+          },
+        });
+        return child;
+      });
+      const waiting = yield* createLimitedChild("limited-waiting", true);
+      const stopped = yield* createLimitedChild("limited-stopped", false);
+
+      const service = yield* ThreadSettlementService.make;
+      yield* service.start();
+      yield* Deferred.await(lookedUp);
+      yield* service.drain;
+
+      assert.isNull((yield* store.getThread(waiting)).settledOverride);
+      assert.equal((yield* store.getThread(stopped)).settledOverride, "settled");
+    }).pipe(Effect.provide(dependencies));
+    assert.deepEqual(warnings, []);
+  }),
+);
+
 it.effect("sql: lists only active threads with pull request links, oldest first", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
