@@ -6,6 +6,12 @@ import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { type AcpAdapterFlavor, makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
+import {
+  type FakeAcpRuntimeAttachment,
+  type FakeAcpRuntimeController,
+  defaultAcpInitializeResult,
+  makeFakeAcpRuntime,
+} from "@t3tools/provider-acp/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -62,93 +68,62 @@ const layerSession = Layer.mergeAll(
 const selectModelOption = (
   currentValue: string,
   options: ReadonlyArray<{ readonly value: string; readonly name: string }>,
+  category: "model" | undefined = "model",
 ): EffectAcpSchema.SessionConfigOption => ({
   id: "model",
   name: "Model",
-  category: "model",
+  ...(category === undefined ? {} : { category }),
   type: "select",
   currentValue,
   options: [...options],
 });
 
-interface MockRuntimeSpec {
+const resumeInitResult = defaultAcpInitializeResult({
+  agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+});
+
+interface FakeRuntimeSpec {
   readonly index: number;
   readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
   readonly rejectModel?: (value: string) => boolean;
   readonly onResume?: (index: number) => void;
   readonly onPrompt?: (index: number) => void;
+  readonly onCreated?: (controller: FakeAcpRuntimeController) => void;
   readonly onClose: () => void;
 }
 
-const createMockRuntime = (spec: MockRuntimeSpec) =>
+const makeTrackedFakeRuntime = (input: FakeAcpRuntimeAttachment, spec: FakeRuntimeSpec) =>
   Effect.gen(function* () {
     yield* Scope.addFinalizer(yield* Effect.scope, Effect.sync(spec.onClose));
-    const modelConfigId = spec.configOptions.find((option) => option.category === "model")?.id;
-    const initResult: EffectAcpSchema.InitializeResponse = {
-      protocolVersion: 1,
-      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
-    };
-    const noop = () => Effect.void;
-    const unused = () => Effect.die("unused");
-    return {
-      start: () =>
-        Effect.succeed({
-          sessionId: `bootstrap-${spec.index}`,
-          initializeResult: initResult,
-          sessionSetupResult: {
-            sessionId: `bootstrap-${spec.index}`,
-            configOptions: spec.configOptions,
-          },
-          modelConfigId,
-        }),
-      newSession: unused,
-      loadSession: unused,
-      resumeSession: (targetSessionId: string) =>
+    const fake = yield* makeFakeAcpRuntime({
+      sessionId: `bootstrap-${spec.index}`,
+      initializeResult: resumeInitResult,
+      configOptions: spec.configOptions,
+      onResumeSession: (targetSessionId) =>
         Effect.sync(() => {
           spec.onResume?.(spec.index);
           return {
             sessionId: targetSessionId,
-            initializeResult: initResult,
+            initializeResult: resumeInitResult,
             sessionSetupResult: {
               sessionId: targetSessionId,
               configOptions: spec.configOptions,
             },
-            modelConfigId,
+            modelConfigId: spec.configOptions.find((option) => option.id === "model")?.id,
           };
         }),
-      forkSession: unused,
-      closeSession: noop,
-      setMode: () => Effect.succeed({}),
-      getModeState: Effect.undefined,
-      getConfigOptions: Effect.succeed(spec.configOptions),
-      getEvents: () => Stream.empty,
-      drainEvents: Effect.void,
-      setModel: noop,
-      setConfigOption: (id: string, value: string) =>
-        id === "model" && spec.rejectModel?.(value) === true
+      onSetConfigOption: (id, value) =>
+        id === "model" && typeof value === "string" && spec.rejectModel?.(value) === true
           ? Effect.fail(EffectAcpErrors.AcpRequestError.invalidParams(`Unknown model ID: ${value}`))
           : Effect.succeed({ configOptions: spec.configOptions }),
-      prompt: () =>
+      onPrompt: () =>
         Effect.sync(() => {
           spec.onPrompt?.(spec.index);
           return { stopReason: "end_turn" as const };
         }),
-      cancel: Effect.void,
-      handleSessionUpdate: noop,
-      handleRequestPermission: noop,
-      handleElicitation: noop,
-      handleReadTextFile: noop,
-      handleWriteTextFile: noop,
-      handleCreateTerminal: noop,
-      handleTerminalOutput: noop,
-      handleTerminalWaitForExit: noop,
-      handleTerminalKill: noop,
-      handleTerminalRelease: noop,
-      handleUnknownExtRequest: noop,
-      extMethod: unused,
-      extNotification: unused,
-      initialize: () => Effect.succeed(initResult),
-    } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+    });
+    spec.onCreated?.(fake.controller);
+    return fake.attach(input);
   });
 
 const openAcpFixture = (input: {
@@ -156,11 +131,9 @@ const openAcpFixture = (input: {
   readonly kind?: "antigravity" | "generic";
   readonly initialModel?: string;
   readonly resumedSessionId?: string;
-  readonly makeRuntime: () => Effect.Effect<
-    AcpSessionRuntime.AcpSessionRuntime["Service"],
-    never,
-    Scope.Scope
-  >;
+  readonly makeRuntime: (
+    input: FakeAcpRuntimeAttachment,
+  ) => Effect.Effect<AcpSessionRuntime.AcpSessionRuntime["Service"], never, Scope.Scope>;
 }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -270,10 +243,10 @@ describe("ACP empty model catalog startup handling", () => {
         const fixture = yield* openAcpFixture({
           label: "ag-empty-catalog",
           resumedSessionId: "session-empty-catalog",
-          makeRuntime: () => {
+          makeRuntime: (input) => {
             const index = ++runtimeCount;
             const online = index >= 2;
-            return createMockRuntime({
+            return makeTrackedFakeRuntime(input, {
               index,
               configOptions: online ? onlineOptions : [],
               rejectModel: () => !online,
@@ -330,10 +303,10 @@ describe("ACP empty model catalog startup handling", () => {
         const fixture = yield* openAcpFixture({
           label: "ag-resume-empty",
           resumedSessionId: sessionId,
-          makeRuntime: () => {
+          makeRuntime: (input) => {
             const index = ++runtimeCount;
             const online = index >= 2;
-            return createMockRuntime({
+            return makeTrackedFakeRuntime(input, {
               index,
               configOptions: online ? onlineOptions : [],
               rejectModel: () => !online,
@@ -376,11 +349,15 @@ describe("ACP empty model catalog startup handling", () => {
   );
 
   it.effect(
-    "keeps a healthy Antigravity runtime alive when it rejects an unlisted model against a non-empty catalog",
+    "keeps a healthy Antigravity runtime alive when its model option omits category and rejects an unlisted model",
     () =>
       Effect.gen(function* () {
         const configOptions = [
-          selectModelOption("gemini-helium", [{ value: "gemini-helium", name: "Gemini Helium" }]),
+          selectModelOption(
+            "gemini-helium",
+            [{ value: "gemini-helium", name: "Gemini Helium" }],
+            undefined,
+          ),
         ];
         let runtimeCount = 0;
         let closedRuntimes = 0;
@@ -388,8 +365,8 @@ describe("ACP empty model catalog startup handling", () => {
         const fixture = yield* openAcpFixture({
           label: "ag-refused-model",
           initialModel: "gemini-helium",
-          makeRuntime: () =>
-            createMockRuntime({
+          makeRuntime: (input) =>
+            makeTrackedFakeRuntime(input, {
               index: ++runtimeCount,
               configOptions,
               rejectModel: (value) => value !== "gemini-helium",
@@ -426,6 +403,55 @@ describe("ACP empty model catalog startup handling", () => {
   );
 
   it.effect(
+    "keeps a healthy runtime alive if it later publishes an empty picker before rejecting a model",
+    () =>
+      Effect.gen(function* () {
+        let runtimeCount = 0;
+        let closedRuntimes = 0;
+        let controller: FakeAcpRuntimeController | undefined;
+
+        const fixture = yield* openAcpFixture({
+          label: "acp-later-empty-picker",
+          kind: "generic",
+          initialModel: "model-a",
+          makeRuntime: (input) =>
+            makeTrackedFakeRuntime(input, {
+              index: ++runtimeCount,
+              configOptions: [
+                selectModelOption("model-a", [{ value: "model-a", name: "Model A" }]),
+              ],
+              rejectModel: (value) => value !== "model-a",
+              onCreated: (created) => {
+                controller = created;
+              },
+              onClose: () => {
+                closedRuntimes += 1;
+              },
+            }),
+        });
+
+        yield* controller!.emitSessionUpdate({
+          sessionUpdate: "config_option_update",
+          configOptions: [selectModelOption("", [])],
+        });
+
+        const refused = yield* fixture.session
+          .startTurn(fixture.turnInput(1, "Invalid model after empty picker", "model-b"))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(refused));
+        if (Exit.isFailure(refused)) {
+          assert.equal(
+            makeProviderFailure({ cause: refused.cause }).message,
+            'The agent did not accept the model "model-b". Choose another model for this provider, then retry.',
+          );
+        }
+        yield* Fiber.interrupt(fixture.collector);
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 0);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "tears down and restarts a generic ACP runtime whose model option has an empty choice list",
     () =>
       Effect.gen(function* () {
@@ -437,10 +463,10 @@ describe("ACP empty model catalog startup handling", () => {
           kind: "generic",
           initialModel: "default",
           resumedSessionId: "session-generic-empty",
-          makeRuntime: () => {
+          makeRuntime: (input) => {
             const index = ++runtimeCount;
             const online = index >= 2;
-            return createMockRuntime({
+            return makeTrackedFakeRuntime(input, {
               index,
               configOptions: [
                 selectModelOption(

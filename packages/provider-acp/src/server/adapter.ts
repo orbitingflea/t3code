@@ -3371,10 +3371,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               },
             };
           });
+        let runtimeAdvertisedModels = false;
+        const observeAdvertisedModels = (
+          configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
+          models: EffectAcpSchema.SessionModelState | null | undefined,
+        ) => {
+          if (hasAdvertisedModels(configOptions, models)) {
+            runtimeAdvertisedModels = true;
+          }
+        };
         // An agent can withdraw its model picker; the session model must outlive it.
         const recordPickerModel = (
           configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
         ) => {
+          observeAdvertisedModels(configOptions, undefined);
           const picker = findModelConfigOption(configOptions);
           return picker?.type === "select" ? recordSessionModel(picker.currentValue) : Effect.void;
         };
@@ -3439,6 +3449,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           nativeChildren.clear();
           idlePinTracker.syncSession(setup.sessionId);
           resumeCapabilityTracker.observeAgent(setup.initializeResult);
+          observeAdvertisedModels(
+            setup.sessionSetupResult.configOptions,
+            setup.sessionSetupResult.models,
+          );
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -10525,6 +10539,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Scope.close(runtimeScope, Exit.void);
           }
           runtimeScope = yield* Scope.make();
+          runtimeAdvertisedModels = false;
           runtimeStartedAt = yield* Clock.currentTimeMillis;
           runtimeThreadId = threadId;
           const mcpContext = yield* readSessionMcpContext(threadId);
@@ -10670,6 +10685,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     replacementExit.value.replacementRuntime,
                   );
                   runtimeScope = replacementScope;
+                  runtimeAdvertisedModels = false;
                   runtimeStartedAt = replacementStartedAt;
                   runtimeThreadId = threadId;
                   runtimeMcpBridge = replacementMcpBridge;
@@ -11009,10 +11025,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? flattenSelectChoices(option.options).some((choice) => choice.value === model)
               : models?.availableModels.some((choice) => choice.modelId === model);
           if (available === false) {
-            if (
-              flavor.modelOptionArrivesLate !== true &&
-              !hasAdvertisedModels(configOptions, models)
-            ) {
+            observeAdvertisedModels(configOptions, models);
+            if (flavor.modelOptionArrivesLate !== true && !runtimeAdvertisedModels) {
               return yield* new AcpModelCatalogUnavailableError({
                 model: modelSelection.model,
                 cause: EffectAcpErrors.AcpRequestError.invalidParams(
@@ -11042,10 +11056,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return yield* error;
             }
             const liveConfigOptions = yield* runtime.getConfigOptions;
-            if (
-              flavor.modelOptionArrivesLate !== true &&
-              !hasAdvertisedModels(liveConfigOptions, startResult.sessionSetupResult.models)
-            ) {
+            observeAdvertisedModels(liveConfigOptions, startResult.sessionSetupResult.models);
+            if (flavor.modelOptionArrivesLate !== true && !runtimeAdvertisedModels) {
               return yield* new AcpModelCatalogUnavailableError({
                 model: modelSelection.model,
                 cause: error,
@@ -12892,6 +12904,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     openAgentRequests.clear();
                     const currentScope = runtimeScope;
                     runtimeScope = undefined;
+                    runtimeAdvertisedModels = false;
                     pendingRefusedRuntimeTeardown = false;
                     const foregroundTeardown = yield* (
                       foregroundIdleController?.beginRuntimeTeardown(currentScope, runtime) ??
@@ -13462,6 +13475,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           takeRuntimeScope: () => {
             const scope = runtimeScope;
             runtimeScope = undefined;
+            runtimeAdvertisedModels = false;
             return scope;
           },
           foregroundIdleController,

@@ -37,12 +37,17 @@ export class AcpModelCatalogUnavailableError extends Schema.TaggedError<AcpModel
 export const isAcpModelCatalogUnavailableError = Schema.is(AcpModelCatalogUnavailableError);
 
 export function hasAdvertisedModels(
-  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
   models: EffectAcpSchema.SessionModelState | null | undefined,
 ): boolean {
-  const option = findModelConfigOption(configOptions);
-  if (option?.type === "select") {
-    return flattenSelectChoices(option.options).length > 0 || option.currentValue.trim().length > 0;
+  const option =
+    findModelConfigOption(configOptions) ??
+    configOptions?.find((entry) => entry.type === "select" && entry.id.trim() === "model");
+  if (
+    option?.type === "select" &&
+    (flattenSelectChoices(option.options).length > 0 || option.currentValue.trim().length > 0)
+  ) {
+    return true;
   }
   return (
     (models?.availableModels.length ?? 0) > 0 || (models?.currentModelId?.trim().length ?? 0) > 0
