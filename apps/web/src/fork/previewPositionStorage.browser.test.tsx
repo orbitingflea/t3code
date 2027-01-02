@@ -92,7 +92,10 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (original) =>
 
 import FilePreviewPanel from "~/components/files/FilePreviewPanel";
 import { previewPositionKey } from "~/components/files/previewPosition";
-import { flushAllPersistedPreviewPositions } from "./previewPositionStorage";
+import {
+  flushAllPersistedPreviewPositions,
+  saveCodeScrollBeforeClose,
+} from "./previewPositionStorage";
 
 const environmentId = EnvironmentId.make("preview-position-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread-reveal-reload") };
@@ -399,11 +402,11 @@ describe("code preview persisted line-link reveal behavior", () => {
     const partialLineCount = savedLine + 2;
     const prefix = `${lines.slice(0, partialLineCount).join("\n")}\n`;
 
-    const clock = 1_700_000_200_000;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => clock);
-    localStorage.setItem(
-      codeEntryKey(relativePath),
-      JSON.stringify({ v: { line: savedLine, offset: 4 }, t: clock }),
+    saveCodeScrollBeforeClose(
+      previewPositionKey(environmentId, threadRef.threadId, "/workspace", relativePath),
+      { line: savedLine, offset: 4 },
+      null,
+      0,
     );
 
     const streamUrl = "http://stream.test/streamed-clamped.log";
