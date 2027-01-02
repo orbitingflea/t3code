@@ -189,18 +189,6 @@ export const makeCommitHook = Effect.gen(function* () {
     threadId: ThreadId,
     run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
   ) {
-    const { turnItems: byMessage } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
-      firstUserMessageItemForMessageId: run.userMessageId,
-    });
-    if (
-      byMessage.some(
-        (item) =>
-          item.type === "user_message" &&
-          (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn"),
-      )
-    ) {
-      return byMessage;
-    }
     const firstRunPromptRows = yield* sql<{ readonly payload_json: string }>`
       SELECT payload_json
       FROM orchestration_v2_projection_turn_items
@@ -213,9 +201,17 @@ export const makeCommitHook = Effect.gen(function* () {
       ORDER BY ordinal ASC, turn_item_id ASC
       LIMIT 1
     `;
-    return firstRunPromptRows[0] === undefined
-      ? []
-      : [yield* decodeTurnItem(firstRunPromptRows[0].payload_json)];
+    if (firstRunPromptRows[0] !== undefined) {
+      return [yield* decodeTurnItem(firstRunPromptRows[0].payload_json)];
+    }
+    const { turnItems: byMessage } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      firstUserMessageItemForMessageId: run.userMessageId,
+    });
+    return byMessage.filter(
+      (item) =>
+        item.type === "user_message" &&
+        (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn"),
+    );
   });
 
   const isScheduledTurn = Effect.fnUntraced(function* (
@@ -233,9 +229,7 @@ export const makeCommitHook = Effect.gen(function* () {
     const starter = messages.find((message) => message.id === run.userMessageId);
     if (messages.length <= 1) return starter?.scheduledTaskId !== undefined;
     if (!messages.some((message) => message.scheduledTaskId !== undefined)) return false;
-    const promptItems = yield* firstRunPrompt(threadId, run);
-    if (promptItems.length > 0) return scheduledRunTaskId(run, promptItems) !== undefined;
-    return starter?.scheduledTaskId !== undefined;
+    return scheduledRunTaskId(run, yield* firstRunPrompt(threadId, run)) !== undefined;
   });
 
   // Untraced: runs inside the enclosing EventSink write span on the active transaction connection.

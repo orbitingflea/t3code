@@ -211,9 +211,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         const scheduledRunId = RunId.make("run-sched");
         const clearRunId = RunId.make("run-clear");
         const fallbackSchedRunId = RunId.make("run-sched-fallback");
+        const reorderedFreshRunId = RunId.make("run-fresh-reordered");
         const scheduledMsgId = MessageId.make("msg-sched");
         const clearMsgId = MessageId.make("msg-clear");
         const fallbackMsgId = MessageId.make("msg-sched-fallback");
+        const reorderedOrigMsgId = MessageId.make("msg-reordered-orig");
+        const reorderedLaterMsgId = MessageId.make("msg-reordered-later");
 
         yield* Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
@@ -251,6 +254,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             userMessageId: fallbackMsgId,
             freshContext: true,
           });
+          const reorderedFreshRun = makeRun(topThreadId, reorderedFreshRunId, now, {
+            ordinal: 4,
+            userMessageId: reorderedLaterMsgId,
+            freshContext: true,
+          });
 
           yield* sink.write({
             events: [
@@ -260,6 +268,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
               runEvent("evt-run-sched", "run.created", scheduledRun, now),
               runEvent("evt-run-clear", "run.created", clearRun, now),
               runEvent("evt-run-fallback", "run.created", fallbackSchedRun, now),
+              runEvent("evt-run-reordered", "run.created", reorderedFreshRun, now),
               turnItemUpdatedEvent(
                 "evt-item-sched",
                 makeUserMessageItem(now, {
@@ -293,6 +302,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
                   messageId: fallbackMsgId,
                   scheduledTaskId: ScheduledTaskId.make("sched-2"),
                 }),
+                now,
+              ),
+              turnItemUpdatedEvent(
+                "evt-item-reordered-orig",
+                makeUserMessageItem(now, {
+                  id: "item-reordered-orig",
+                  threadId: topThreadId,
+                  runId: reorderedFreshRunId,
+                  ordinal: 4,
+                  messageId: reorderedOrigMsgId,
+                }),
+                now,
+              ),
+              turnItemUpdatedEvent(
+                "evt-item-reordered-later",
+                {
+                  ...makeUserMessageItem(now, {
+                    id: "item-reordered-later",
+                    threadId: topThreadId,
+                    runId: reorderedFreshRunId,
+                    ordinal: 5,
+                    messageId: reorderedLaterMsgId,
+                    scheduledTaskId: ScheduledTaskId.make("sched-3"),
+                  }),
+                  inputIntent: "queued_turn",
+                },
                 now,
               ),
             ],
@@ -352,6 +387,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             topThreadId,
             3,
           );
+          yield* writeProviderThread(
+            "evt-pt-8",
+            "pt-claude",
+            "claudeAgent",
+            "claude-sid-reordered",
+            topThreadId,
+            4,
+          );
           yield* writeProviderThread("evt-pt-5", "pt-pi", "pi", "pi-sid-1", topThreadId, 1);
           yield* writeProviderThread(
             "evt-pt-6",
@@ -375,13 +418,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
 
         const sessionsDir = path.join(baseDir, "public", "sessions");
         const files = yield* fs.readDirectory(sessionsDir);
-        assert.strictEqual(files.length, 4);
+        assert.strictEqual(files.length, 5);
 
         for (const [agent, sessionId, threadId, scheduledFresh, runId] of [
           ["claude", "claude-sid-1", topThreadId, true, scheduledRunId],
           ["claude", "claude-sid-2", topThreadId, false, undefined],
           ["codex", "codex-sid-1", delegatedThreadId, false, undefined],
           ["agy", "agy-sid-1", topThreadId, true, fallbackSchedRunId],
+          ["claude", "claude-sid-reordered", topThreadId, false, undefined],
         ] as const) {
           yield* expectPublishedSession({
             baseDir,
@@ -745,6 +789,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
       const delegatedWake = RunId.make("run-4");
       const queuedOtherProvider = RunId.make("run-5");
       const restartedScheduled = RunId.make("run-6");
+      const restartedDelegatedWake = RunId.make("run-7");
+      const restartedWithQueuedTurnItem = RunId.make("run-8");
 
       // Closing the layer drains the file writes, so each case replays the thread from the start.
       const expectTurn = Effect.fnUntraced(function* (
@@ -820,6 +866,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
                 }),
                 now,
               ),
+              runEvent(
+                `evt-${restartedDelegatedWake}`,
+                "run.created",
+                makeRun(threadId, restartedDelegatedWake, now, {
+                  ordinal: 7,
+                  userMessageId: MessageId.make("msg-run-7-sched-restart"),
+                  providerThreadId: ProviderThreadId.make("pt-watch"),
+                }),
+                now,
+              ),
+              runEvent(
+                `evt-${restartedWithQueuedTurnItem}`,
+                "run.created",
+                makeRun(threadId, restartedWithQueuedTurnItem, now, {
+                  ordinal: 8,
+                  userMessageId: MessageId.make("msg-run-8-later"),
+                  providerThreadId: ProviderThreadId.make("pt-watch"),
+                }),
+                now,
+              ),
               userMessageEvent(now, { id: "msg-run-1", threadId, runId: personFirst }),
               userMessageEvent(now, {
                 id: "msg-run-2",
@@ -876,6 +942,79 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
                     messageId: MessageId.make("msg-run-6-restart"),
                   }),
                   inputIntent: "steer",
+                },
+                now,
+              ),
+              userMessageEvent(now, {
+                id: "msg-run-7-wake",
+                threadId,
+                runId: restartedDelegatedWake,
+                delegatedCompletion: {
+                  parentRunId: personFirst,
+                  generation: 2,
+                  taskIds: [NodeId.make("node-3")],
+                },
+              }),
+              userMessageEvent(now, {
+                id: "msg-run-7-sched-restart",
+                threadId,
+                runId: restartedDelegatedWake,
+                scheduledTaskId,
+              }),
+              turnItemUpdatedEvent(
+                "evt-item-run-7-sched-restart",
+                {
+                  ...makeUserMessageItem(now, {
+                    id: "item-run-7-sched-restart",
+                    threadId,
+                    runId: restartedDelegatedWake,
+                    ordinal: 71,
+                    messageId: MessageId.make("msg-run-7-sched-restart"),
+                    scheduledTaskId,
+                  }),
+                  inputIntent: "promoted_queued_to_steer",
+                },
+                now,
+              ),
+              userMessageEvent(now, {
+                id: "msg-run-8-orig",
+                threadId,
+                runId: restartedWithQueuedTurnItem,
+                scheduledTaskId,
+              }),
+              userMessageEvent(now, {
+                id: "msg-run-8-later",
+                threadId,
+                runId: restartedWithQueuedTurnItem,
+                delegatedCompletion: {
+                  parentRunId: personFirst,
+                  generation: 3,
+                  taskIds: [NodeId.make("node-4")],
+                },
+              }),
+              turnItemUpdatedEvent(
+                "evt-item-run-8-orig",
+                makeUserMessageItem(now, {
+                  id: "item-run-8-orig",
+                  threadId,
+                  runId: restartedWithQueuedTurnItem,
+                  ordinal: 80,
+                  messageId: MessageId.make("msg-run-8-orig"),
+                  scheduledTaskId,
+                }),
+                now,
+              ),
+              turnItemUpdatedEvent(
+                "evt-item-run-8-later",
+                {
+                  ...makeUserMessageItem(now, {
+                    id: "item-run-8-later",
+                    threadId,
+                    runId: restartedWithQueuedTurnItem,
+                    ordinal: 81,
+                    messageId: MessageId.make("msg-run-8-later"),
+                  }),
+                  inputIntent: "queued_turn",
                 },
                 now,
               ),
@@ -936,6 +1075,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
       yield* expectTurn(false, [startTurn(2), queued, startTurn(3)]);
       yield* expectTurn(false, [scheduledSteerOnDelegatedWake, startTurn(4)]);
       yield* expectTurn(true, [startTurn(6)]);
+      yield* expectTurn(false, [startTurn(7)]);
+      yield* expectTurn(true, [startTurn(8)]);
     }),
   );
 
@@ -1219,11 +1360,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           const directItemPlan = yield* explain(directItemSelect[0], directItemSelect[1]);
           assert.isTrue(
             directItemPlan.some((detail) =>
-              /USING INDEX orchestration_v2_projection_turn_items_message_ordinal_idx \(thread_id=\? AND <expr>=\?\)/.test(
+              /USING INDEX orchestration_v2_projection_turn_items_fold_run_idx \(run_id=\?\)/.test(
                 detail,
               ),
             ),
-            `Expected indexed message-ordinal lookup, got: ${directItemPlan.join(" | ")}`,
+            `Expected indexed run-ordinal lookup, got: ${directItemPlan.join(" | ")}`,
           );
 
           // A fresh-context run whose userMessageId was replaced by a steer falls back to a LIMIT 1 run-ordinal lookup.
