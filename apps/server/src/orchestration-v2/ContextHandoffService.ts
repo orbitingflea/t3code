@@ -273,13 +273,15 @@ export const readForkHistoryItems = Effect.fn(
 });
 
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
-  const reply = turnItemReplyText(item);
-  if (reply !== undefined) {
-    return `- Assistant: ${compactText(reply)}`;
-  }
   switch (item.type) {
     case "user_message":
       return `- User: ${compactText(item.text)}`;
+    case "assistant_message":
+      return `- Assistant: ${compactText(item.text)}`;
+    case "dynamic_tool": {
+      const reply = turnItemReplyText(item);
+      return reply === undefined ? null : `- Assistant: ${compactText(reply)}`;
+    }
     case "command_execution":
       return `- Command: ${compactText(item.input)}`;
     case "file_change":
@@ -496,6 +498,9 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
     if (item.type === "user_message") {
       return [{ label: "User", body: item.text }];
     }
+    if (item.type === "assistant_message") {
+      return [{ label: "Assistant", body: item.text }];
+    }
     const reply = turnItemReplyText(item);
     return reply === undefined ? [] : [{ label: "Assistant", body: reply }];
   });
@@ -695,6 +700,15 @@ export function pastedTextSources(
   return text;
 }
 
+function historicalHandoffMessage(item: OrchestrationV2TurnItem) {
+  const message = historicalMessage(item);
+  if (message === null || item.type !== "dynamic_tool") return message;
+  const reply = turnItemReplyText(item);
+  return reply === undefined
+    ? message
+    : { ...message, text: reply, kind: "assistant_message" as const };
+}
+
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
@@ -736,7 +750,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const commented = new Map<string, OrchestrationV2TurnItem>();
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
-            const message = historicalMessage(limitCommandOutput(item));
+            const message = historicalHandoffMessage(limitCommandOutput(item));
             if (message === null) return [];
             if (hasAttachedContext(item)) commented.set(item.id, item);
             return [message];
@@ -811,7 +825,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const commented = new Map<string, OrchestrationV2TurnItem>();
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
-            const message = historicalMessage(
+            const message = historicalHandoffMessage(
               limitCommandOutput(withContextSources(item, attachmentsDir)),
             );
             if (message === null) return [];
@@ -896,7 +910,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item || "unread" in item) return [];
-          const message = historicalMessage(
+          const message = historicalHandoffMessage(
             limitCommandOutput(withContextSources(item, attachmentsDir)),
           );
           if (message === null) return [];

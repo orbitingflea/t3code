@@ -904,7 +904,18 @@ it.layer(layerTest)("ContextHandoffService spoken replies", (it) => {
 
         const sideChat = ContextHandoffService.makeSideChatContext({
           parentThreadId: ThreadId.make("thread:spoken-handoff"),
-          digest: items,
+          digest: [
+            ...items,
+            {
+              ...importedItem({
+                role: "assistant",
+                id: "streaming-partial",
+                text: "Streaming partial reply",
+                ordinal: 11,
+              }),
+              streaming: true,
+            } as OrchestrationV2TurnItem,
+          ],
         });
 
         const legacyImport = yield* service.prepareLegacyImport({
@@ -912,6 +923,20 @@ it.layer(layerTest)("ContextHandoffService spoken replies", (it) => {
           targetRunId: RunId.make("run:legacy-spoken"),
           toProviderThreadId: ProviderThreadId.make("provider-thread:legacy"),
           toProviderInstanceId: ProviderInstanceId.make("codex"),
+          items,
+          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        });
+
+        const providerHandoff = yield* service.prepareProviderHandoff({
+          threadId: ThreadId.make("thread:spoken-handoff"),
+          targetRunId: RunId.make("run:provider-spoken"),
+          transferId: null,
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+          toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+          fromProviderInstanceId: ProviderInstanceId.make("codex"),
+          toProviderInstanceId: ProviderInstanceId.make("claude"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "full_thread_summary",
           items,
           createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
         });
@@ -929,6 +954,7 @@ it.layer(layerTest)("ContextHandoffService spoken replies", (it) => {
           assert.notInclude(summary, "ERRORED_SPOKEN_TEXT");
           assert.notInclude(summary, "NON_SPOKEN_TOOL_OUTPUT");
         }
+        assert.include(sideChat, "- Assistant: Streaming partial reply");
 
         assert.include(legacyImport.summaryText, `Assistant:\n${completedText}`);
         assert.include(legacyImport.summaryText, "Assistant:\nFirst heard sentence.");
@@ -936,6 +962,21 @@ it.layer(layerTest)("ContextHandoffService spoken replies", (it) => {
         assert.include(legacyImport.summaryText, `Assistant:\n${executeText}`);
         assert.notInclude(legacyImport.summaryText, "Unheard second sentence.");
         assert.notInclude(legacyImport.summaryText, "UNHEARD_SPOKEN_TEXT");
+
+        for (const handoff of [forkDelta, legacyImport, providerHandoff]) {
+          const assistantHistory = (handoff.history?.messages ?? [])
+            .filter((message) => message.kind === "assistant_message")
+            .map((message) => message.text);
+          assert.deepEqual(assistantHistory, [
+            completedText,
+            "First heard sentence.",
+            draftText,
+            executeText,
+          ]);
+        }
+        assert.include(providerHandoff.summaryText, completedText);
+        assert.include(providerHandoff.summaryText, "First heard sentence.");
+        assert.notInclude(providerHandoff.summaryText, "Unheard second sentence.");
       }),
   );
 });

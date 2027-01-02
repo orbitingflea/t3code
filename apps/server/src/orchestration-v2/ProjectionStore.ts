@@ -13936,7 +13936,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? yield* openLocalTimeline(threadId)
                 : null;
             const whole = Effect.gen(function* () {
-              const index = yield* readSnapshotTimelineIndex(threadId, false);
+              const includeInlineDynamicTools =
+                options.includeInlineDynamicTools === true &&
+                options.itemId === undefined &&
+                options.view !== "activity" &&
+                options.view !== "trace";
+              const index = yield* readSnapshotTimelineIndex(threadId, includeInlineDynamicTools);
               const attachmentOwners =
                 options.attachmentId === undefined
                   ? undefined
@@ -13955,26 +13960,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 options.runId === undefined
                   ? index.visible
                   : index.visible.filter((row) => row.item.runId === options.runId);
-              const sourceThreadIds = [...new Set(scopedVisible.map((row) => row.sourceThreadId))];
-              const inlineToolKeys =
-                options.itemId === undefined &&
-                options.view !== "activity" &&
-                options.view !== "trace" &&
-                options.includeInlineDynamicTools &&
-                sourceThreadIds.length > 0
-                  ? new Set(
-                      (yield* sql<{ readonly thread_id: string; readonly turn_item_id: string }>`
-                        SELECT thread_id, turn_item_id
-                        FROM orchestration_v2_projection_turn_items
-                          INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
-                        WHERE thread_id IN ${sql.in(sourceThreadIds)}
-                          AND inline_work_output >= 0
-                          AND type = 'dynamic_tool'
-                          AND status = 'completed'
-                          AND inline_work_output = 1
-                      `).map((row) => `${row.thread_id}:${row.turn_item_id}`),
-                    )
-                  : undefined;
               const inView = scopedVisible
                 .map((row, position) => ({ ...row, position }))
                 .filter((row) =>
@@ -13985,8 +13970,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         : ["user_message", "assistant_message", "proposed_plan"].includes(
                             row.item.type,
                           ) ||
-                          (inlineToolKeys?.has(`${row.sourceThreadId}:${row.sourceItemId}`) ??
-                            false))
+                          (includeInlineDynamicTools &&
+                            row.item.type === "dynamic_tool" &&
+                            row.item.status === "completed" &&
+                            row.item.persistentOutput === true))
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(
