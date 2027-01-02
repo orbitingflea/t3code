@@ -613,6 +613,94 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
   }),
 );
 
+it.effect("returns weak ETag and 304 Not Modified for unchanged HTTP shell snapshots", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
+
+    const readShell = (query: string, headers?: Record<string, string>) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`http://localhost/api/orchestration/shell${query}`, {
+            headers: {
+              [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+              ...headers,
+            },
+          }),
+        ),
+      );
+
+    const query = "?omitIdleSubagents=1&omitOlderSettled=1&compactShell=1&compactIds=1";
+    const initial = yield* readShell(query);
+    expect(initial.status).toBe(200);
+    expect(initial.headers.get("content-type")).toBe("application/json");
+    expect(initial.headers.get("cache-control")).toBe("private, no-cache");
+    const etag = initial.headers.get("etag");
+    expect(etag).toMatch(/^W\/"ss-[0-9a-f]{32}"$/);
+    const initialRaw = (yield* Effect.promise(() => initial.json())) as Record<string, unknown>;
+    expect(initialRaw.eventLogId).toBeTypeOf("string");
+    expect(initialRaw.compactShell).toBe(true);
+    const initialBody = yield* decodeShellHttp(initialRaw);
+    expect(initialBody.threads).toHaveLength(1);
+    expect(initialBody.olderSettled?.before).toBe("1970-01-01T00:00:00.000Z");
+
+    for (const ifNoneMatch of [etag!, etag!.replace(/^W\//, ""), `"other", ${etag!}`, "*"]) {
+      const unchanged = yield* readShell(query, { "if-none-match": ifNoneMatch });
+      expect(unchanged.status).toBe(304);
+      expect(unchanged.headers.get("etag")).toBe(etag);
+      expect(unchanged.headers.get("cache-control")).toBe("private, no-cache");
+      expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
+      expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+    }
+
+    // Different query flags produce a distinct representation and ETag.
+    const differentFlags = yield* readShell("?omitOlderSettled=1", { "if-none-match": etag! });
+    expect(differentFlags.status).toBe(200);
+    expect(differentFlags.headers.get("etag")).not.toBe(etag);
+
+    // Resumable cursor answers stay 200 JSON without an ETag.
+    const resumable = yield* readShell(`${query}&resumeFrom=${initialBody.snapshotSequence}`, {
+      "if-none-match": etag!,
+    });
+    expect(resumable.status).toBe(200);
+    expect(resumable.headers.get("etag")).toBeNull();
+    expect(yield* Effect.promise(() => resumable.json())).toEqual({ resumable: true });
+
+    // Writing a new settled thread advances snapshotSequence and invalidates the previous ETag.
+    const settledId = ThreadId.make("settled-shell-etag");
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("create-settled-shell-etag"),
+          type: "thread.created" as const,
+          threadId: settledId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            id: settledId,
+            lineage: { ...thread.lineage, rootThreadId: settledId },
+            settledOverride: "settled" as const,
+            settledAt: now,
+          },
+        },
+      ],
+    });
+    const updated = yield* readShell(query, { "if-none-match": etag! });
+    expect(updated.status).toBe(200);
+    expect(updated.headers.get("etag")).not.toBe(etag);
+    const updatedBody = yield* decodeShellHttp(yield* Effect.promise(() => updated.json()));
+    expect(updatedBody.snapshotSequence).toBeGreaterThan(initialBody.snapshotSequence);
+    expect(updatedBody.olderSettled?.before).toBe(DateTime.formatIso(now));
+
+    // Authorization still gates before returning 304.
+    allowed = false;
+    const forbidden = yield* readShell(query, {
+      "if-none-match": updated.headers.get("etag")!,
+    });
+    expect(forbidden.status).toBe(403);
+  }),
+);
+
 const decodeBoundedThreadSnapshot = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot),
 );
