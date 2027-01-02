@@ -604,7 +604,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     (file) =>
       CODE.test(file) ||
       path.basename(file) === "package.json" ||
-      file === ".dependency-cruiser.mjs",
+      file === ".dependency-cruiser.mjs" ||
+      file === "apps/web/tsconfig.json",
   );
 
   // A version bump can leave a patch unused, causing pnpm to reject the install

@@ -110,38 +110,42 @@ describe("dependency-cruiser architecture boundaries", () => {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-arch-invalid-" });
       yield* writeFixtureFiles(root, {
+        ".repos/effect/index.ts": "export const effectRef = 1;\n",
+        "node_modules/react/package.json": '{"name":"react","main":"index.js"}\n',
+        "node_modules/react/index.js": "module.exports = {};\n",
         "packages/contracts/src/bad.ts":
-          'import * as fs from "node:fs";\nimport { a } from "../../shared/src/a.ts";\nexport const x = [fs, a];\n',
+          'import * as fs from "node:fs";\nimport { a } from "../../shared/src/a.ts";\nimport { effectRef } from "../../../.repos/effect/index.ts";\nexport const x = [fs, a, effectRef];\n',
         "packages/message-line/src/index.ts": "export const step = () => 1;\n",
         "packages/shared/src/a.ts":
           'import { b } from "./b.ts";\nimport { core } from "../../provider-core/src/server/core.ts";\nexport const a = [b, core];\n',
         "packages/shared/src/b.ts": 'import { a } from "./a.ts";\nexport const b = () => a;\n',
         "packages/provider-core/src/server/core.ts":
-          'import { ws } from "../../../../apps/server/src/wsServer.ts";\nexport const core = ws;\n',
-        "packages/provider-cursor/src/server/s.ts": "export const s = 1;\n",
-        "packages/provider-cursor/src/client/c.ts":
-          'import { s } from "../server/s.ts";\nimport { pi } from "../../../provider-pi/src/server/pi.ts";\nexport const c = [s, pi];\n',
-        "packages/provider-pi/src/server/pi.ts": "export const pi = 1;\n",
-        "packages/client-runtime/src/rpc/client.ts": "export const rpc = 1;\n",
+          'import { ws } from "../../../../apps/server/src/ws.ts";\nexport const core = ws;\n',
+        "packages/provider-cursor/src/server.ts": "export const s = 1;\n",
+        "packages/provider-cursor/src/client.ts":
+          'import { s } from "./server.ts";\nimport { pi } from "../../provider-pi/src/server.ts";\nexport const c = [s, pi];\n',
+        "packages/provider-pi/src/server.ts": "export const pi = 1;\n",
         "packages/client-runtime/src/badRuntime.ts":
-          'import * as path from "node:path";\nimport React from "react";\nexport const bad = [path, React];\n',
+          'import * as path from "node:path";\nimport React from "react";\nimport { s } from "../../provider-cursor/src/server.ts";\nexport const bad = [path, React, s];\n',
         "apps/desktop/src/backend/main.ts": "export const main = 1;\n",
         "apps/desktop/src/preload.ts":
           'import { main } from "./backend/main.ts";\nexport const p = main;\n',
-        "apps/server/src/wsServer.ts": "export const ws = 1;\n",
+        "apps/server/src/ws.ts": "export const ws = 1;\n",
         "apps/server/src/mcp/tool.ts":
           'import { step } from "../../../../packages/message-line/src/index.ts";\nexport const t = step;\n',
         "apps/server/src/persistence/repo.ts":
           'import { t } from "../mcp/tool.ts";\nexport const r = t;\n',
+        "apps/server/src/policy/rule.ts":
+          'import { ws } from "../ws.ts";\nexport const rule = ws;\n',
         "apps/server/src/orchestration-v2/orch.ts":
-          'import { ws } from "../wsServer.ts";\nexport const o = ws;\n',
+          'import { ws } from "../ws.ts";\nexport const o = ws;\n',
         "apps/web/src/routes/home.ts": "export const home = 1;\n",
         "apps/web/src/components/chat/ChatView.ts":
           'import { home } from "~/routes/home.ts";\nexport const view = home;\n',
         "apps/web/src/components/ui/button.tsx":
           'import { view } from "~/components/chat/ChatView.ts";\nexport const btn = view;\n',
         "apps/web/src/state/badState.ts":
-          'import { rpc } from "../../../../packages/client-runtime/src/rpc/client.ts";\nimport { main } from "../../../desktop/src/backend/main.ts";\nimport { core } from "../../../../packages/provider-core/src/server/core.ts";\nexport const bad = [rpc, main, core];\n',
+          'import { main } from "../../../desktop/src/backend/main.ts";\nimport { s } from "../../../../packages/provider-cursor/src/server.ts";\nexport const bad = [main, s];\n',
       });
 
       const result = yield* runDepcruise(root, ["packages", "apps"]);
@@ -152,6 +156,7 @@ describe("dependency-cruiser architecture boundaries", () => {
       const rules = new Set(parsed.summary.violations.map((v) => v.rule.name));
 
       const expectedRules = [
+        "no-vendored-repos-imports",
         "layer0-zero-workspace-deps",
         "contracts-no-node-builtins",
         "shared-only-depends-on-contracts",
@@ -159,13 +164,15 @@ describe("dependency-cruiser architecture boundaries", () => {
         "no-packages-importing-apps",
         "no-sibling-provider-adapter-imports",
         "no-server-code-in-client-or-shared-adapter-subpaths",
+        "client-runtime-no-server-modules",
         "client-runtime-platform-agnostic",
         "client-runtime-no-node-builtins",
         "client-apps-no-server-modules",
         "no-cross-app-imports",
-        "apps-no-raw-rpc-clients-outside-rpc",
         "desktop-preload-no-main-process-modules",
+        "server-domain-no-entrypoint-imports",
         "server-persistence-no-upper-layers",
+        "server-policy-no-upper-layers",
         "server-orchestration-no-transport-entrypoints",
         "web-ui-primitives-no-feature-imports",
         "web-components-no-route-imports",

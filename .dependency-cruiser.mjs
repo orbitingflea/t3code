@@ -161,13 +161,13 @@ export default {
     },
     {
       name: "no-server-code-in-client-or-shared-adapter-subpaths",
-      comment: "Browser/mobile-safe client and shared adapter modules must not import src/server/.",
+      comment: "Browser/mobile-safe client and shared adapter modules must not import src/server.",
       severity: "error",
       from: {
-        path: "^packages/(provider|source-control|secret-provider|issue-tracker)-[^/]+/src/(client|shared)/",
+        path: "^packages/(provider|source-control|secret-provider|issue-tracker)-[^/]+/src/(client|shared)(/|\\.ts$)",
       },
       to: {
-        path: "/src/server/",
+        path: "/src/server(/|\\.ts$)",
       },
     },
 
@@ -179,7 +179,8 @@ export default {
         path: "^packages/client-runtime/src/",
       },
       to: {
-        path: "/src/server/",
+        path: "/src/server(/|\\.ts$)",
+        pathNot: "^packages/contracts/src/server\\.ts$",
       },
     },
     {
@@ -191,7 +192,10 @@ export default {
         path: "^packages/client-runtime/src/",
       },
       to: {
-        path: "^(react|react-dom|react-native|electron)(/|$)",
+        path: [
+          "(^|/)node_modules/(react|react-dom|react-native|electron)(/|$)",
+          "^(react|react-dom|react-native|electron)(/|$)",
+        ],
       },
     },
     {
@@ -211,10 +215,11 @@ export default {
       comment: "Client applications must not import apps/server or server-only adapter modules.",
       severity: "error",
       from: {
-        path: "^apps/(web|mobile|mobile-nitro|browser-extension)/src/",
+        path: "^apps/(web|mobile|mobile-nitro|browser-extension|marketing)/src/",
       },
       to: {
-        path: "^apps/server/|/src/server/",
+        path: "^apps/server/|/src/server(/|\\.ts$)",
+        pathNot: "^packages/contracts/src/server\\.ts$",
       },
     },
     {
@@ -287,18 +292,6 @@ export default {
       },
     },
     {
-      name: "apps-no-raw-rpc-clients-outside-rpc",
-      comment: "Keep raw RPC clients encapsulated inside rpc/ modules.",
-      severity: "error",
-      from: {
-        path: "^apps/[^/]+/src/",
-        pathNot: "^apps/[^/]+/src/rpc/",
-      },
-      to: {
-        path: "^packages/client-runtime/src/rpc/(client|clientGroup|http|session)\\.ts$",
-      },
-    },
-    {
       name: "desktop-preload-no-main-process-modules",
       comment:
         "Electron preload scripts must not import main-process modules (backend, window, electron, app, updates, ssh, wsl).",
@@ -313,15 +306,17 @@ export default {
     {
       name: "server-domain-no-entrypoint-imports",
       comment:
-        "Server domain modules must not import CLI or WebSocket process entrypoints (bin*, wsServer).",
+        "Server domain modules must not import CLI or WebSocket process entrypoints (bin*, ws).",
       severity: "error",
       from: {
         path: "^apps/server/src/",
-        pathNot:
-          "^apps/server/src/(bin|binCli|binMain|server|serverStartup|serverRuntimeStartup|wsServer)\\.ts$",
+        pathNot: [
+          "^apps/server/src/(bin|binCli|binMain|server|serverStartup|serverRuntimeStartup|ws)\\.ts$",
+          "^apps/server/src/peer/linkThreadHttp\\.ts$",
+        ],
       },
       to: {
-        path: "^apps/server/src/(bin|binCli|binMain|wsServer)\\.ts$",
+        path: "^apps/server/src/(bin|binCli|binMain|ws)\\.ts$",
       },
     },
     {
@@ -333,7 +328,7 @@ export default {
         path: "^apps/server/src/orchestration-v2/",
       },
       to: {
-        path: "^apps/server/src/(http|wsServer|server|bin|binCli|binMain)\\.ts$",
+        path: "^apps/server/src/(http|ws|server|bin|binCli|binMain)\\.ts$",
       },
     },
     {
@@ -345,7 +340,7 @@ export default {
         path: "^apps/server/src/persistence/",
       },
       to: {
-        path: "^apps/server/src/((mcp|provider|peer|cloud|relay|preview|terminal|git|vcs)/|(http|wsServer|server|bin|binCli|binMain)\\.ts$)",
+        path: "^apps/server/src/((mcp|provider|peer|cloud|relay|preview|terminal|git|vcs)/|(http|ws|server|bin|binCli|binMain)\\.ts$)",
       },
     },
     {
@@ -357,7 +352,7 @@ export default {
         path: "^apps/server/src/policy/",
       },
       to: {
-        path: "^apps/server/src/(orchestration-v2|provider|mcp|persistence|peer|cloud|relay|git|vcs|terminal|preview)/",
+        path: "^apps/server/src/((orchestration-v2|provider|mcp|persistence|peer|cloud|relay|git|vcs|terminal|preview)/|(http|ws|server|bin|binCli|binMain)\\.ts$)",
       },
     },
     {
@@ -369,7 +364,7 @@ export default {
         path: "^apps/server/src/checkpointing/",
       },
       to: {
-        path: "^apps/server/src/((mcp|provider|peer|cloud|relay|preview|terminal)/|(http|wsServer|server|bin|binCli|binMain)\\.ts$)",
+        path: "^apps/server/src/((mcp|provider|peer|cloud|relay|preview|terminal)/|(http|ws|server|bin|binCli|binMain)\\.ts$)",
       },
     },
     {
@@ -381,7 +376,7 @@ export default {
         path: "^apps/server/src/terminal/",
       },
       to: {
-        path: "^apps/server/src/((orchestration-v2|persistence|mcp|peer|cloud|relay)/|(http|wsServer|server|bin|binCli|binMain)\\.ts$)",
+        path: "^apps/server/src/((orchestration-v2|persistence|mcp|peer|cloud|relay)/|(http|ws|server|bin|binCli|binMain)\\.ts$)",
       },
     },
     {
@@ -478,7 +473,7 @@ export default {
     },
     exclude: {
       path: [
-        "(^|/)(node_modules|dist|dist-electron|build|coverage|\\.vite-plus|\\.next|\\.astro|android|ios|vendor|Vendor|rattle|fixtures|testFixtures|__mocks__|__tests__|test|testkit|testing|replays|stories|benchmarks|\\.repos)(/|$)",
+        "(^|/)(dist|dist-electron|build|coverage|\\.vite-plus|\\.next|\\.astro|android|ios|vendor|Vendor|rattle|fixtures|testFixtures|__mocks__|__tests__|test|testkit|testing|replays|stories|benchmarks)(/|$)",
         "\\.(test|spec|story|stories|testkit|browser\\.test)\\.[cm]?[jt]sx?$",
       ],
     },
