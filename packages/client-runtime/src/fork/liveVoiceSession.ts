@@ -12,6 +12,7 @@ import { errorDisplayMessage } from "../errors/translatable.ts";
 import { LiveVoiceScreenTracker, SCREEN_SAMPLE_MS } from "./liveVoiceScreenTracker.ts";
 import {
   LiveVoiceSelectionTracker,
+  type PreparedLiveVoiceSelections,
   type RecordLiveVoiceSelection,
 } from "./liveVoiceSelectionTracker.ts";
 import { LiveVoiceSpokenCall, type LiveVoiceSpokenCallDeps } from "./liveVoiceSpokenCall.ts";
@@ -35,6 +36,9 @@ export { isLiveVoiceActiveIn, matchesLiveVoiceTarget, type LiveVoiceTarget };
 
 const VOICE_LEVEL_HISTORY = 512;
 const nowMs = () => Effect.runSync(Clock.currentTimeMillis);
+const EMPTY_PREPARED_SELECTIONS: PreparedLiveVoiceSelections = {
+  resolve: () => ({ selections: [], markSent: () => {} }),
+};
 
 export type LiveVoiceSessionPhase =
   | "idle"
@@ -207,8 +211,10 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         const previous = this.targets.target;
         commit();
         if (previous?.environmentId !== this.targets.target?.environmentId) {
-          this.selections.changeEnvironment(nowMs());
-          if (this.targets.target) this.selectionObserver?.setTarget?.(this.targets.target);
+          const nextTarget = this.targets.target;
+          this.selections.changeEnvironment(nowMs(), () => {
+            if (nextTarget) this.selectionObserver?.setTarget?.(nextTarget);
+          });
         }
         this.forgetScreen();
         if (this.capture) this.syncActiveSnapshot(gen);
@@ -571,6 +577,12 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     target: Target,
     action: Extract<LiveVoiceSegmenterAction, { type: "send" }>,
   ): LiveVoiceOnScreen {
+    if (action.pcm === null) {
+      return {
+        selections: EMPTY_PREPARED_SELECTIONS,
+        screen: [],
+      };
+    }
     this.selectionObserver?.flush();
     this.readScreen();
     const clip = {

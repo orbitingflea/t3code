@@ -25,6 +25,7 @@ interface KeptSelection {
   readonly source: object;
   readonly text: string;
   readonly at: number;
+  readonly envGen: number;
   clearedAt: number | null;
   /** The threads that already received the whole text. */
   readonly sentTo: Set<string>;
@@ -34,6 +35,7 @@ interface KeptSelection {
 export class LiveVoiceSelectionTracker {
   private kept: KeptSelection[] = [];
   private lastUtteranceId: string | undefined;
+  private envGen = 0;
   private environmentChangedAt = -Infinity;
 
   readonly record: RecordLiveVoiceSelection = (source, raw, at) => {
@@ -42,7 +44,7 @@ export class LiveVoiceSelectionTracker {
     if (text === current?.text) return;
     if (current) current.clearedAt = at;
     if (text === undefined) return;
-    this.kept.push({ source, text, at, clearedAt: null, sentTo: new Set() });
+    this.kept.push({ source, text, at, envGen: this.envGen, clearedAt: null, sentTo: new Set() });
     if (this.kept.length > MAX_KEPT) this.kept.shift();
   };
 
@@ -62,8 +64,15 @@ export class LiveVoiceSelectionTracker {
     this.lastUtteranceId = utteranceId;
     const candidates = this.kept.flatMap((entry) => {
       if (entry.at > endedAt) return [];
-      const keptBefore = entry.at < this.environmentChangedAt ? 0 : SELECT_BEFORE_SPEAKING_MS;
-      if (entry.clearedAt !== null && entry.clearedAt < startedAt - keptBefore) return [];
+      if (entry.clearedAt !== null) {
+        if (
+          entry.envGen < this.envGen &&
+          entry.clearedAt <= Math.max(startedAt, this.environmentChangedAt)
+        ) {
+          return [];
+        }
+        if (entry.clearedAt < startedAt - SELECT_BEFORE_SPEAKING_MS) return [];
+      }
       return [
         {
           entry,
@@ -128,12 +137,18 @@ export class LiveVoiceSelectionTracker {
   }
 
   /** From here on, an earlier selection only reaches the new environment if it is still selected. */
-  changeEnvironment(at: number): void {
+  changeEnvironment(at: number, resetSources?: () => void): void {
+    this.envGen += 1;
     this.environmentChangedAt = at;
+    resetSources?.();
+    this.kept = this.kept.filter(
+      (entry) => entry.envGen === this.envGen || entry.clearedAt === null,
+    );
   }
 
   clear(): void {
     this.kept = [];
+    this.envGen = 0;
     this.environmentChangedAt = -Infinity;
     this.lastUtteranceId = undefined;
   }
