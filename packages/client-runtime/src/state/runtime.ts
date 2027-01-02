@@ -23,7 +23,7 @@ import * as Cause from "effect/Cause";
 import * as Channel from "effect/Channel";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import type * as Exit from "effect/Exit";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -57,6 +57,11 @@ import type * as RpcSession from "../rpc/session.ts";
 
 export const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
+const isTransportFailureCause = (cause: Cause.Cause<unknown>) =>
+  isLostTransportCause(cause) ||
+  cause.reasons.some(
+    (reason) => reason._tag === "Fail" && isEnvironmentRpcUnavailable(reason.error),
+  );
 
 /**
  * Holds back the unavailable failure of a query whose session went away. The
@@ -869,28 +874,26 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
       | ConnectionAttemptError
       | EnvironmentRegistry.EnvironmentNotRegisteredError
       | EnvironmentRpcUnavailableError;
+    const lastConnectedExit = new WeakMap<AtomRegistry.AtomRegistry, Exit.Exit<A, QueryError>>();
     const queryAtom = runtime
       .atom<A, QueryError>((get) => {
+        if (Option.isNone(get.self<AsyncResult.AsyncResult<A, QueryError>>())) {
+          lastConnectedExit.delete(get.registry);
+        }
         const connection = get(connectionAtom(target.environmentId));
         const connectionChanged = connection !== previousConnection;
         previousConnection = connection;
+        const connected = connection?.[0].phase === "connected" && Option.isSome(connection[1]);
         if (
           options.reconnectOnlyInUse === true &&
           connectionChanged &&
-          connection?.[0].phase === "connected" &&
-          Option.isSome(connection[1]) &&
+          connected &&
           !isEnvironmentInUse(target.environmentId)
         ) {
-          const held = Option.getOrNull(get.self<AsyncResult.AsyncResult<A, QueryError>>());
-          if (
-            held !== null &&
-            (held._tag === "Success" ||
-              (held._tag === "Failure" && Option.isSome(held.previousSuccess)))
-          ) {
+          const held = lastConnectedExit.get(get.registry);
+          if (held !== undefined) {
             get.addFinalizer(runWhenInUse(() => get.refreshSelf(), target.environmentId));
-            return held._tag === "Failure"
-              ? Effect.failCause(held.cause)
-              : Effect.succeed(held.value);
+            return Exit.isFailure(held) ? Effect.failCause(held.cause) : Effect.succeed(held.value);
           }
         }
         // A refetch that returns equal content keeps the previous value's
@@ -977,13 +980,26 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           }
         };
         const onAnswer = options.onAnswer;
-        const answer = () =>
-          onAnswer === undefined
-            ? execute().pipe(Effect.map(share))
-            : execute().pipe(
-                Effect.map(share),
-                Effect.tap((value) => onAnswer(target, value, get.registry)),
-              );
+        const answer = () => {
+          const run =
+            onAnswer === undefined
+              ? execute().pipe(Effect.map(share))
+              : execute().pipe(
+                  Effect.map(share),
+                  Effect.tap((value) => onAnswer(target, value, get.registry)),
+                );
+          return options.reconnectOnlyInUse === true && connected
+            ? run.pipe(
+                Effect.onExit((exit) =>
+                  Effect.sync(() => {
+                    if (Exit.isSuccess(exit) || !isTransportFailureCause(exit.cause)) {
+                      lastConnectedExit.set(get.registry, exit);
+                    }
+                  }),
+                ),
+              )
+            : run;
+        };
         if (!options.persistence) return answer();
         const persistence = options.persistence;
         const cacheKey = queryPersistenceKey(options.label, target.input);

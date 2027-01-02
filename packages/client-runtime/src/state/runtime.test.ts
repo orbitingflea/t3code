@@ -2429,6 +2429,12 @@ describe("environment query lifecycle", () => {
             if (!AsyncResult.isInitial(result) && !result.waiting) return result;
           }
         });
+        const nextWaiting = Effect.fnUntraced(function* () {
+          for (;;) {
+            const result = yield* Queue.take(results);
+            if (result.waiting) return result;
+          }
+        });
 
         expect(yield* nextSettled()).toMatchObject({ _tag: "Success", value: "url-1" });
         expect(executions).toBe(1);
@@ -2463,16 +2469,32 @@ describe("environment query lifecycle", () => {
           harness.supervisorState,
           queryConnectionState({ phase: "connecting", stage: "opening", generation: 3 }),
         );
-        yield* Effect.yieldNow;
+        expect((yield* nextWaiting())._tag).toBe("Failure");
         yield* SubscriptionRef.set(
           harness.supervisorState,
           queryConnectionState({ generation: 4 }),
         );
-        const afterSecondAwayReconnect = yield* nextSettled();
+        const afterConnectingReconnect = yield* nextSettled();
         expect(executions).toBe(2);
-        expect(afterSecondAwayReconnect._tag).toBe("Failure");
-        if (afterSecondAwayReconnect._tag === "Failure") {
-          expect(Cause.squash(afterSecondAwayReconnect.cause)).toEqual(refused);
+        expect(afterConnectingReconnect._tag).toBe("Failure");
+        if (afterConnectingReconnect._tag === "Failure") {
+          expect(Cause.squash(afterConnectingReconnect.cause)).toEqual(refused);
+        }
+
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ phase: "offline", network: "offline", generation: 4 }),
+        );
+        expect((yield* nextSettled())._tag).toBe("Failure");
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 5 }),
+        );
+        const afterOfflineRefusalReconnect = yield* nextSettled();
+        expect(executions).toBe(2);
+        expect(afterOfflineRefusalReconnect._tag).toBe("Failure");
+        if (afterOfflineRefusalReconnect._tag === "Failure") {
+          expect(Cause.squash(afterOfflineRefusalReconnect.cause)).toEqual(refused);
         }
 
         viewed = QUERY_ENVIRONMENT.environmentId;
@@ -2483,7 +2505,12 @@ describe("environment query lifecycle", () => {
         viewed = EnvironmentId.make("another-host");
         yield* SubscriptionRef.set(
           harness.supervisorState,
-          queryConnectionState({ generation: 5 }),
+          queryConnectionState({ phase: "offline", network: "offline", generation: 5 }),
+        );
+        expect((yield* nextSettled())._tag).toBe("Failure");
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 6 }),
         );
         expect(yield* nextSettled()).toMatchObject({ _tag: "Success", value: "url-2" });
         expect(executions).toBe(3);
