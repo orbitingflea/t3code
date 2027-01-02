@@ -1150,10 +1150,12 @@ function lastResponseBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>
     ) {
       return false;
     }
-    // A report delivered during a turn doesn't start a new response. A wake after the answer does.
-    if (entry.kind !== "work" || !isCommandCompletion(entry.entry.structuredPayload)) return true;
-    const previous = timelineEntries[index - 1];
-    return !previous || responseBoundaryRunId(previous) !== entry.entry.runId;
+    // A notification delivered during a run doesn't start a new response; a wake for a new run does.
+    if (entry.kind !== "work" || entry.entry.runId == null) return true;
+    for (let prior = index - 1; prior >= 0; prior -= 1) {
+      if (timelineEntryOwnRunId(timelineEntries[prior]!) === entry.entry.runId) return false;
+    }
+    return true;
   });
 }
 
@@ -3231,8 +3233,8 @@ export function deriveMessagesTimelineRows(
       const zenActiveWorkEntries =
         foldAllWork && waitingOn === 0
           ? (() => {
-              const entries = withoutSubagentDelegationRows(
-                settleSupersededReasoning(withoutSupersededBlankReplies(input.timelineEntries)),
+              const entries = settleSupersededReasoning(
+                withoutSupersededBlankReplies(input.timelineEntries),
               );
               const answeringFrom = lastResponseBoundaryIndex(entries) + 1;
               return entries.filter(
