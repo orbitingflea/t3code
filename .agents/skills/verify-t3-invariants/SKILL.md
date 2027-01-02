@@ -1,23 +1,25 @@
 ---
 name: verify-t3-invariants
-description: Verify T3 Code formal invariants using Rattle proofs and targeted boundary tests. Use when editing `packages/message-line`, `apps/server/src/fork/launchHook/launchHookSessionProxy.ts` (rollover/generation state machine), or boundary invariant modules (`ProviderSessionManager`, `AntigravityAccountSwitchRecovery`, `IdleCompaction`, `CheckpointCaptureService`, `CheckpointRollbackService`), or when asked to prove or re-check T3 Code invariants.
+description: Verify T3 Code formal invariants using Rattle proofs and targeted boundary tests. Use when editing `packages/message-line`, `packages/limit-recovery`, `apps/server/src/fork/launchHook/launchHookSessionProxy.ts` (rollover/generation state machine), or boundary invariant modules (`ProviderSessionManager`, `AntigravityAccountSwitchRecovery`, `IdleCompaction`, `CheckpointCaptureService`, `CheckpointRollbackService`), or when asked to prove or re-check T3 Code invariants.
 ---
 
 # Verify T3 Code invariants
 
-This skill verifies two stateful cores with Rattle (a Rust-like verifier whose contracts and trace theorems are checked in AnTT via Bazel) and wires targeted Vitest suites for lighter boundary invariants.
+This skill verifies three stateful cores with Rattle (a Rust-like verifier whose contracts and trace theorems are checked in AnTT via Bazel) and wires targeted Vitest suites for lighter boundary invariants.
 
 ## Coverage and sync commit
 
-sync_commit: ff3b8c5535966f875ea3d2b7943f9fc8643baad8
+sync_commit: 324cf73c73ac52b327a8e40de722fa70e57f521e
 
-rollover_tree: f371efefbf4c0541bb5b7ca6750e0716babdf88b
+rollover_tree: 15c65941522d6cddcc43d7eab8e9ffa2660a4099
 
 | Area                                               | Covered files and functions                                                                                                                                                                             | Verification layer                        | Artifact / command                                                                                                                                            |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Message queue ordering (Core 1)                    | `packages/message-line/rattle` (`line/src/lib.rt`, `line/specs/Lib.antt`, `line/proofs/*.antt`, the same files of `next` and `steer`, `program/src/main.rt`, `program/proofs/Lib.antt`, `MODULE.bazel`) | Rattle proof over shipped WASM source     | `packages/message-line/rattle`                                                                                                                                |
 | Launch-hook rollover & generation machine (Core 2) | `apps/server/src/fork/launchHook/launchHookSessionProxy.ts`                                                                                                                                             | Rattle state-machine model & trace proofs | `.agents/skills/verify-t3-invariants/rattle/rollover` (`src/lib.rt`, `specs/Lib.antt`, `proofs/Story.antt`)                                                   |
+| Usage-limit recovery (Core 3)                      | `packages/limit-recovery/rattle` (`recovery/src/lib.rt`, `recovery/specs/Lib.antt`, `recovery/proofs/{Lib,Safety,Lifecycle}.antt`, `MODULE.bazel`)                                                      | Rattle proof over shipped WASM source     | `packages/limit-recovery/rattle`                                                                                                                              |
 | Message-line WASM glue                             | `packages/message-line/src/index.ts`, `packages/message-line/src/{lineWasm,steerWasm}.generated.ts`                                                                                                     | Exhaustive boundary test (0–4 messages)   | `vp test run packages/message-line/src/index.test.ts`                                                                                                         |
+| Limit-recovery WASM glue                           | `packages/limit-recovery/src/index.ts`, `packages/limit-recovery/src/limitRecoveryWasm.generated.ts`                                                                                                    | Exhaustive matrix & boundary test         | `vp test run packages/limit-recovery/src/index.test.ts`                                                                                                       |
 | Launch-hook proxy runtime glue                     | `apps/server/src/fork/launchHook/launchHookSessionProxy.ts` (Effect fibers, safepoints, timers, event forwarding)                                                                                       | Targeted integration tests                | `vp test run apps/server/src/fork/launchHook/launchHookSessionProxy.test.ts`                                                                                  |
 | Provider session release cleanup                   | `apps/server/src/orchestration-v2/ProviderSessionManager.ts`                                                                                                                                            | Targeted unit/integration tests           | `vp test run apps/server/src/orchestration-v2/ProviderSessionManager.test.ts`                                                                                 |
 | Antigravity account-switch recovery                | `apps/server/src/fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts`                                                                                                             | Targeted unit tests                       | `vp test run apps/server/src/fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.test.ts`                                                  |
@@ -26,11 +28,11 @@ rollover_tree: f371efefbf4c0541bb5b7ca6750e0716babdf88b
 
 The rollover model follows these locations in `launchHookSessionProxy.ts`.
 
-- `MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN` L45, `step4ForGeneration` L384–392, `isRolloverSuppressingGeneration` L393–396, `emitSyntheticTerminal` L491–575, `canRolloverTurn` L577–587
-- `startForwarder` L795–1073 [`provider_session.updated` L803–813, `turn === null` passthrough L835–838, `turn.terminal` L943–1032, stream exit L1036–1071]
-- `tearDownCurrentInner` L1186–1196, `startRotation` L1198–1250
-- `executeRotation` L1252–1694 [Step 1 L1331–1422, Step 2 L1424–1482, Step 3 L1484–1548, Step 4 L1530–1690]
-- `Scope.addFinalizer` L1715–1730, `beginTurnTracking` / `maybeArmSafepointForNewTurn` / `runTurnStart` L1813–1878, `interruptTurn` L2072–2117
+- `MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN` L45, `step4ForGeneration` L386–394, `isRolloverSuppressingGeneration` L395–398, `emitSyntheticTerminal` L493–577, `canRolloverTurn` L579–589
+- `startForwarder` L797–1075 [`provider_session.updated` L805–815, `turn === null` passthrough L837–840, `turn.terminal` L945–1034, stream exit L1040–1073]
+- `tearDownCurrentInner` L1189–1199, `startRotation` L1201–1253
+- `executeRotation` L1255–1697 [Step 1 L1334–1425, Step 2 L1427–1489, Step 3 L1491–1534, Step 4 L1536–1694]
+- `Scope.addFinalizer` L1718–1733, `beginTurnTracking` / `maybeArmSafepointForNewTurn` / `runTurnStart` L1816–1881, `interruptTurn` L2082–2127
 
 ## Properties and user harm
 
@@ -53,23 +55,32 @@ The rollover model follows these locations in `launchHookSessionProxy.ts`.
 5. **Rollover budget bound, Step-1 skip, and progress (`rollover_budget_bounded`, `step1_without_inner_turn_id_advances_to_step2`, `step4_exec_progress`).** Every reachable trace keeps `rolloverCount <= 3` (`MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN`), refuses further rotations (including chained Step-4 rotations) at 3, advances directly to Step 2 when a Step-1 deadline rollover has no inner turn ID yet and no settled interrupt, and strictly decreases `rollover_rank` on every active `executeRotation` step. _User harm if broken:_ repeated quota failures trap a turn in an endless rotation loop burning accounts, or a pre-turn-ID deadline stalls in Step 1.
 6. **Single active generation, retire-before-swap, and active-turn terminal uniqueness (`single_active_generation`, `retire_before_swap`, `active_turn_terminal_at_most_once`).** `generation` is monotonic, `tearDownCurrentInner` clears the active generation and advances `generation` before Step 3 opens a replacement, stale-generation events are dropped, and at most one terminal is emitted while `activeTurn !== null`. _User harm if broken:_ two provider processes write to the same native thread concurrently or the proxy synthesizes duplicate terminal events for the active turn.
 
+### Core 3 — Usage-limit recovery (`packages/limit-recovery/rattle`)
+
+1. **Expired, invalid, or overdue failures never arm or dispatch (`expired_or_ineligible_skips`, `overdue_unarmed_never_arms` in `recovery/proofs/Safety.antt`).** Ineligible threads, invalid reset timestamps, already-expired reset windows (`reset_ms <= failed_at_ms`), and unarmed failures more than 24 hours past reset (`MaxOverdueArmMs`) always return `Skip`. _User harm if broken:_ a thread with a stale or missing reset timestamp loops on retries or unexpectedly resumes days later.
+2. **Workflow-step protection (`workflow_step_never_auto_arms`, `legacy_workflow_step_rearms_not_dispatches`, `workflow_step_never_early_retries` in `recovery/proofs/Safety.antt`).** Workflow steps never auto-arm `auto_resume` without a refused-continuation carry-over, legacy armed workflow steps re-arm instead of dispatching until explicit user choice is known, and workflow steps never take early retries. _User harm if broken:_ an automated workflow step silently resumes without user consent or burns quota on early retries.
+3. **Refused-continuation backoff and active-snooze respect (`refused_continuation_waits_for_reset`, `refused_continuation_never_early_retries`, `active_snooze_blocks_dispatch`, `next_thread_retry_respects_snooze`, `arm_snooze_requires_future_reset` in `recovery/proofs/Safety.antt`).** Refused continuations wait for `reset_ms` without early retries, active snoozes block dispatch and bound scheduled retry times, and arming snooze requires a future reset. _User harm if broken:_ a snoozed thread wakes early or a refused continuation hammers the provider before reset.
+4. **Early-retry cap and reset boundary (`early_retry_strictly_before_reset`, `no_early_retry_at_or_after_reset`, `exhausted_attempt_waits_for_reset` in `recovery/proofs/Safety.antt`; `early_retries_capped_at_two`, `early_retry_failure_carries_auto_resume` in `recovery/proofs/Lifecycle.antt`).** Early retries fire strictly before `reset_ms` and are capped at two attempts (`EarlyRetryZero` at +2m, `EarlyRetryOne` at +28m) before falling back to `LimitResume` at `reset_ms`, while carrying `auto_resume` across early-retry failures. _User harm if broken:_ early retries loop without bound or drop auto-resume after a failed early attempt.
+5. **Disabled auto-resume and arm-then-resume progress (`disabled_auto_resume_never_dispatches`, `disabled_auto_resume_schedules_nothing`, `eligible_armed_dispatches_at_reset`, `explicit_workflow_dispatches_at_reset` in `recovery/proofs/Safety.antt`; `arm_then_resume_at_reset`, `snooze_only_arm_never_dispatches` in `recovery/proofs/Lifecycle.antt`).** Snooze-only or disabled `auto_resume` threads never dispatch, while an eligible armed thread with `auto_resume = true`, resolved workflow status, and no active snooze always dispatches `LimitResume` once `reset_ms <= now_ms`. _User harm if broken:_ snooze-only threads resume unexpectedly, or eligible threads stay stuck after the quota resets.
+
 ## Run the check
 
 ```bash
 # 1. Check committed and uncommitted changes in all covered runtime, WASM, and proof files since sync_commit
 .agents/skills/verify-t3-invariants/scripts/verify.sh --check-sync
 
-# 2. Run both Rattle proofs fresh (fails if any target proof action hits cache; no unit tests)
+# 2. Run all three Rattle proofs fresh (fails if any target proof action hits cache; no unit tests)
 .agents/skills/verify-t3-invariants/scripts/verify.sh --no-cache
 
 # Run a single Rattle crate fresh
 .agents/skills/verify-t3-invariants/scripts/verify.sh --only rollover --no-cache
 .agents/skills/verify-t3-invariants/scripts/verify.sh --only message-line --no-cache
+.agents/skills/verify-t3-invariants/scripts/verify.sh --only limit-recovery --no-cache
 
 # 3. Run lightweight boundary glue tests (vp test run)
 .agents/skills/verify-t3-invariants/scripts/verify.sh --glue
 
-# Run both Rattle proofs and boundary glue tests
+# Run all Rattle proofs and boundary glue tests
 .agents/skills/verify-t3-invariants/scripts/verify.sh --no-cache --all
 ```
 
@@ -90,11 +101,12 @@ Environment setup:
    - Do **not** weaken `specs/Lib.antt` or `proofs/Story.antt` to make a broken change pass.
    - Run `verify.sh --only rollover --no-cache`.
 3. **If you edited `packages/message-line/rattle/` or `packages/message-line/src/*Wasm.generated.ts`:** Run `verify.sh --only message-line --no-cache`, rebuild the WASM artifact with `packages/message-line/scripts/build.sh` if any `src/*.rt` file there changed, and then run `vp test run packages/message-line/src/index.test.ts`.
-4. Run `verify.sh --glue` (or the matching `vp test run` command from the Coverage table) to check runtime wiring and boundary invariants.
+4. **If you edited `packages/limit-recovery/rattle/` or `packages/limit-recovery/src/limitRecoveryWasm.generated.ts`:** Run `verify.sh --only limit-recovery --no-cache`, rebuild the WASM artifact with `packages/limit-recovery/scripts/build.sh` if `rattle/recovery/src/lib.rt` changed, and then run `vp test run packages/limit-recovery/src/index.test.ts`.
+5. Run `verify.sh --glue` (or the matching `vp test run` command from the Coverage table) to check runtime wiring and boundary invariants.
 
 ## Distinguishing a real bug from a modeling error
 
-When `verify.sh` fails, read the failing goal name and `grind_qf` counterexample values printed by Rattle (translate field names straight back to `launchHookSessionProxy.ts` or `packages/message-line/rattle/line/src/lib.rt`):
+When `verify.sh` fails, read the failing goal name and `grind_qf` counterexample values printed by Rattle (translate field names straight back to `launchHookSessionProxy.ts`, `packages/message-line/rattle/line/src/lib.rt`, or `packages/limit-recovery/rattle/recovery/src/lib.rt`):
 
 - **Real bug:** The counterexample state is reachable in the actual TypeScript or Rattle code (for example, `step4_expected_gen = 3`, `from_generation = 1`, `step4_usage_limit_deferred = false`, and `ForwardSessionStopped 3` returned `Suppressed`). Fix the runtime code (and mirror the fix in `lib.rt` for Core 2), then re-run `verify.sh --no-cache`.
 - **Modeling error:** The counterexample relies on a state that cannot occur in the real code (for example, a missing invariant in `WellFormed` linking two fields that the code always updates together, or a mis-transcribed guard in `rattle/rollover/src/lib.rt`). Verify against the real TypeScript lines, tighten the invariant or fix the transcription in `lib.rt`, and re-run `verify.sh --no-cache`.
@@ -104,25 +116,26 @@ When `verify.sh` fails, read the failing goal name and `grind_qf` counterexample
 
 ### Outside assumptions (external providers and Effect runtime)
 
-- The Step 4 wake-up abstracts the scheduling of `Effect.raceFirst` (lines 1613–1621). The runtime must schedule the signaled fiber and complete cancellation and teardown. Rattle checks the model’s response, while the proxy integration tests exercise the real race.
+- The Step 4 wake-up abstracts the scheduling of `Effect.raceFirst` (lines 1628–1634). The runtime must schedule the signaled fiber and complete cancellation and teardown. Rattle checks the model’s response, while the proxy integration tests exercise the real race.
 - Effect runs synchronous code between `yield*` points atomically on Node's single-threaded event loop, and `Deferred.doneUnsafe` (write-once) / `Semaphore.make(1)` honor their Effect semantics.
-- Inner provider adapters emit at most one root `turn.terminal` per turn. After the first terminal clears `activeTurn`, `startForwarder` passes through any further same-generation events verbatim (`launchHookSessionProxy.ts:835-838`); the model reflects that passthrough (`ForwardedAfterTurnCleared`) rather than hiding it.
+- Inner provider adapters emit at most one root `turn.terminal` per turn. After the first terminal clears `activeTurn`, `startForwarder` passes through any further same-generation events verbatim (`launchHookSessionProxy.ts:837-840`); the model reflects that passthrough (`ForwardedAfterTurnCleared`) rather than hiding it.
 - Inner provider sessions emit events on their own `runtime.events` stream and close their scope when `closeScope` completes.
 - `u64` generation counters stay below `MAX_GEN` (`u64::MAX - 15`) within a single session (the model guards overflow explicitly).
 
 ### Internal duties and observed proxy boundaries (outside the Rattle proof guarantee)
 
 - **Code-to-model fidelity (Core 2):** `launchHookSessionProxy.ts` is TypeScript, not compiled from `rattle/rollover/src/lib.rt`. Keeping `lib.rt` faithful to `launchHookSessionProxy.ts` is an explicit maintenance duty verified by diff inspection and `launchHookSessionProxy.test.ts`.
-- **Step-4 stream closure after a terminal already cleared `activeTurn`:** Because `step4ForGeneration` checks `turn !== null` (`launchHookSessionProxy.ts:388`), if a non-rollover terminal clears `activeTurn` while `continueEffect` is still pending and the replacement stream then closes, `startForwarder` ends the outer proxy stream without signaling `step4.signal`; `executeRotation` relies on `continueEffect` settling (or `abort`) before exiting via `if (turn.terminalEmitted) return false`. The model mirrors this exact behavior (`EffectOf ForwardStreamClosed` clause 5).
+- **Step-4 stream closure after a terminal already cleared `activeTurn`:** Because `step4ForGeneration` checks `turn !== null` (`launchHookSessionProxy.ts:390`), if a non-rollover terminal clears `activeTurn` while `continueEffect` is still pending and the replacement stream then closes, `startForwarder` ends the outer proxy stream without signaling `step4.signal`; `executeRotation` relies on `continueEffect` settling (or `abort`) before exiting via `if (turn.terminalEmitted) return false`. The model mirrors this exact behavior (`EffectOf ForwardStreamClosed` clause 5).
 - **Unmodeled proxy mechanics:** The model starts after installation of the initial generation. Lease retries before installation, safepoint polling (`isSafepointReady`, streaming grace window, pending steers/runtime requests), `heldTerminalProviderTurnEvent` flushing, prompt replay vs continuation prompt text selection, `antigravity` proxy-407 filtering, and Effect fiber interruption timing are covered by `launchHookSessionProxy.test.ts`, not the Rattle rollover model.
 - **Message-line WASM glue (Core 1):** `packages/message-line/src/index.ts` encodes/decodes ticket numbers across the WASM stdio boundary (`lineWasm.generated.ts`); `packages/message-line/src/index.test.ts` checks this glue exhaustively up to 4 messages.
+- **Limit-recovery WASM glue (Core 3):** `packages/limit-recovery/src/index.ts` validates finite non-negative epoch milliseconds, clamps to `u64`, and maps string enums across the WASM boundary (`limitRecoveryWasm.generated.ts`); `packages/limit-recovery/src/index.test.ts` checks this glue against the mathematical specification across 2,592 flag/attempt/timing combinations. Server-side refill tracking, legacy request-chain attribution, and command construction (`apps/server/src/orchestration-v2/usageLimitRecovery.ts`, `apps/server/src/fork/usageLimitEarlyRetry.ts`) sit outside the Rattle proof.
 - **Boundary modules:** `ProviderSessionManager`, `AntigravityAccountSwitchRecovery`, `IdleCompaction`, `CheckpointCaptureService`, and `CheckpointRollbackService` are verified by targeted Vitest suites, not Rattle proofs.
 
 ## Updating the verification and advancing `sync_commit`
 
-The runtime and message-line baseline is a commit. The rollover baseline is the Git tree of the model directory, so a squash merge preserves it even when the proof and its baseline change together.
+The runtime, message-line, and limit-recovery baseline is a commit. The rollover baseline is the Git tree of the model directory, so a squash merge preserves it even when the proof and its baseline change together.
 
-1. Run `.agents/skills/verify-t3-invariants/scripts/verify.sh --check-sync`. Inspect runtime and message-line changes against `sync_commit` and model changes with `git diff <rollover_tree> HEAD:.agents/skills/verify-t3-invariants/rattle/rollover`. Check staged and unstaged changes too.
+1. Run `.agents/skills/verify-t3-invariants/scripts/verify.sh --check-sync`. Inspect runtime, message-line, and limit-recovery changes against `sync_commit` and model changes with `git diff <rollover_tree> HEAD:.agents/skills/verify-t3-invariants/rattle/rollover`. Check staged and unstaged changes too.
 2. Update the Rattle source/spec/proofs (or boundary tests) to match the current runtime code without weakening properties to hide bugs.
 3. Confirm `verify.sh --no-cache` passes with fresh target proof actions, zero `unproved`, `proved = False`, or custom `axioms`, and `git status` shows no `bazel-*` symlinks or lockfile edits.
 4. Confirm `verify.sh --glue` passes and every line citation in the coverage section and `rattle/rollover/src/lib.rt` matches `HEAD`.

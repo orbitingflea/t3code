@@ -44,20 +44,20 @@ abbrev pub is_completed_terminal : TerminalKind → Bool
 is_completed_terminal TermCompleted = true
 is_completed_terminal _ = false
 
--- `step4ForGeneration(turn, gen) !== undefined` (launchHookSessionProxy.ts:384-392).
+-- `step4ForGeneration(turn, gen) !== undefined` (launchHookSessionProxy.ts:386-394).
 -- Requires `turn !== null` (`s.has_active_turn`).
 abbrev pub step4_matches : ProxyState → ℕ → Bool
 step4_matches s gen =
   s.has_active_turn && is_swapping s.phase && s.has_step4 && eqb s.step4_expected_gen gen
 
--- `isRolloverSuppressingGeneration(turn, gen)` (launchHookSessionProxy.ts:393-396).
+-- `isRolloverSuppressingGeneration(turn, gen)` (launchHookSessionProxy.ts:395-398).
 abbrev pub suppressing : ProxyState → ℕ → Bool
 suppressing s gen =
   s.has_active_turn
     && ((not (is_idle_phase s.phase) && eqb s.from_generation gen)
         || (step4_matches s gen && s.step4_usage_limit_deferred))
 
--- `eligibleForUsageLimitRollover` (launchHookSessionProxy.ts:989-996).
+-- `eligibleForUsageLimitRollover` (launchHookSessionProxy.ts:991-998).
 abbrev pub eligible_usage_limit : ProxyState → TerminalKind → Bool → Bool → Bool
 eligible_usage_limit s kind broken has_native =
   not s.is_compact
@@ -180,14 +180,14 @@ EffectOf s (ForwardSessionStopped gen) rep m =
 EffectOf s (ForwardTurnTerminal gen kind broken has_native) rep m =
   -- 0. Stale or closed dropped.
   (((s.closed ≡ true) ⊎ (gen ≢ s.generation)) → (rep ≡ DroppedStale) × (m ≡ s))
-    -- 1. When `activeTurn === null` (not closed, current gen), proxy forwards verbatim (lines 835-838).
+    -- 1. When `activeTurn === null` (not closed, current gen), proxy forwards verbatim (lines 837-840).
     × ((s.closed ≡ false) × (gen ≡ s.generation) × (s.has_active_turn ≡ false)
         → (rep ≡ ForwardedAfterTurnCleared) × (m ≡ s))
     -- 2. User-stop priority: never start or defer rollover once user requested interrupt.
     × (s.user_interrupt_requested ≡ true → (rep ≢ RotationStarted) × (rep ≢ Step4UsageLimitDeferred))
     -- 3. Rollover budget bound: never start or defer rollover once budget is exhausted.
     × (3 ≤ s.rollover_count → (rep ≢ RotationStarted) × (rep ≢ Step4UsageLimitDeferred))
-    -- 4. Eligible usage_limit in Idle starts rotation even if `turn_start_completed == false` (lines 998-1009).
+    -- 4. Eligible usage_limit in Idle starts rotation even if `turn_start_completed == false` (lines 1000-1011).
     × ((s.closed ≡ false)
         × (gen ≡ s.generation)
         × (s.has_active_turn ≡ true)
@@ -304,7 +304,7 @@ EffectOf s (ForwardStreamClosed gen) rep m =
         × (s.interrupt_settled ≢ IntPending)
         → (rep ≡ RolloverSettled) × (m.interrupt_settled ≡ s.interrupt_settled))
     -- 5. When `activeTurn === null` (`has_active_turn == false`), `step4ForGeneration(null, gen)` is undefined:
-    --    stream closure ends proxy stream without signaling `step4.signal` (lines 388, 1049, 1066).
+    --    stream closure ends proxy stream without signaling `step4.signal` (lines 390, 1051, 1068).
     × ((s.closed ≡ false)
         × (gen ≡ s.generation)
         × (s.has_active_turn ≡ false)
@@ -319,11 +319,11 @@ EffectOf s (UserInterrupt grace_expired) rep m =
 EffectOf s (ExecStep1Resolve timed_out) rep m =
   -- 0. Progress.
   (rep ≢ Ignored → rollover_rank m < rollover_rank s)
-    -- 1. Clean inner terminal (`IntCompleted` / `IntUserInterrupted`) keeps the live session (lines 1364-1380).
+    -- 1. Clean inner terminal (`IntCompleted` / `IntUserInterrupted`) keeps the live session (lines 1370-1386).
     × ((s.exec_stage ≡ Step1Interrupt)
         × ((s.interrupt_settled ≡ IntCompleted) ⊎ (s.interrupt_settled ≡ IntUserInterrupted))
         → (rep ≡ RolloverKeptLiveSession) × (m.phase ≡ Idle) × (m.current_gen ≡ s.current_gen))
-    -- 2. Deadline/restart rollover with no inner turn ID and unsettled Deferred skips interrupt wait to Step 2 (line 1336).
+    -- 2. Deadline/restart rollover with no inner turn ID and unsettled Deferred skips interrupt wait to Step 2 (line 1342).
     × ((s.exec_stage ≡ Step1Interrupt)
         × (s.interrupt_settled ≡ IntPending)
         × (s.has_inner_turn_id ≡ false)
@@ -351,7 +351,7 @@ EffectOf s (ExecStep1Resolve timed_out) rep m =
             × (m.terminal_emitted ≡ true)
             × (m.proxy_stream_ended ≡ true))
     -- 4. Step-1 interrupt timeout (when waiting on an inner turn ID and not aborted/user-stopped)
-    --    tears down the old generation, emits a failed terminal, ends the proxy stream, and resets to Idle (lines 1390-1402).
+    --    tears down the old generation, emits a failed terminal, ends the proxy stream, and resets to Idle (lines 1396-1408).
     × ((s.exec_stage ≡ Step1Interrupt)
         × (s.interrupt_settled ≡ IntPending)
         × (s.has_inner_turn_id ≡ true)
@@ -433,7 +433,7 @@ EffectOf s (ExecStep3Open open_ok) rep m =
             × (m.exec_stage ≡ ExecIdle)
             × (m.terminal_emitted ≡ true)
             × (m.proxy_stream_ended ≡ true))
-    -- Failed replacement open with no known turn ID does not count a synthetic terminal (lines 491-575).
+    -- Failed replacement open with no known turn ID does not count a synthetic terminal (lines 493-577).
     × ((s.exec_stage ≡ Step3Open)
         × (s.rollover_aborted ≡ false)
         × (s.closed ≡ false)

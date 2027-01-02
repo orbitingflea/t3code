@@ -6,6 +6,7 @@ SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$SKILL_DIR/../../.." && pwd)"
 
 MESSAGE_LINE_CRATE="$REPO_ROOT/packages/message-line/rattle"
+LIMIT_RECOVERY_CRATE="$REPO_ROOT/packages/limit-recovery/rattle"
 ROLLOVER_PATH=".agents/skills/verify-t3-invariants/rattle/rollover"
 ROLLOVER_CRATE="$REPO_ROOT/$ROLLOVER_PATH"
 
@@ -22,6 +23,9 @@ COVERED_PATHS=(
   "packages/message-line/src/index.ts"
   "packages/message-line/src/lineWasm.generated.ts"
   "packages/message-line/src/steerWasm.generated.ts"
+  "packages/limit-recovery/rattle"
+  "packages/limit-recovery/src/index.ts"
+  "packages/limit-recovery/src/limitRecoveryWasm.generated.ts"
   "apps/server/src/orchestration-v2/ProviderSessionManager.ts"
   "apps/server/src/fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts"
   "apps/server/src/orchestration-v2/IdleCompaction.ts"
@@ -37,7 +41,7 @@ Verify T3 Code formal invariants (Rattle proofs) and optional boundary glue test
 
 Options:
   --no-cache           Force fresh Rattle proof checking for target crates (fails if any target proof hits cache)
-  --only <crate>       Run only one Rattle crate: message-line | rollover
+  --only <crate>       Run only one Rattle crate: message-line | limit-recovery | rollover
   --crate-dir <path>   Run Rattle proof check against a specific Bazel crate directory
   --glue               Run lightweight boundary unit/integration tests (vp test run) only
   --all                Run both Rattle proofs and lightweight boundary tests
@@ -433,6 +437,7 @@ run_glue_tests() {
     cd "$REPO_ROOT"
     "$vp_bin" test run \
       packages/message-line/src/index.test.ts \
+      packages/limit-recovery/src/index.test.ts \
       apps/server/src/fork/launchHook/launchHookSessionProxy.test.ts \
       apps/server/src/orchestration-v2/ProviderSessionManager.test.ts \
       apps/server/src/fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.test.ts \
@@ -460,16 +465,20 @@ if [[ "$RUN_RATTLE" -eq 1 ]]; then
       message-line)
         run_rattle_crate "message-line" "$MESSAGE_LINE_CRATE" "$BAZEL_RESOLVED" "$RATTLE_DIR_RESOLVED" "$DISK_CACHE_RESOLVED"
         ;;
+      limit-recovery)
+        run_rattle_crate "limit-recovery" "$LIMIT_RECOVERY_CRATE" "$BAZEL_RESOLVED" "$RATTLE_DIR_RESOLVED" "$DISK_CACHE_RESOLVED"
+        ;;
       rollover)
         run_rattle_crate "rollover" "$ROLLOVER_CRATE" "$BAZEL_RESOLVED" "$RATTLE_DIR_RESOLVED" "$DISK_CACHE_RESOLVED"
         ;;
       *)
-        echo "error: unknown --only crate '$ONLY' (expected: message-line | rollover)" >&2
+        echo "error: unknown --only crate '$ONLY' (expected: message-line | limit-recovery | rollover)" >&2
         exit 2
         ;;
     esac
   else
     run_rattle_crate "message-line" "$MESSAGE_LINE_CRATE" "$BAZEL_RESOLVED" "$RATTLE_DIR_RESOLVED" "$DISK_CACHE_RESOLVED"
+    run_rattle_crate "limit-recovery" "$LIMIT_RECOVERY_CRATE" "$BAZEL_RESOLVED" "$RATTLE_DIR_RESOLVED" "$DISK_CACHE_RESOLVED"
     run_rattle_crate "rollover" "$ROLLOVER_CRATE" "$BAZEL_RESOLVED" "$RATTLE_DIR_RESOLVED" "$DISK_CACHE_RESOLVED"
   fi
 fi
