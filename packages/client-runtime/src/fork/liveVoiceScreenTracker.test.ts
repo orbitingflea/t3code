@@ -102,4 +102,13 @@ describe("LiveVoiceScreenTracker", () => {
     const views = tracker.take({ startedAt: 0, durationMs: 4_000 });
     expect(views.map(({ from }) => from)).toEqual(["reply 1", "reply 4"]);
   });
+
+  it("drops a view briefly scrolled past right before the recording ended", () => {
+    const tracker = new LiveVoiceScreenTracker();
+    tracker.record(earlier("start"), 300);
+    tracker.record(earlier("scrolled past"), 3_300);
+    tracker.record(earlier("settled after"), 4_400);
+    const views = tracker.take({ startedAt: 0, durationMs: 4_000 });
+    expect(views.map(({ from }) => from)).toEqual(["start"]);
+  });
 });

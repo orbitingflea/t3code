@@ -45,20 +45,35 @@ export class LiveVoiceScreenTracker {
     const first = this.kept.findLastIndex(
       ({ at }) => at <= Math.min(endedAt, startedAt + SPEECH_NOTICED_WITHIN_MS),
     );
-    const during = this.kept.slice(Math.max(0, first), last + 1);
+    const start = Math.max(0, first);
+    const tail = this.kept.slice(start);
+    const duringCount = last - start + 1;
     // The screen is also read after the speech, which is where the next speech may start.
     this.kept = this.kept.slice(last);
-    const held = during.filter(
-      ({ at }, index) => index === 0 || (during[index + 1]?.at ?? Infinity) - at >= MIN_SHOWN_MS,
-    );
     // While the chat follows a reply, only where that started and how far it got matter.
-    const follows = (entry: KeptView | undefined, other: KeptView) =>
-      entry?.view.shows === "latest" &&
+    const follows = (entry: KeptView | undefined, other: KeptView | undefined) =>
+      entry !== undefined &&
+      other !== undefined &&
+      entry.view.shows === "latest" &&
       other.view.shows === "latest" &&
       entry.view.otherThread === other.view.otherThread;
+    const held: KeptView[] = [];
+    for (let index = 0; index < duringCount;) {
+      let end = index + 1;
+      while (end < duringCount && follows(tail[index], tail[end])) end += 1;
+      let next = end;
+      while (next < tail.length && follows(tail[index], tail[next])) next += 1;
+      const shownUntil = tail[next]?.at ?? Infinity;
+      const longEnough = shownUntil - tail[index]!.at >= MIN_SHOWN_MS;
+      if (index === 0 || longEnough) {
+        held.push(tail[index]!);
+        if (longEnough && end - 1 > index) held.push(tail[end - 1]!);
+      }
+      index = end;
+    }
     const views = held
       .filter(
-        (entry, index) => !follows(held[index - 1], entry) || !follows(held[index + 1], entry),
+        (entry, index) => !follows(held[index - 1], entry) || !follows(entry, held[index + 1]),
       )
       .map(({ at, view }, index) => ({
         atMs: index === 0 ? 0 : Math.round(Math.max(0, Math.min(durationMs, at - startedAt))),
