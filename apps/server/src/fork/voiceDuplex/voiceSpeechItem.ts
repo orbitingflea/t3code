@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -14,7 +15,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import type { SpokenCallSpeakResult } from "../spokenCall/SpokenCallService.ts";
 
 /**
- * Shows what the fast agent said in the chat the user has open, as its own agent's speech is. It is
+ * Shows what another runner said in the chat the user has open, as its own agent's speech is. It is
  * a reply to the message it answers: it stands below that message and moves with it.
  */
 export const makeVoiceSpeechItems = Effect.gen(function* () {
@@ -27,6 +28,8 @@ export const makeVoiceSpeechItems = Effect.gen(function* () {
     readonly answers: MessageId;
     readonly speechId: string;
     readonly text: string;
+    /** Whether it is read aloud or only shown. */
+    readonly spoken: boolean;
   }) {
     const { threadId, speechId, text } = input;
     const itemId = TurnItemId.make(`voice-duplex:${speechId}`);
@@ -43,7 +46,7 @@ export const makeVoiceSpeechItems = Effect.gen(function* () {
         const place =
           (yield* projections.getTurnItem({ threadId, itemId })) ??
           (yield* projections.getTurnItem({ threadId, itemId: messageItemId }));
-        if (place === null) return;
+        if (place === null) return false;
         const { runId, nodeId, providerThreadId } = place;
         const now = yield* DateTime.now;
         yield* eventSink.write({
@@ -75,18 +78,31 @@ export const makeVoiceSpeechItems = Effect.gen(function* () {
                 completedAt: state.status === "running" ? null : now,
                 updatedAt: now,
                 type: "dynamic_tool",
-                toolName: `mcp__t3-code__${VOICE_SPEAK_TOOL_NAME}`,
-                input: { text, afterMessageId: input.answers },
-                ...(state.status === "completed" ? { output: state.output } : {}),
+                ...(input.spoken
+                  ? {
+                      toolName: `mcp__t3-code__${VOICE_SPEAK_TOOL_NAME}`,
+                      input: { text, afterMessageId: input.answers },
+                      ...(state.status === "completed" ? { output: state.output } : {}),
+                    }
+                  : {
+                      toolName: `mcp__t3-code__${SEND_TO_USER_TOOL_NAME}`,
+                      input: { message: text },
+                      ...(state.status === "completed"
+                        ? { output: { sentMessage: text, message: state.output.message } }
+                        : {}),
+                    }),
               },
             },
           ],
         });
+        return true;
       },
       // The message can move between the read and the write.
       eventSink.withProviderBatch,
       Effect.catch((cause) =>
-        Effect.logWarning("Could not show what the fast voice agent said", { threadId, cause }),
+        Effect.logWarning("Could not show what another runner said", { threadId, cause }).pipe(
+          Effect.as(false),
+        ),
       ),
     );
     return { write };

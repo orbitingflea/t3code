@@ -2364,6 +2364,74 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Add\nAdding\nAdded\nan agent to the chat",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Adding an agent to the chat",
+            completed: "Added an agent to the chat",
+            failed: "Failed to add an agent to the chat",
+            declined: "Declined to add an agent to the chat",
+            stopped: "Stopped adding an agent to the chat",
+            other: "Adding an agent to the chat",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Remove\nRemoving\nRemoved\nan agent from the chat",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Removing an agent from the chat",
+            completed: "Removed an agent from the chat",
+            failed: "Failed to remove an agent from the chat",
+            declined: "Declined to remove an agent from the chat",
+            stopped: "Stopped removing an agent from the chat",
+            other: "Removing an agent from the chat",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Post\nPosting\nPosted\nto the other agents",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Posting to the other agents",
+            completed: "Posted to the other agents",
+            failed: "Failed to post to the other agents",
+            declined: "Declined to post to the other agents",
+            stopped: "Stopped posting to the other agents",
+            other: "Posting to the other agents",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\nthe agents' board",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading the agents' board",
+            completed: "Read the agents' board",
+            failed: "Failed to read the agents' board",
+            declined: "Declined to read the agents' board",
+            stopped: "Stopped reading the agents' board",
+            other: "Reading the agents' board",
+          },
+        )}`,
+    },
+  ],
+  [
     "Read\nReading\nRead\nthe Dashboard",
     {
       detail: ({ status }: { status: string }) =>

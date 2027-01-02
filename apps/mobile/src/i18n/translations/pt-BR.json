@@ -3266,6 +3266,8 @@
   "d3a26798256de86d": [["count", "plural", { "one": ["Tentou renderizar ", ["count"], " página HTML"], "other": ["Tentou renderizar ", ["count"], " páginas HTML"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "one": ["Enviou ", ["count"], " mensagem"], "other": ["Enviou ", ["count"], " mensagens"] }]],
   "d614e1263207ab30": [["count", "plural", { "one": ["Tentou enviar ", ["count"], " mensagem"], "other": ["Tentou enviar ", ["count"], " mensagens"] }]],
+  "69aa73f1124952ec": [["count", "plural", { "one": "Trabalhou com os outros agentes do chat", "other": ["Trabalhou com os outros agentes do chat ", ["count"], " vezes"] }]],
+  "cb2a1a2a48d42664": [["count", "plural", { "one": "Tentou trabalhar com os outros agentes do chat", "other": ["Tentou trabalhar com os outros agentes do chat ", ["count"], " vezes"] }]],
   "8c1d2bab52241228": [["count", "plural", { "one": ["Listou as threads ", ["count"], " vez"], "other": ["Listou as threads ", ["count"], " vezes"] }]],
   "5939640a1b139c05": [["count", "plural", { "one": ["Tentou listar as threads ", ["count"], " vez"], "other": ["Tentou listar as threads ", ["count"], " vezes"] }]],
   "231ec63090e5651e": [["count", "plural", { "one": ["Verificou o status de tarefas ", ["count"], " vez"], "other": ["Verificou o status de tarefas ", ["count"], " vezes"] }]],
@@ -5394,6 +5396,10 @@
   "80aef62df7099103": "Pré-visualizar uma página HTML",
   "adc1435d48c7bf60": "Renderizar uma página HTML",
   "badd5d18a9ce67c5": "Enviar uma mensagem",
+  "79fc40a891a040f0": "Adicionar um agente ao chat",
+  "a2c46167cb01b10f": "Remover um agente do chat",
+  "8216609f0f47ad35": "Publicar para os outros agentes",
+  "ae6972c7bee22a13": "Ler o mural dos agentes",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": ["A cor de \"", ["role"], "\" precisa ser uma cor CSS literal, como oklch(0.62 0.2 280)."],
   "d5dfb268e502f3b3": "As cores do tema precisam ser objetos.",
@@ -8723,6 +8729,29 @@
   ],
   "be400ff4e6664f5b": [
     ["status", "select", { "completed": "Notas de voz compartilhadas", "declined": "Recusou-se a compartilhar notas de voz", "failed": "Falha ao compartilhar notas de voz", "inProgress": "Compartilhando notas de voz", "other": "Compartilhando notas de voz", "stopped": "Parou de compartilhar notas de voz" }]
+  ],
+  "a25ab735bbe8aa9f": [
+    ["status", "select", { "completed": "Agente adicionado ao chat", "declined": "Adição de um agente ao chat recusada", "failed": "Falha ao adicionar um agente ao chat", "inProgress": "Adicionando um agente ao chat", "other": "Adicionando um agente ao chat", "stopped": "Adição de um agente ao chat interrompida" }]
+  ],
+  "eca9fd04a5ab11f3": [
+    ["status", "select", { "completed": "Agente removido do chat", "declined": "Remoção de um agente do chat recusada", "failed": "Falha ao remover um agente do chat", "inProgress": "Removendo um agente do chat", "other": "Removendo um agente do chat", "stopped": "Remoção de um agente do chat interrompida" }]
+  ],
+  "616f4a969d098e5e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Mensagem publicada para os outros agentes",
+        "declined": "Publicação para os outros agentes recusada",
+        "failed": "Falha ao publicar para os outros agentes",
+        "inProgress": "Publicando para os outros agentes",
+        "other": "Publicando para os outros agentes",
+        "stopped": "Publicação para os outros agentes interrompida"
+      }
+    ]
+  ],
+  "5daecefaad1c2925": [
+    ["status", "select", { "completed": "Mural dos agentes lido", "declined": "Leitura do mural dos agentes recusada", "failed": "Falha ao ler o mural dos agentes", "inProgress": "Lendo o mural dos agentes", "other": "Lendo o mural dos agentes", "stopped": "Leitura do mural dos agentes interrompida" }]
   ],
   "b56819de748cab4f": [["status", "select", { "completed": "Leu o Painel", "declined": "Recusou-se a ler o Painel", "failed": "Falha ao ler o Painel", "inProgress": "Lendo o Painel", "other": "Lendo o Painel", "stopped": "Parou de ler o Painel" }]],
   "061e95b96fbb3548": [["status", "select", { "completed": "Atualizou o Painel", "declined": "Recusou-se a atualizar o Painel", "failed": "Falha ao atualizar o Painel", "inProgress": "Atualizando o Painel", "other": "Atualizando o Painel", "stopped": "Parou de atualizar o Painel" }]]

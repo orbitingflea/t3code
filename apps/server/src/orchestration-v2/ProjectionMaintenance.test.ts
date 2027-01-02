@@ -849,6 +849,14 @@ it.effect("a deleted thread keeps only its tombstone", () =>
         INSERT INTO fork_logical_session_cursors (thread_id, runner_id, message_id, through_seq)
         VALUES (${thread.id}, 'fast', ${`msg-${thread.id}`}, 0)
       `;
+      yield* sql`
+        INSERT INTO fork_logical_session_posts (thread_id, author_name, text, mentions_json, created_at)
+        VALUES (${thread.id}, 'main', ${`post in ${thread.id}`}, '[]', ${DateTime.formatIso(now)})
+      `;
+      yield* sql`
+        INSERT INTO fork_logical_session_seen (thread_id, runner_id, item_key)
+        VALUES (${thread.id}, 'fast', 'post:1')
+      `;
     }
     const liveProjection = yield* projections.getThreadProjection(live.id);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 1);

@@ -942,6 +942,10 @@ it.effect.each([claude, codex].map((fixture) => ({ fixture, driver: fixture.prov
         ).toEqual([]);
         expect([...sidebarTools.keys()].filter((name) => !childTools.has(name)).toSorted()).toEqual(
           [
+            "runner_board",
+            "runner_create",
+            "runner_post",
+            "runner_remove",
             "send_to_user",
             "unwatch_pull_request",
             "voice_release_draft",

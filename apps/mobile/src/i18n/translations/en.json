@@ -3266,6 +3266,8 @@
   "d3a26798256de86d": [["count", "plural", { "one": ["Tried to render ", ["count"], " HTML page"], "other": ["Tried to render ", ["count"], " HTML pages"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "one": ["Sent ", ["count"], " message"], "other": ["Sent ", ["count"], " messages"] }]],
   "d614e1263207ab30": [["count", "plural", { "one": ["Tried to send ", ["count"], " message"], "other": ["Tried to send ", ["count"], " messages"] }]],
+  "69aa73f1124952ec": [["count", "plural", { "one": "Worked with the chat's other agents", "other": ["Worked with the chat's other agents ", ["count"], " times"] }]],
+  "cb2a1a2a48d42664": [["count", "plural", { "one": "Tried to work with the chat's other agents", "other": ["Tried to work with the chat's other agents ", ["count"], " times"] }]],
   "8c1d2bab52241228": [["count", "plural", { "one": ["Listed threads ", ["count"], " time"], "other": ["Listed threads ", ["count"], " times"] }]],
   "5939640a1b139c05": [["count", "plural", { "one": ["Tried to list threads ", ["count"], " time"], "other": ["Tried to list threads ", ["count"], " times"] }]],
   "231ec63090e5651e": [["count", "plural", { "one": ["Checked task status ", ["count"], " time"], "other": ["Checked task status ", ["count"], " times"] }]],
@@ -4954,6 +4956,10 @@
   "80aef62df7099103": "Preview an HTML page",
   "adc1435d48c7bf60": "Render an HTML page",
   "badd5d18a9ce67c5": "Send a message",
+  "79fc40a891a040f0": "Add an agent to the chat",
+  "a2c46167cb01b10f": "Remove an agent from the chat",
+  "8216609f0f47ad35": "Post to the other agents",
+  "ae6972c7bee22a13": "Read the agents' board",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": ["The color for \"", ["role"], "\" must be a literal CSS color such as oklch(0.62 0.2 280)."],
   "d5dfb268e502f3b3": "Theme colors must be objects.",
@@ -8215,6 +8221,20 @@
   "2869d245c9a96df1": [["status", "select", { "completed": "Spoke aloud", "declined": "Declined to speak aloud", "failed": "Failed to speak aloud", "inProgress": "Speaking aloud", "other": "Speaking aloud", "stopped": "Stopped speaking aloud" }]],
   "d23427d111136c5d": [["status", "select", { "completed": "Delivered a voice draft", "declined": "Declined to deliver a voice draft", "failed": "Failed to deliver a voice draft", "inProgress": "Delivering a voice draft", "other": "Delivering a voice draft", "stopped": "Stopped delivering a voice draft" }]],
   "be400ff4e6664f5b": [["status", "select", { "completed": "Shared voice notes", "declined": "Declined to share voice notes", "failed": "Failed to share voice notes", "inProgress": "Sharing voice notes", "other": "Sharing voice notes", "stopped": "Stopped sharing voice notes" }]],
+  "a25ab735bbe8aa9f": [
+    ["status", "select", { "completed": "Added an agent to the chat", "declined": "Declined to add an agent to the chat", "failed": "Failed to add an agent to the chat", "inProgress": "Adding an agent to the chat", "other": "Adding an agent to the chat", "stopped": "Stopped adding an agent to the chat" }]
+  ],
+  "eca9fd04a5ab11f3": [
+    [
+      "status",
+      "select",
+      { "completed": "Removed an agent from the chat", "declined": "Declined to remove an agent from the chat", "failed": "Failed to remove an agent from the chat", "inProgress": "Removing an agent from the chat", "other": "Removing an agent from the chat", "stopped": "Stopped removing an agent from the chat" }
+    ]
+  ],
+  "616f4a969d098e5e": [
+    ["status", "select", { "completed": "Posted to the other agents", "declined": "Declined to post to the other agents", "failed": "Failed to post to the other agents", "inProgress": "Posting to the other agents", "other": "Posting to the other agents", "stopped": "Stopped posting to the other agents" }]
+  ],
+  "5daecefaad1c2925": [["status", "select", { "completed": "Read the agents' board", "declined": "Declined to read the agents' board", "failed": "Failed to read the agents' board", "inProgress": "Reading the agents' board", "other": "Reading the agents' board", "stopped": "Stopped reading the agents' board" }]],
   "b56819de748cab4f": [["status", "select", { "completed": "Read the Dashboard", "declined": "Declined to read the Dashboard", "failed": "Failed to read the Dashboard", "inProgress": "Reading the Dashboard", "other": "Reading the Dashboard", "stopped": "Stopped reading the Dashboard" }]],
   "061e95b96fbb3548": [["status", "select", { "completed": "Updated the Dashboard", "declined": "Declined to update the Dashboard", "failed": "Failed to update the Dashboard", "inProgress": "Updating the Dashboard", "other": "Updating the Dashboard", "stopped": "Stopped updating the Dashboard" }]]
 }

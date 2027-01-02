@@ -142,9 +142,12 @@ function slowPrompt(
   ].join("\n");
 }
 
-const escapeUpdateText = (text: string) =>
+export const escapeUpdateText = (text: string) =>
   disarmSlashCommands(text)
-    .replace(/<(?=\/?(?:voice_updates|spoken_voice_call|live_voice_discussion_mode)\b)/gi, "&lt;")
+    .replace(
+      /<(?=\/?(?:voice_updates|spoken_voice_call|live_voice_discussion_mode|runner_note|runner_task|chat_updates)\b)/gi,
+      "&lt;",
+    )
     .replace(/\p{Sc}(?=[\w:-]*[A-Za-z])/gu, "$&\u200b");
 
 const updateHeading = (update: VoiceDuplexUpdate): string => {

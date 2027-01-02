@@ -98,6 +98,7 @@ export type T3McpToolSummaryAction =
   | "html-render"
   | "send-to-user"
   | "voice-speak"
+  | "runner"
   | "dashboard"
   | "status-update"
   | "feedback"
@@ -507,6 +508,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   voice_speak: tool(["Speak", "Speaking", "Spoke", "aloud"], "voice-speak"),
   voice_release_draft: tool(["Deliver", "Delivering", "Delivered", "a voice draft"], "voice-speak"),
   voice_share_notes: tool(["Share", "Sharing", "Shared", "voice notes"], "voice-speak"),
+  runner_create: tool(["Add", "Adding", "Added", "an agent to the chat"], "runner"),
+  runner_remove: tool(["Remove", "Removing", "Removed", "an agent from the chat"], "runner"),
+  runner_post: tool(["Post", "Posting", "Posted", "to the other agents"], "runner"),
+  runner_board: tool(["Read", "Reading", "Read", "the agents' board"], "runner"),
   dashboard_get: tool(["Read", "Reading", "Read", "the Dashboard"], "dashboard"),
   dashboard_set: tool(["Update", "Updating", "Updated", "the Dashboard"], "dashboard"),
   message_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),

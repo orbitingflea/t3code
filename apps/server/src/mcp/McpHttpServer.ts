@@ -160,6 +160,7 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as BackgroundJobTools from "../fork/backgroundJobs/BackgroundJobTools.ts";
+import * as LogicalRunnerTools from "../fork/logicalSession/LogicalRunnerTools.ts";
 import * as VoiceDuplexTools from "../fork/voiceDuplex/VoiceDuplexTools.ts";
 import * as SpokenCallTools from "../fork/spokenCall/SpokenCallTools.ts";
 import * as SecretDeliveryTools from "../fork/secretDelivery/SecretDeliveryTools.ts";
@@ -1958,6 +1959,10 @@ const layerVoiceDuplexToolkit = toolkitRegistration(
   VoiceDuplexTools.VoiceDuplexToolkit,
   VoiceDuplexTools.layerHandlers,
 );
+const layerLogicalRunnerToolkit = toolkitRegistration(
+  LogicalRunnerTools.LogicalRunnerToolkit,
+  LogicalRunnerTools.layerHandlers,
+);
 export const layerTreeChatToolkit = toolkitRegistration(
   TreeChatTools.TreeChatToolkit,
   TreeChatTools.layerHandlers,
@@ -2117,6 +2122,7 @@ export const layerTools = Layer.mergeAll(
   layerSpokenCallToolkit,
   layerSecretDeliveryToolkit,
   layerVoiceDuplexToolkit,
+  layerLogicalRunnerToolkit,
 );
 
 const enabledWhenFallbackClient = {

@@ -1270,6 +1270,7 @@ describe("VoiceDuplexService", () => {
         const workerRunnerId = LogicalRunnerId.make("worker-1");
         const workerThreadId = ThreadId.make("thread:worker-1");
 
+        yield* unreadQuestion;
         yield* send(QUESTION, textVoice);
         yield* fast;
         yield* store.activateRunner({
@@ -1427,6 +1428,58 @@ describe("VoiceDuplexService", () => {
           );
           expect(unread.map(({ update }) => update.text)).toEqual(["Arrived mid-delivery."]);
         }).pipe(Effect.scoped, Effect.provide(layer())),
+    );
+
+    it.effect("keeps the runners of a database made before chats had workers", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* makeLogicalSessionStore;
+        for (const column of [
+          "name",
+          "receives_user_messages",
+          "can_manage_runners",
+          "task",
+          "created_in_run_id",
+          "caught_up_from",
+        ]) {
+          yield* sql`ALTER TABLE fork_logical_session_runners DROP COLUMN ${sql.literal(column)}`;
+        }
+        yield* sql`ALTER TABLE fork_logical_session_updates DROP COLUMN created_at`;
+        yield* sql`
+          INSERT INTO fork_logical_sessions (thread_id, generation, updated_at)
+          VALUES (${THREAD}, 3, '2027-01-01T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO fork_logical_session_runners (
+            thread_id, runner_id, role, physical_thread_id, generation, updated_at
+          )
+          VALUES
+            (${THREAD}, 'primary', 'primary', ${THREAD}, 3, '2027-01-01T00:00:00.000Z'),
+            (${THREAD}, 'fast', 'fast', ${FAST}, 3, '2027-01-01T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO fork_logical_session_updates (
+            thread_id, author_runner_id, target_runner_id, kind, text
+          )
+          VALUES (${THREAD}, 'fast', 'primary', 'speech', 'Said before the update.')
+        `;
+
+        yield* ensureLogicalSessionSchema(sql);
+        yield* ensureLogicalSessionSchema(sql);
+
+        const { generation, runners } = yield* store.getState(THREAD);
+        expect(generation).toBe(3);
+        expect(
+          runners
+            .map(({ name, status, task }) => ({ name, status, task }))
+            .toSorted((a, b) => a.name.localeCompare(b.name)),
+        ).toEqual([
+          { name: "main", status: "active", task: null },
+          { name: "voice", status: "active", task: null },
+        ]);
+        const { updates } = yield* store.undelivered(THREAD, LogicalRunnerId.make("primary"));
+        expect(updates.map(({ update }) => update.text)).toEqual(["Said before the update."]);
+      }).pipe(Effect.scoped, Effect.provide(layer())),
     );
 
     it.effect(

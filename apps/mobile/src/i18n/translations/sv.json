@@ -3266,6 +3266,8 @@
   "d3a26798256de86d": [["count", "plural", { "one": ["Försökte rendera ", ["count"], " HTML-sida"], "other": ["Försökte rendera ", ["count"], " HTML-sidor"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "one": ["Skickade ", ["count"], " meddelande"], "other": ["Skickade ", ["count"], " meddelanden"] }]],
   "d614e1263207ab30": [["count", "plural", { "one": ["Försökte skicka ", ["count"], " meddelande"], "other": ["Försökte skicka ", ["count"], " meddelanden"] }]],
+  "69aa73f1124952ec": [["count", "plural", { "one": "Arbetade med chattens andra agenter", "other": ["Arbetade med chattens andra agenter ", ["count"], " gånger"] }]],
+  "cb2a1a2a48d42664": [["count", "plural", { "one": "Försökte arbeta med chattens andra agenter", "other": ["Försökte arbeta med chattens andra agenter ", ["count"], " gånger"] }]],
   "8c1d2bab52241228": [["count", "plural", { "one": ["Listade trådar ", ["count"], " gång"], "other": ["Listade trådar ", ["count"], " gånger"] }]],
   "5939640a1b139c05": [["count", "plural", { "one": ["Försökte lista trådar ", ["count"], " gång"], "other": ["Försökte lista trådar ", ["count"], " gånger"] }]],
   "231ec63090e5651e": [["count", "plural", { "one": ["Kontrollerade uppgiftsstatus ", ["count"], " gång"], "other": ["Kontrollerade uppgiftsstatus ", ["count"], " gånger"] }]],
@@ -5206,6 +5208,10 @@
   "80aef62df7099103": "Förhandsvisa en HTML-sida",
   "adc1435d48c7bf60": "Rendera en HTML-sida",
   "badd5d18a9ce67c5": "Skicka ett meddelande",
+  "79fc40a891a040f0": "Lägg till en agent i chatten",
+  "a2c46167cb01b10f": "Ta bort en agent från chatten",
+  "8216609f0f47ad35": "Skriv till de andra agenterna",
+  "ae6972c7bee22a13": "Läs agenternas anslagstavla",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": ["Färgen för ”", ["role"], "” måste vara en literal CSS-färg, till exempel oklch(0.62 0.2 280)."],
   "d5dfb268e502f3b3": "Temafärger måste vara objekt.",
@@ -8477,6 +8483,34 @@
   "2869d245c9a96df1": [["status", "select", { "completed": "Läste upp", "declined": "Avböjde att läsa upp", "failed": "Kunde inte läsa upp", "inProgress": "Läser upp", "other": "Läser upp", "stopped": "Slutade läsa upp" }]],
   "d23427d111136c5d": [["status", "select", { "completed": "Levererade ett röstutkast", "declined": "Avböjde att leverera ett röstutkast", "failed": "Kunde inte leverera ett röstutkast", "inProgress": "Levererar ett röstutkast", "other": "Levererar ett röstutkast", "stopped": "Slutade leverera ett röstutkast" }]],
   "be400ff4e6664f5b": [["status", "select", { "completed": "Delade röstanteckningar", "declined": "Avböjde att dela röstanteckningar", "failed": "Kunde inte dela röstanteckningar", "inProgress": "Delar röstanteckningar", "other": "Delar röstanteckningar", "stopped": "Slutade dela röstanteckningar" }]],
+  "a25ab735bbe8aa9f": [
+    [
+      "status",
+      "select",
+      { "completed": "Lade till en agent i chatten", "declined": "Nekade att lägga till en agent i chatten", "failed": "Det gick inte att lägga till en agent i chatten", "inProgress": "Lägger till en agent i chatten", "other": "Lägger till en agent i chatten", "stopped": "Slutade lägga till en agent i chatten" }
+    ]
+  ],
+  "eca9fd04a5ab11f3": [
+    [
+      "status",
+      "select",
+      { "completed": "Tog bort en agent från chatten", "declined": "Nekade att ta bort en agent från chatten", "failed": "Det gick inte att ta bort en agent från chatten", "inProgress": "Tar bort en agent från chatten", "other": "Tar bort en agent från chatten", "stopped": "Slutade ta bort en agent från chatten" }
+    ]
+  ],
+  "616f4a969d098e5e": [
+    [
+      "status",
+      "select",
+      { "completed": "Skrev till de andra agenterna", "declined": "Nekade att skriva till de andra agenterna", "failed": "Det gick inte att skriva till de andra agenterna", "inProgress": "Skriver till de andra agenterna", "other": "Skriver till de andra agenterna", "stopped": "Slutade skriva till de andra agenterna" }
+    ]
+  ],
+  "5daecefaad1c2925": [
+    [
+      "status",
+      "select",
+      { "completed": "Läste agenternas anslagstavla", "declined": "Nekade att läsa agenternas anslagstavla", "failed": "Det gick inte att läsa agenternas anslagstavla", "inProgress": "Läser agenternas anslagstavla", "other": "Läser agenternas anslagstavla", "stopped": "Slutade läsa agenternas anslagstavla" }
+    ]
+  ],
   "b56819de748cab4f": [["status", "select", { "completed": "Läste instrumentpanelen", "declined": "Avböjde att läsa instrumentpanelen", "failed": "Kunde inte läsa instrumentpanelen", "inProgress": "Läser instrumentpanelen", "other": "Läser instrumentpanelen", "stopped": "Slutade läsa instrumentpanelen" }]],
   "061e95b96fbb3548": [
     ["status", "select", { "completed": "Uppdaterade instrumentpanelen", "declined": "Avböjde att uppdatera instrumentpanelen", "failed": "Kunde inte uppdatera instrumentpanelen", "inProgress": "Uppdaterar instrumentpanelen", "other": "Uppdaterar instrumentpanelen", "stopped": "Slutade uppdatera instrumentpanelen" }]

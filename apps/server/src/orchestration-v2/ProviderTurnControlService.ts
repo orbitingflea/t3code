@@ -1,5 +1,5 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { appendLiveVoicePromptContext } from "@t3tools/shared/fork/liveVoicePrompt";
+import { appendForkPromptContext } from "@t3tools/shared/fork/logicalTurnPrompt";
 import type { LiveVoiceAudioPieces } from "@t3tools/shared/fork/liveVoiceSelections";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
@@ -530,7 +530,7 @@ export const layer: Layer.Layer<
         isProviderCommand(message) ||
           (message.attachments.length === 0 && isSlashCommandMessage(message))
           ? projected
-          : appendLiveVoicePromptContext(projected, message.context, message.id, audioPieces),
+          : appendForkPromptContext(projected, message.context, message.id, audioPieces),
       );
       const captain = loaded.context.thread?.captain;
       const untoldMoves =

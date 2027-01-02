@@ -2,6 +2,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+const ADDED_RUNNER_COLUMNS = [
+  ["name", "TEXT NOT NULL DEFAULT ''"],
+  ["receives_user_messages", "INTEGER NOT NULL DEFAULT 0"],
+  ["can_manage_runners", "INTEGER NOT NULL DEFAULT 0"],
+  ["task", "TEXT"],
+  ["created_in_run_id", "TEXT"],
+  ["caught_up_from", "TEXT NOT NULL DEFAULT ''"],
+] as const;
+
 /** Creates logical session tables and migrates legacy voice duplex tables if present. */
 export const ensureLogicalSessionSchema = Effect.fn("LogicalSessionStore.ensureSchema")(function* (
   sql: SqlClient.SqlClient,
@@ -41,6 +50,42 @@ export const ensureLogicalSessionSchema = Effect.fn("LogicalSessionStore.ensureS
     CREATE UNIQUE INDEX IF NOT EXISTS fork_logical_session_runners_physical_idx
       ON fork_logical_session_runners (physical_thread_id)
   `;
+  const runnerColumns = new Set(
+    (yield* sql<{ readonly name: string }>`
+      PRAGMA table_info(fork_logical_session_runners)
+    `).map(({ name }) => name),
+  );
+  for (const [column, definition] of ADDED_RUNNER_COLUMNS) {
+    if (runnerColumns.has(column)) continue;
+    yield* sql`
+      ALTER TABLE fork_logical_session_runners ADD COLUMN ${sql.literal(`${column} ${definition}`)}
+    `.pipe(Effect.asVoid);
+  }
+  // What each runner has read. A row whose via_message_id never became a message does not count.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_logical_session_seen (
+      thread_id TEXT NOT NULL,
+      runner_id TEXT NOT NULL,
+      item_key TEXT NOT NULL,
+      via_message_id TEXT,
+      PRIMARY KEY (thread_id, runner_id, item_key)
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_logical_session_posts (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      thread_id TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      text TEXT NOT NULL,
+      mentions_json TEXT NOT NULL,
+      main_run_id TEXT,
+      created_at TEXT NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS fork_logical_session_posts_thread_idx
+      ON fork_logical_session_posts (thread_id, seq)
+  `;
   yield* sql`
     CREATE TABLE IF NOT EXISTS fork_logical_session_updates (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -54,6 +99,14 @@ export const ensureLogicalSessionSchema = Effect.fn("LogicalSessionStore.ensureS
       delivered INTEGER NOT NULL DEFAULT 0
     )
   `;
+  const updateColumns = yield* sql<{ readonly name: string }>`
+    PRAGMA table_info(fork_logical_session_updates)
+  `;
+  if (!updateColumns.some(({ name }) => name === "created_at")) {
+    yield* sql`
+      ALTER TABLE fork_logical_session_updates ADD COLUMN created_at TEXT NOT NULL DEFAULT ''
+    `.pipe(Effect.asVoid);
+  }
   yield* sql`
     CREATE INDEX IF NOT EXISTS fork_logical_session_updates_thread_seq_idx
       ON fork_logical_session_updates (thread_id, seq)

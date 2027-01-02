@@ -193,13 +193,17 @@ export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
 
 export const actsAsCaller = <P, A, E, R>(
-  handle: (params: P, activeRunId: RunId | null) => Effect.Effect<A, E, R>,
+  handle: (
+    params: P,
+    activeRunId: RunId | null,
+    limits: Caller["limits"],
+  ) => Effect.Effect<A, E, R>,
 ) =>
   declare(
     (params: P) =>
       requireThreadCaller.pipe(
         Effect.andThen(writingCaller),
-        Effect.flatMap(({ caller }) => handle(params, caller?.activeRunId ?? null)),
+        Effect.flatMap(({ caller, limits }) => handle(params, caller?.activeRunId ?? null, limits)),
       ),
     undefined,
   );
