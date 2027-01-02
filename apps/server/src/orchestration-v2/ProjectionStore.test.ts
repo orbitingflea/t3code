@@ -2604,7 +2604,12 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const damaged = [ThreadId.make("thread:active"), ThreadId.make("thread:local")];
   const unknownIn = (projectId: ProjectId) =>
     store
-      .getWorktreeUse(projectId, "/worktrees/none", () => false)
+      .getSettleWorktreeSnapshot({
+        threadId: ThreadId.make("thread:none"),
+        projectId,
+        settledAt: now,
+        worktreePath: "/worktrees/none",
+      })
       .pipe(Effect.map(({ unknownThreadIds }) => [...unknownThreadIds].sort()));
   assert.deepEqual(yield* unknownIn(project), []);
   yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
