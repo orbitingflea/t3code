@@ -1363,9 +1363,10 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
       yield* wsLifecycle.close;
 
-      // Shell snapshot cold + conditional re-fetch (tests ETag/304 automatically when added).
+      // Shell snapshot cold + conditional re-fetch (ETag/304).
       const shellColdHttp = yield* httpGet(`/api/orchestration/shell?${CLIENT_SHELL_QUERY}`);
       assert.equal(shellColdHttp.status, 200);
+      assert.isNotNull(shellColdHttp.etag);
       const decodedShell = yield* decodeShellSnapshot(
         Buffer.from(shellColdHttp.decodedBody).toString(),
       );
@@ -1382,9 +1383,9 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       const shellConditionalHttp = yield* httpGet(
         `/api/orchestration/shell?${CLIENT_SHELL_QUERY}`,
-        shellColdHttp.etag !== null ? { "if-none-match": shellColdHttp.etag } : undefined,
+        { "if-none-match": shellColdHttp.etag },
       );
-      assert.include([200, 304], shellConditionalHttp.status);
+      assert.equal(shellConditionalHttp.status, 304);
       scenarios.push(
         httpScenarioInput({
           bucket: "cold-connect-config",

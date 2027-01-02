@@ -1,7 +1,10 @@
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import { OrchestrationV2ThreadBoundedSnapshot } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2ThreadBoundedSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
 import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -49,6 +52,12 @@ const isInvalidThreadHistoryCursorError = Schema.is(InvalidThreadHistoryCursorEr
 
 const isThreadTranscriptTooLargeError = Schema.is(
   ThreadManagementService.ThreadTranscriptTooLargeError,
+);
+
+const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
+
+const encodeShellHttpSnapshotJson = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot)),
 );
 
 const encodeBoundedThreadSnapshotJson = Schema.encodeEffect(
@@ -113,7 +122,6 @@ export const layer = HttpApiBuilder.group(
         const projects = yield* enrichProjectShells(snapshot.projects);
         return {
           ...snapshot,
-          eventLogId: applicationEvents.eventLogId,
           projects,
           projectIdentities: projectIdentitiesDigest(projects),
           ...(options.compactShell ? { compactShell: true as const } : {}),
@@ -212,18 +220,63 @@ export const layer = HttpApiBuilder.group(
       },
     );
 
+    const encodedEventLogId = encodeJsonString(applicationEvents.eventLogId);
+
+    const conditionalEventLogJsonResponse = Effect.fn(
+      "http.orchestration.conditionalEventLogJsonResponse",
+    )(function* (input: {
+      readonly json: string;
+      readonly etagPrefix: string;
+      readonly ifNoneMatch: string | undefined;
+    }) {
+      const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(input.json));
+      const etag = `W/"${input.etagPrefix}-${hash.slice(0, 32)}"`;
+      if (matchesIfNoneMatch(input.ifNoneMatch, etag)) {
+        return HttpServerResponse.empty({
+          status: 304,
+          headers: {
+            etag,
+            "cache-control": "private, no-cache",
+            vary: "Accept-Encoding",
+          },
+        });
+      }
+      // Left out of the ETag, so a restarted server still answers 304 for an unchanged snapshot.
+      const body = `{"eventLogId":${encodedEventLogId},${input.json.slice(1)}`;
+      return HttpServerResponse.text(body, {
+        contentType: "application/json",
+        headers: {
+          etag,
+          "cache-control": "private, no-cache",
+        },
+      });
+    });
+
     return handlers
       .handle(
         "shellSnapshot",
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* answerShellSnapshot(args.query).pipe(
+          const answer = yield* answerShellSnapshot(args.query).pipe(
             traceLocalHandlerWork,
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_snapshot_failed", cause),
             ),
           );
+          if ("resumable" in answer) {
+            return answer;
+          }
+          const json = yield* encodeShellHttpSnapshotJson(answer).pipe(
+            Effect.catch((cause) =>
+              Effect.die(new HttpApiError.HttpApiSchemaError({ kind: "Body", cause })),
+            ),
+          );
+          return yield* conditionalEventLogJsonResponse({
+            json,
+            etagPrefix: "ss",
+            ifNoneMatch: args.request.headers["if-none-match"],
+          });
         }),
       )
       .handle(
@@ -316,26 +369,10 @@ export const layer = HttpApiBuilder.group(
               Effect.die(new HttpApiError.HttpApiSchemaError({ kind: "Body", cause })),
             ),
           );
-          const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(json));
-          const etag = `W/"tbs-${hash.slice(0, 32)}"`;
-          if (matchesIfNoneMatch(args.request.headers["if-none-match"], etag)) {
-            return HttpServerResponse.empty({
-              status: 304,
-              headers: {
-                etag,
-                "cache-control": "private, no-cache",
-                vary: "Accept-Encoding",
-              },
-            });
-          }
-          // Left out of the ETag, so a restarted server still answers 304 for an unchanged thread.
-          const body = `{"eventLogId":"${applicationEvents.eventLogId}",${json.slice(1)}`;
-          return HttpServerResponse.text(body, {
-            contentType: "application/json",
-            headers: {
-              etag,
-              "cache-control": "private, no-cache",
-            },
+          return yield* conditionalEventLogJsonResponse({
+            json,
+            etagPrefix: "tbs",
+            ifNoneMatch: args.request.headers["if-none-match"],
           });
         }),
       )
