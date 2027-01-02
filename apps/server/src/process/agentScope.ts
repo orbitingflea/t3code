@@ -588,14 +588,6 @@ export const make = Effect.gen(function* () {
       yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
       return undefined;
     }
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-    const parentSliceProperties = yield* prepareAgentParentSliceProperties({
-      fileSystem,
-      path,
-      runtimeDir,
-      slice: AGENTS_PARENT_SLICE,
-      properties: AGENTS_PARENT_PROPERTIES,
-=======
     // Checked on shared launches, so setup stays short. Only a passed probe is kept, so masking
     // uresourced or recovering from a systemd timeout enables the preference without a restart.
     let managedOomPreferenceWorks = false;
@@ -612,25 +604,12 @@ export const make = Effect.gen(function* () {
         return managedOomPreferenceWorks;
       },
     );
-    const setProperties = Effect.fn("agentScope.setProperties")(function* (
-      slice: string,
-      properties: ReadonlyArray<string>,
-    ) {
-      const result = yield* run(systemctl, [
-        "--user",
-        "set-property",
-        "--runtime",
-        slice,
-        ...properties,
-      ]);
-      if (result._tag === "Some" && result.value.code === 0) return true;
-      yield* Effect.logWarning("Could not set resource limits on an agents slice", {
-        slice,
-        properties,
-        stderr: result._tag === "Some" ? result.value.stderr.trim() : undefined,
-      });
-      return false;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+    const parentSliceProperties = yield* prepareAgentParentSliceProperties({
+      fileSystem,
+      path,
+      runtimeDir,
+      slice: AGENTS_PARENT_SLICE,
+      properties: AGENTS_PARENT_PROPERTIES,
     });
     yield* Effect.all(
       [applyMemoryLimits, setProperties(AGENTS_PARENT_SLICE, parentSliceProperties)],

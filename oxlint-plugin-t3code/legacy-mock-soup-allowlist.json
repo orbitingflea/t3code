@@ -116,11 +116,6 @@
   "apps/mobile/src/lib/videoThumbnails.test.ts",
   "apps/mobile/src/native/NativeHeaderToolbar.test.tsx",
   "apps/mobile/src/native/createV5StackNavigator.ios.test.tsx",
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-  "apps/mobile/src/native/nativeWebSocket.ios.test.ts",
-=======
-  "apps/mobile/src/native/voiceTranscription.android.test.ts",
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   "apps/mobile/src/native/voiceTranscription.ios.test.ts",
   "apps/mobile/src/persistence/mobile-database.test.ts",
   "apps/mobile/src/persistence/mobile-storage.test.ts",

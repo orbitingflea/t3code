@@ -368,7 +368,6 @@ const handlers = {
               new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
           ),
         )
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     ).pipe(
       Effect.flatMap((decoded) =>
         "reason" in decoded
@@ -380,9 +379,6 @@ const handlers = {
             ),
       ),
     ),
-=======
-    ).pipe(Effect.flatMap((decoded) => invokeTargeted<object>(action, decoded, decoded.timeoutMs))),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   ),
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
     invoke<unknown>("evaluate", input, undefined, tabId).pipe(

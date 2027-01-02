@@ -1,22 +1,11 @@
 import { SELECTION_METHOD } from "./protocol.ts";
 
 if (window.parent !== window || window.ReactNativeWebView) {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   let frameId = 0;
   let shown = false;
   let selecting = false;
   let selectionChanged = false;
   let release = null;
-  function scheduleReport() {
-    if (!frameId) frameId = requestAnimationFrame(report);
-  }
-  function report() {
-    frameId = 0;
-    const releasePoint = release;
-    release = null;
-=======
-  let pending = 0;
-  let shown = false;
   // Escape can come before the event that reports the selection it closed.
   let dismissed = null;
   function ends() {
@@ -28,12 +17,19 @@ if (window.parent !== window || window.ReactNativeWebView) {
       selection?.focusOffset,
     ];
   }
+  function scheduleReport() {
+    if (!frameId) frameId = requestAnimationFrame(report);
+  }
   function report() {
-    pending = 0;
+    frameId = 0;
     const current = ends();
-    if (dismissed?.every((end, index) => end === current[index])) return;
+    if (dismissed?.every((end, index) => end === current[index])) {
+      release = null;
+      return;
+    }
     dismissed = null;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+    const releasePoint = release;
+    release = null;
     const selection = document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     const text =
@@ -110,10 +106,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
   window.addEventListener(
     "keydown",
     (event) => {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
       release = null;
-      if (event.key === "Escape" && !event.isComposing) dismiss(false);
-=======
       if (event.isComposing) return;
       // Firefox reports Select All again when everything is already selected. A non-Latin layout
       // sends another letter with the same code.
@@ -122,20 +115,13 @@ if (window.parent !== window || window.ReactNativeWebView) {
       if (event.key !== "Escape") return;
       dismissed = ends();
       // A queued report would reopen the menu, since Escape leaves the text selected.
-      cancelAnimationFrame(pending);
-      pending = 0;
       dismiss(false);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     },
     true,
   );
   window.addEventListener("pointerdown", () => (dismissed = null), true);
   document.addEventListener("selectionchange", () => {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     if (selecting) selectionChanged = true;
     scheduleReport();
-=======
-    pending ||= requestAnimationFrame(report);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   });
 }

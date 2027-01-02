@@ -1,13 +1,5 @@
-import type {
-  OrchestrationV2Command,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  nextRunRetry,
-  nextThreadRetry as nextThreadRetryCore,
-  parseEarlyAttempt,
-} from "@t3tools/limit-recovery";
-import type { UsageLimitRecoveryReset } from "@t3tools/shared/orchestrationV2ThreadError";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import { nextThreadRetry as nextThreadRetryCore, parseEarlyAttempt } from "@t3tools/limit-recovery";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -35,16 +27,6 @@ export function nextThreadRetry(thread: LimitedThread) {
     attempt: parseEarlyAttempt(thread.latestRunMessageId),
   });
   return { atMs: retry.atMs, kind: retry.kind };
-}
-
-/** When the limited run may be continued, given the reset its recovery waits for. */
-export function runRetryAtMs(run: OrchestrationV2Run, recovery: UsageLimitRecoveryReset): number {
-  return nextRunRetry({
-    failedAtMs: DateTime.toEpochMillis(run.completedAt ?? run.requestedAt),
-    resetMs: Date.parse(recovery.resetAt),
-    refusedContinuation: recovery.refusedContinuation,
-    attempt: parseEarlyAttempt(run.userMessageId),
-  }).atMs;
 }
 
 export function earlyLimitRecoveryCommand(

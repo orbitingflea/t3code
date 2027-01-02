@@ -68,12 +68,9 @@ export type VoiceInputState = {
   readonly i18nMessage?: MarkedText;
   readonly errorAction: "retry" | "settings" | null;
   readonly errorCode?: VoiceInputErrorCode;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   readonly retainsRecording?: boolean;
-=======
   /** True when retrying starts from a retained recording or transcript instead of the microphone. */
   readonly hasRetainedRetry?: boolean;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 };
 
 export type VoiceInputFailure = ReturnType<typeof messageFromError> & {
@@ -95,17 +92,20 @@ export function voiceInputBlocksSubmission(state: VoiceInputState): boolean {
   );
 }
 
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 export function hasUnsavedVoiceInput(state: VoiceInputState): boolean {
-  return voiceInputBlocksSubmission(state) || state.retainsRecording === true;
-=======
+  return (
+    voiceInputBlocksSubmission(state) ||
+    state.retainsRecording === true ||
+    state.hasRetainedRetry === true
+  );
+}
+
 /** The mic retries the dictation kept for this draft; recording raw audio would discard it. */
 export function retriesKeptDictation(
   voice: { readonly state: VoiceInputState; readonly ownerKey: string | null },
   ownerKey: string | null,
 ): boolean {
   return voice.state.hasRetainedRetry === true && voice.ownerKey === ownerKey;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 }
 
 export type VoiceDraftSnapshot = {
@@ -444,14 +444,10 @@ export class VoiceInputController {
   private retryRecording: {
     uri: string | null;
     ownerKey: string;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     durationMillis: number | undefined;
     transcription: PreparedVoiceTranscription | null;
-=======
-    transcription: PreparedVoiceTranscription;
     /** Already produced, cleanup included, when only the draft was unavailable. */
     transcript?: string;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   } | null = null;
 
   constructor(dependencies: VoiceInputControllerDependencies) {
@@ -509,19 +505,12 @@ export class VoiceInputController {
         this.deleteOwnedRecordings();
       }
       if (this.retryRecording) {
-        const { uri, transcription, transcript } = this.retryRecording;
+        const { uri, transcription, transcript, durationMillis } = this.retryRecording;
         this.recordingUri = uri;
         this.capturedDraft = initiatingDraft;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-        this.transcription = this.retryRecording.transcription;
-        const { durationMillis } = this.retryRecording;
-        this.retryRecording = null;
-        await this.finishRecording(true, this.recordingUri, durationMillis);
-=======
         this.transcription = transcription;
         this.retryRecording = null;
-        await this.finishRecording(true, uri, transcript);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+        await this.finishRecording(true, uri, durationMillis, transcript);
         return;
       }
       const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
@@ -715,11 +704,8 @@ export class VoiceInputController {
   private async finishRecording(
     alreadyStopped: boolean,
     completedUri: string | null,
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     durationMillis?: number,
-=======
     knownTranscript?: string,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   ): Promise<void> {
     if (this.finishing || (this.state.phase !== "recording" && this.state.phase !== "preparing"))
       return;
@@ -866,6 +852,7 @@ export class VoiceInputController {
         this.retryRecording = {
           uri: recordingUri,
           ownerKey: capturedDraft.ownerKey,
+          durationMillis,
           transcription,
           transcript,
         };
@@ -1002,7 +989,7 @@ export class VoiceInputController {
       error: failure.message,
       errorAction,
       ...(failure.code === undefined ? {} : { errorCode: failure.code }),
-      ...(this.retryRecording ? { hasRetainedRetry: true } : {}),
+      ...(this.retryRecording?.transcription ? { hasRetainedRetry: true } : {}),
       ...(failure.i18nMessage === undefined ? {} : { i18nMessage: failure.i18nMessage }),
     });
   }

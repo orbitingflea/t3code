@@ -481,14 +481,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap((response) => response.json),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
         Effect.timeout(ClaudeHub.managementTimeout(body)),
-        Effect.mapError(
-          (error) => new UsageLimitSourceError({ detail: describeManagementFailure(error) }),
-        ),
-=======
-        Effect.timeout("15 seconds"),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       );
   });
 
@@ -647,13 +640,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
     creditId: string,
   ): Effect.fn.Return<ProviderConsumeResetCreditResult, UsageLimitSourceError> {
     const operation = Effect.gen(function* () {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-      const account = (yield* authFiles(hub)).find((account) => account.id === accountId);
-      if (account?.provider === "claude") return yield* claude.consume(hub, account, creditId);
-=======
       const { hub, files } = yield* authFiles(config);
       const account = files.find((account) => account.id === accountId);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+      if (account?.provider === "claude") return yield* claude.consume(hub, account, creditId);
       if (!account || account.disabled || account.provider !== "codex") {
         return yield* new UsageLimitSourceError({
           detail: "The hub account is missing or disabled.",

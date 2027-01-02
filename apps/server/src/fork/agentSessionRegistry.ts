@@ -249,8 +249,9 @@ export const makeCommitHook = Effect.gen(function* () {
         const firstRunPromptRows = yield* sql<{ readonly payload_json: string }>`
           SELECT payload_json
           FROM orchestration_v2_projection_turn_items
-            INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
-          WHERE run_id = ${run.id}
+            INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+          WHERE inline_work_output >= 0
+            AND run_id = ${run.id}
             AND thread_id = ${threadId}
             AND type = 'user_message'
             AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')

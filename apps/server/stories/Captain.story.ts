@@ -312,7 +312,8 @@ describe("Spec: Captains", () => {
       Story.turnStarts(captain),
       Story.when(Thread.delegate(captain, "fix the login crash", { as: worker })),
       // A worker that inherited the role would answer into a chat that hides its words.
-      Story.turnStarts(worker, /fix the login crash$/),
+      // Fork's delegatedRootContext appends the root human conversation block after the task.
+      Story.turnStarts(worker, /fix the login crash\n\n\[T3 Code: Root human conversation/),
       Story.shell(worker, (shell) => {
         assert.isNull(shell?.captain ?? null);
       }),
@@ -528,8 +529,9 @@ describe("Spec: Captains", () => {
         Story.emit(Provider.turnCompleted(other)),
         Story.when(Thread.removeFromCaptain(thread)),
         Story.succeed(Provider.steerTurn),
-        Story.call(Provider.steerTurn, { threadId: captain, text: /DOCS_UPDATED/ }),
-        Story.succeed(Provider.steerTurn),
+        // Fork's MessageLine queues automatic deliveries that arrive behind an in-flight steer for the next turn.
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.turnStarts(captain, /DOCS_UPDATED/),
         Story.projection(thread, ({ runs }) => assert.lengthOf(runs, 1)),
       );
     });

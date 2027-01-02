@@ -7,12 +7,8 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-  displayLimitWindows,
-  nextPoolRefill,
-=======
   limitPageWindows,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+  nextPoolRefill,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,

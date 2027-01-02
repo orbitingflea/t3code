@@ -169,7 +169,11 @@ function canStartVoice(rawAudio: boolean): boolean {
   if (rawAudio) return appAtomRegistry.get(rawAudioEnabledAtom);
   if (!appAtomRegistry.get(dictationEnabledAtom)) return false;
   const route = appAtomRegistry.get(voiceRouteAtom);
-  return route === null || route.transcriber !== null;
+  return (
+    route === null ||
+    route.transcriber !== null ||
+    appAtomRegistry.get(disconnectedVoiceDestinationAtom) !== null
+  );
 }
 
 /**
@@ -289,21 +293,6 @@ class GlobalVoiceSession {
 
   private ensureController(): VoiceInputController {
     if (this.controller !== null) return this.controller;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-    this.unsubscribeGrant = appAtomRegistry.subscribe(voiceGrantAtom, () => {
-      if (!this.snapshot.rawAudio) this.controller?.cancel();
-    });
-    this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, (route) => {
-      if (
-        route !== null &&
-        route.transcriber === null &&
-        !this.snapshot.rawAudio &&
-        this.controller?.currentState.phase === "preparing"
-      ) {
-        this.controller.cancel();
-      }
-    });
-=======
     // A reconnect changes the route; only a new choice ends the recording.
     const unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () =>
       this.controller?.connectionChanged(),
@@ -315,7 +304,6 @@ class GlobalVoiceSession {
       unsubscribeRoute();
       unsubscribeGrant();
     };
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     this.unsubscribeRawAudio = appAtomRegistry.subscribe(rawAudioEnabledAtom, (enabled) => {
       const { rawAudio, state } = this.snapshot;
       if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {

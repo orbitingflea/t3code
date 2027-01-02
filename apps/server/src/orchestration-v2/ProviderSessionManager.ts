@@ -741,16 +741,11 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-            const bash =
-              driver !== undefined &&
-              canOfferBash(driver, instanceId, thread, hostEnvironment) &&
-              (yield* agentScope.supportsBashLimits ?? Effect.succeed(false));
-=======
             // Its threads use the user's servers; a captain only runs them. What is off stays off.
             if (thread.captain != null) {
               const off = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
               return {
+                bash: false,
                 mcpProject: undefined,
                 mcpGatewayEnabled: false,
                 browser: false,
@@ -758,7 +753,10 @@ export const layerWithOptions = (
                 tools: agentTools([], off.disabledSkills, off.disabledAgentMcpServers),
               };
             }
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+            const bash =
+              driver !== undefined &&
+              canOfferBash(driver, instanceId, thread, hostEnvironment) &&
+              (yield* agentScope.supportsBashLimits ?? Effect.succeed(false));
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
               tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
@@ -1021,12 +1019,6 @@ export const layerWithOptions = (
         };
       };
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-      const prepareMcpSession = (
-        threadId: ThreadId,
-        providerInstanceId: ProviderInstanceId,
-      ): Effect.Effect<PreparedMcpCredential, ProjectionStore.ProjectionStoreV2Error> =>
-=======
       const prepareMcpSession = ({
         threadId,
         providerInstanceId,
@@ -1036,7 +1028,6 @@ export const layerWithOptions = (
         readonly providerInstanceId: ProviderInstanceId;
         readonly providerSessionId: ProviderSessionId;
       }): Effect.Effect<PreparedMcpCredential, ProviderSessionOpenError> =>
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         mcpPrepareLock.withLock(
           threadId,
           Effect.gen(function* () {
@@ -1064,29 +1055,20 @@ export const layerWithOptions = (
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             if (bash) capabilities.add("bash");
-            const backgroundWait = Option.isNone(adapter)
-              ? Option.none<boolean>()
-              : yield* adapter.value.getCapabilities().pipe(
-                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
-                  Effect.option,
-                );
-            if (Option.getOrElse(backgroundWait, () => false)) {
-              capabilities.add("background-wait");
-            }
-            // A guess after a failed read would last as long as the provider process.
-            const subagent = isDelegatedAppThread(yield* projectionStore.getThread(threadId));
-=======
             const { subagent, captain } = yield* Effect.gen(function* () {
-              const { captain, lineage } = yield* projectionStore.getThread(threadId);
+              const thread = yield* projectionStore.getThread(threadId);
               const parentId =
-                lineage.relationshipToParent === "subagent" ? lineage.parentThreadId : null;
+                thread.lineage.relationshipToParent === "subagent"
+                  ? thread.lineage.parentThreadId
+                  : null;
               return {
                 // A captain's threads see their work through, as threads of the user do.
                 subagent:
-                  parentId !== null && (yield* projectionStore.getThread(parentId)).captain == null,
-                captain: captain != null,
+                  parentId !== null
+                    ? (yield* projectionStore.getThread(parentId)).captain == null
+                    : isDelegatedAppThread(thread),
+                captain: thread.captain != null,
               };
             }).pipe(
               // A failed read must not hand a captain every tool.
@@ -1106,15 +1088,17 @@ export const layerWithOptions = (
               ),
             );
             if (captain) capabilities.add("captain");
-            const backgroundWait = yield* registry.get(providerInstanceId).pipe(
-              Effect.flatMap((adapter) => adapter.getCapabilities()),
-              Effect.map((adapter) => !captain && adapter.tools.supportsBackgroundWait === true),
-              Effect.option,
-            );
+            const backgroundWait = Option.isNone(adapter)
+              ? Option.none<boolean>()
+              : yield* adapter.value.getCapabilities().pipe(
+                  Effect.map(
+                    (adapter) => !captain && adapter.tools.supportsBackgroundWait === true,
+                  ),
+                  Effect.option,
+                );
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -1140,13 +1124,9 @@ export const layerWithOptions = (
                 // A failed capability read cannot tell that the live credential is wrong.
                 (Option.isNone(backgroundWait) ||
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-                (resolved.thread.subagent === true) === subagent
-=======
                 // A credential issued while the lineage read failed is replaced once it works.
                 (resolved.thread.subagent === true) === subagent &&
                 resolved.capabilities.has("captain") === captain
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               ) {
                 // The credential stays; the user's tools are re-read on
                 // every prepare so a reopened process picks up an edit. Routing reads the
@@ -2293,7 +2273,6 @@ export const layerWithOptions = (
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
       }) =>
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
         Effect.suspend(() => {
           let scopeClosed = false;
           const ensureScopeClosed = (entry: LiveSessionEntry) =>
@@ -2309,115 +2288,6 @@ export const layerWithOptions = (
                   closingSessionGate.unregister(
                     sessionKey(input.providerSessionId),
                     entry.sessionClosed,
-=======
-        Effect.acquireUseRelease(
-          removeLiveEntry(input),
-          ([entry, releasedAt]) =>
-            Option.match(entry, {
-              onNone: () => Effect.void,
-              onSome: (entry) =>
-                Effect.gen(function* () {
-                  // First, so a session opened while this one closes gets a new process.
-                  if (input.retireProcess === true) {
-                    yield* entry.runtime.retireProcess ?? Effect.void;
-                  }
-                  const detachedThread =
-                    input.detachedThreadId === undefined
-                      ? {}
-                      : { detachedThreadId: input.detachedThreadId };
-                  const releasedProviderThreads = yield* readReleasedProviderThreads({
-                    entry,
-                    reason: input.reason,
-                    ...detachedThread,
-                  });
-                  if (input.cancelIdleFiber !== false) {
-                    yield* cancelIdleFiber(entry.idleFiber);
-                  }
-                  const afterDrain = Effect.forEach(
-                    releasedProviderThreads,
-                    (thread) =>
-                      writeReleasedToolCallEvents(thread, releasedAt).pipe(
-                        Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
-                      ),
-                    { discard: true },
-                  ).pipe(logReleaseFailure(input.providerSessionId));
-                  let interrupted: ReadonlyArray<SessionSubscriber> = [];
-                  if (input.gracefulSubscribers === true) {
-                    yield* endSubscribers(entry, afterDrain);
-                  } else if (input.reason === "server_shutdown") {
-                    interrupted = yield* interruptSubscribers(entry);
-                  } else {
-                    yield* failSubscribers(
-                      entry,
-                      input.detail ?? `Provider session released: ${input.reason}.`,
-                      afterDrain,
-                      input.eventStreamCause,
-                      input.detachedThreadId,
-                    );
-                  }
-                  const [closeExit] = yield* Effect.all(
-                    [
-                      closeScopeWithin(entry.scope, {
-                        providerSessionId: input.providerSessionId,
-                        reason: input.reason,
-                      }),
-                      awaitInterruptedSubscribers(entry, interrupted),
-                    ],
-                    { concurrency: 2 },
-                  );
-                  const records = {
-                    entry,
-                    reason: input.reason,
-                    ...(input.detail === undefined ? {} : { detail: input.detail }),
-                    releasedProviderThreads,
-                    releasedAt,
-                    ...detachedThread,
-                  };
-                  const recorded = yield* Effect.exit(writeReleaseRecords(records));
-                  if (Exit.isFailure(recorded)) {
-                    yield* retryReleaseRecords(records);
-                    return yield* recorded;
-                  }
-                  if (Option.isSome(closeExit) && Exit.isFailure(closeExit.value)) {
-                    return yield* Effect.failCause(closeExit.value.cause);
-                  }
-                }).pipe(
-                  withMetrics({
-                    counter: providerSessionsTotal,
-                    attributes: {
-                      provider: entry.runtime.driver,
-                      operation: "release",
-                      reason: input.reason,
-                    },
-                  }),
-                ),
-            }),
-          ([entry]) =>
-            Option.match(entry, {
-              onNone: () => Effect.void,
-              onSome: (entry) =>
-                // Revoke recorded credentials after process death, except those held by live replacements.
-                Ref.get(sessions).pipe(
-                  Effect.flatMap((current) =>
-                    Effect.forEach(
-                      entry.mcpCredentialIdByThread,
-                      ([threadId, mcpCredentialId]) => {
-                        // Only holders of this credential may prevent its revocation; stale credentials must not leak it.
-                        const heldElsewhere =
-                          isMcpCredentialReserved(threadId, mcpCredentialId) ||
-                          Array.from(current.values()).some(
-                            (other) =>
-                              other !== entry &&
-                              (other.attachedThreadIds.has(threadId) ||
-                                other.mcpCredentialIdByThread.get(threadId) === mcpCredentialId),
-                          );
-                        return heldElsewhere
-                          ? Effect.void
-                          : clearMcpSession(threadId, mcpCredentialId);
-                      },
-                      { discard: true },
-                    ),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                   ),
                 ),
               );
@@ -2454,10 +2324,11 @@ export const layerWithOptions = (
                         ),
                       { discard: true },
                     ).pipe(logReleaseFailure(input.providerSessionId));
+                    let interrupted: ReadonlyArray<SessionSubscriber> = [];
                     if (input.gracefulSubscribers === true) {
                       yield* endSubscribers(entry, afterDrain);
                     } else if (input.reason === "server_shutdown") {
-                      yield* interruptSubscribers(entry);
+                      interrupted = yield* interruptSubscribers(entry);
                     } else {
                       yield* failSubscribers(
                         entry,
@@ -2467,7 +2338,10 @@ export const layerWithOptions = (
                         input.detachedThreadId,
                       );
                     }
-                    const closeExit = yield* ensureScopeClosed(entry);
+                    const [closeExit] = yield* Effect.all(
+                      [ensureScopeClosed(entry), awaitInterruptedSubscribers(entry, interrupted)],
+                      { concurrency: 2 },
+                    );
                     const records = {
                       entry,
                       reason: input.reason,
@@ -2999,22 +2873,10 @@ export const layerWithOptions = (
             );
             if (attached !== undefined) {
               yield* cancelIdleFiber(attached.idleFiber);
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.providerInstanceId,
-              ).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderSessionActivityError({
-                      providerSessionId: input.providerSessionId,
-                      cause,
-                    }),
-                ),
+              const prepared = yield* withActivityError(
+                input.providerSessionId,
+                prepareMcpSession(input),
               );
-=======
-              const prepared = yield* prepareMcpSession(input);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
@@ -3562,31 +3424,6 @@ export const layerWithOptions = (
           ),
         );
 
-      /** Attaches the thread before a provider call, which must not go on without knowing its role. */
-      const attachForCall = (
-        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
-        providerSessionId: ProviderSessionId,
-        threadId: ThreadId,
-      ) =>
-        observeActivity(
-          providerSessionId,
-          ensureThreadAttached({
-            providerSessionId,
-            threadId,
-            providerInstanceId: runtime.instanceId,
-          }).pipe(Effect.catchTags({ ProviderSessionOpenError: (error) => Effect.succeed(error) })),
-        ).pipe(
-          Effect.flatMap((refused) =>
-            refused === undefined
-              ? Effect.void
-              : new ProviderAdapter.ProviderAdapterEnsureThreadError({
-                  driver: runtime.driver,
-                  threadId,
-                  cause: refused,
-                }),
-          ),
-        );
-
       const makeEventSubscription = Effect.fn("ProviderSessionManager.makeEventSubscription")(
         function* (
           subscribers: LiveSessionEntry["eventSubscribers"],
@@ -3681,7 +3518,7 @@ export const layerWithOptions = (
           });
         const attachForOperation = <E>(
           threadId: ThreadId,
-          mapError: (cause: ProviderSessionActivityError) => E,
+          mapError: (cause: ProviderSessionActivityError | ProviderSessionOpenError) => E,
         ) =>
           ensureThreadAttached({
             providerSessionId,
@@ -3696,7 +3533,6 @@ export const layerWithOptions = (
           >,
           run: () => Effect.Effect<void, E>,
         ) =>
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
           attachForOperation(
             input.threadId,
             (cause) =>
@@ -3709,9 +3545,6 @@ export const layerWithOptions = (
                 refusedBeforePrompt: true,
               }),
           ).pipe(
-=======
-          attachForCall(runtime, providerSessionId, input.threadId).pipe(
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             // Failed or stopped starts may omit turn.terminal; clear their turns so sessions can idle.
             Effect.andThen(
               holdThreadLoaded({
@@ -3789,7 +3622,6 @@ export const layerWithOptions = (
             ),
           ),
           ensureThread: (input) =>
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             attachForOperation(
               input.threadId,
               (cause) =>
@@ -3799,9 +3631,6 @@ export const layerWithOptions = (
                   cause,
                 }),
             ).pipe(
-=======
-            attachForCall(runtime, providerSessionId, input.threadId).pipe(
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               Effect.andThen(runtime.ensureThread(input)),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
@@ -3830,7 +3659,6 @@ export const layerWithOptions = (
                 : { modelSelection: input.modelSelection }),
               ...(input.runtimePolicy === undefined ? {} : { runtimePolicy: input.runtimePolicy }),
             });
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             return attachForOperation(
               threadId,
               (cause) =>
@@ -3841,9 +3669,6 @@ export const layerWithOptions = (
                   cause,
                 }),
             ).pipe(
-=======
-            return attachForCall(runtime, providerSessionId, threadId).pipe(
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               Effect.andThen(
                 holdThreadLoaded({
                   providerSessionId,
@@ -3890,7 +3715,6 @@ export const layerWithOptions = (
             );
           },
           forkThread: (input) =>
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             attachForOperation(
               input.targetThreadId,
               (cause) =>
@@ -3900,9 +3724,6 @@ export const layerWithOptions = (
                   cause,
                 }),
             ).pipe(
-=======
-            attachForCall(runtime, providerSessionId, input.targetThreadId).pipe(
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               Effect.andThen(runtime.forkThread(input)),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
@@ -4803,28 +4624,12 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
               yield* closingSessionGate.awaitClosed(key, RELEASE_SCOPE_CLOSE_TIMEOUT_MS);
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.modelSelection.instanceId,
-              ).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderSessionOpenError({
-                      instanceId: input.modelSelection.instanceId,
-                      providerSessionId: input.providerSessionId,
-                      cause,
-                    }),
-                ),
-              );
-=======
               const prepared = yield* prepareMcpSession({
                 threadId: input.threadId,
                 providerInstanceId: input.modelSelection.instanceId,
                 providerSessionId: input.providerSessionId,
               });
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;
               const dropReservation = Effect.sync(() => {

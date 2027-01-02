@@ -17,11 +17,8 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import { earlyLimitRecoveryCommand, nextThreadRetry } from "../fork/usageLimitEarlyRetry.ts";
-=======
 import { limitRecoveryCommand, makeRefillTracker } from "./usageLimitRecovery.ts";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -118,25 +115,16 @@ const makeSweep = Effect.gen(function* () {
     const preferences = yield* settings.getSettings;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
-      includePendingResumes: true,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
       includePendingResumes: true,
     });
     let acted = false;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     let retryAt = Infinity;
+    const waiting = new Map<ProviderInstanceId, number>();
     for (const thread of candidates) {
       const { atMs } = nextThreadRetry(thread);
       if (atMs > nowMs) retryAt = Math.min(retryAt, atMs);
-      const command = earlyLimitRecoveryCommand(
-        thread,
-        preferences.autoResumeLimitedThreads,
-        nowMs,
-        preferences.snoozeLimitedThreads,
-=======
-    const waiting = new Map<ProviderInstanceId, number>();
-    for (const thread of candidates) {
       const tries =
         thread.refusedContinuationOfRunId === undefined ? 0 : (earlyTries.get(thread.id) ?? 0);
       // Another refusal without a reset would lose the one this thread still waits for.
@@ -149,12 +137,18 @@ const makeSweep = Effect.gen(function* () {
           preferences.snoozeLimitedThreads,
           refilled,
         );
-      const command = commandFor(
+      const refilled =
         refill > (refillsTried.get(thread.id) ?? 0) &&
-          mayResumeEarly &&
-          refills?.hasRefilled(thread, nowMs) === true,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
-      );
+        mayResumeEarly &&
+        refills?.hasRefilled(thread, nowMs) === true;
+      const command = refilled
+        ? commandFor(true)
+        : earlyLimitRecoveryCommand(
+            thread,
+            preferences.autoResumeLimitedThreads,
+            nowMs,
+            preferences.snoozeLimitedThreads,
+          );
       if (command === null) {
         const { providerInstanceId, latestRunCompletedAt, snoozedUntil } = thread;
         // Reads go on through a snooze that ends before the reset, so its refill is not missed.
@@ -178,7 +172,9 @@ const makeSweep = Effect.gen(function* () {
       }
       // A failed early send waits for the reset or another refill instead of repeating every tick.
       const early =
-        command.type === "message.dispatch" && Date.parse(thread.usageLimitResetAt ?? "") > nowMs;
+        refilled &&
+        command.type === "message.dispatch" &&
+        Date.parse(thread.usageLimitResetAt ?? "") > nowMs;
       acted ||= !early;
       if (early) refillsTried.set(thread.id, refill);
       yield* Effect.gen(function* () {
@@ -217,15 +213,11 @@ const makeSweep = Effect.gen(function* () {
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-    yield* due.record(readVersion, Math.min(wakeAt ?? Infinity, retryAt), nowMs);
-=======
     if (wakeAt !== null) yield* followRefills;
     // A thread that began waiting during this sweep keeps its readings.
     else if ((yield* due.version) === readVersion) refills = null;
-    nextAt = Math.min(wakeAt ?? Infinity, rereadDueAt);
+    nextAt = Math.min(wakeAt ?? Infinity, rereadDueAt, retryAt);
     yield* due.record(readVersion, nextAt, nowMs);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   });
 });
 

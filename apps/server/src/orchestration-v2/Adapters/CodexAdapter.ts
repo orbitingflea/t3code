@@ -2069,11 +2069,8 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession, threadId } = input;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   const bash = usesBash(mcpSession, input.runtimePolicy);
-=======
   const captain = McpProviderSession.isCaptainSession(mcpSession);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -2115,11 +2112,8 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
       ...(bash ? BASH_PROVIDERS.codex.threadConfig : {}),
-=======
       ...(captain ? CODEX_CAPTAIN_CONFIG : {}),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       ...(input.mcpToolRefresh ? CODEX_MCP_TOOL_REFRESH_CONFIG : {}),
       ...(!input.backgroundCompaction
         ? {}
@@ -2770,7 +2764,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   );
   const watchAccount = yield* makeCodexAccountWatch(fileSystem);
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   // Lets promotion and cross-provider queue checks find a thread's skills without I/O,
   // keeping active threads uncapped and bounding recently closed entries.
   const MAX_CACHED_THREAD_CWDS = 512;
@@ -2791,12 +2784,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     threadCwds.set(providerThreadId, { cwd: entry.cwd, active: false });
     evictClosedThreadCwds();
   };
-=======
-  // Lets promotion find a loaded thread's skills without I/O.
-  const threadCwds = new Map<ProviderThreadId, string>();
   // A frozen app-server holds its threads' writer locks until it is force killed.
   const closingAppServers = new Set<Deferred.Deferred<void>>();
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2848,14 +2837,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
         const clientEnvironment: NodeJS.ProcessEnv = {
           ...(resolvedRuntime?.environment ?? adapterOptions.environment),
           [AGENT_BASE_DIR_ENV]: serverConfig.baseDir,
         };
         const clientSettings = resolvedRuntime?.config ?? adapterOptions.settings;
         const accountChanged = yield* watchAccount(clientSettings, clientEnvironment);
-=======
         const closed = yield* Deferred.make<void>();
         yield* Scope.addFinalizer(
           scope,
@@ -2864,7 +2851,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return Deferred.succeed(closed, undefined);
           }),
         );
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
@@ -3251,11 +3237,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             servers: ReadonlySet<string>;
             backgroundCompaction: boolean;
             hasT3Mcp: boolean;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             shell: LoadedShell;
-=======
             captain: boolean;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             toolsFingerprint: string;
             loadId: string;
           }
@@ -10025,13 +10008,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
               (switchesShell ||
                 (pinned.backgroundCompaction !== asyncCompaction && !nativeWorkRuns) ||
-=======
-              (pinned.backgroundCompaction !== asyncCompaction ||
                 pinned.captain !== McpProviderSession.isCaptainSession(mcpSession) ||
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)) ||
                 reloadTools)
             ) {
@@ -11217,17 +11196,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-                  // Retain pendingSteers and pendingSteerAppContext so a late read receipt can
-                  // still record delivery and sent appContext before any retry.
-=======
                   // Codex recorded the steer before the request failed, so it was delivered.
                   Effect.catch((error) =>
                     pendingSteers.has(clientUserMessageId) ? Effect.fail(error) : Effect.void,
                   ),
-                  // A steer Codex did not take is not waiting to be read; the caller handles the
-                  // failure. One the orchestrator requeues is reported unread instead.
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+                  // Retain pendingSteers and pendingSteerAppContext so a late read receipt can
+                  // still record delivery and sent appContext before any retry.
                   Effect.onError(() =>
                     pendingSteers.has(clientUserMessageId)
                       ? emitProviderEvent({

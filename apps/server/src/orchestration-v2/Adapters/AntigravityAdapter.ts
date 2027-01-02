@@ -269,27 +269,17 @@ export function makeAntigravityAcpAdapterFlavor(
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
           options
             .makeRuntime({
               ...input,
               ...bashRuntime?.environment,
               ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
+              ...(newCsrfToken === undefined ? {} : { profileMcpCsrfToken: newCsrfToken }),
               clientFileReads: true,
               sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
               eagerMcpServers: ["t3-code"],
             })
             .pipe(Effect.provideService(LaunchHookSessionContext, launchHookSession)),
-=======
-          options.makeRuntime({
-            ...input,
-            ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
-            ...(newCsrfToken === undefined ? {} : { profileMcpCsrfToken: newCsrfToken }),
-            clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-            eagerMcpServers: ["t3-code"],
-          }),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
       const profileMcpLogFile = runtime.profileMcpLogFile ?? newLogFile;

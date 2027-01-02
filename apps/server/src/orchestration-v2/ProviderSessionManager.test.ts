@@ -301,26 +301,15 @@ const layerUnreadableThreadProjectionStore = (unreadable: Ref.Ref<boolean>) =>
       return ProjectionStore.ProjectionStoreV2.of({
         ...delegate,
         getThread: (threadId) =>
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-          Ref.get(unreadable).pipe(
-            Effect.flatMap((failing) =>
-              failing
-                ? Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }))
-                : delegate.getThread(threadId),
-            ),
-=======
           Effect.flatMap(Ref.get(unreadable), (fails) =>
             fails
               ? Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }))
               : delegate.getThread(threadId),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           ),
       });
     }),
   ).pipe(Layer.provide(layerTestStores));
 
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-=======
 const layerCountingProjectionStore = (reads: Ref.Ref<number>) =>
   Layer.effect(
     ProjectionStore.ProjectionStoreV2,
@@ -338,8 +327,6 @@ const layerCountingProjectionStore = (reads: Ref.Ref<number>) =>
       });
     }),
   ).pipe(Layer.provide(layerTestStores));
-
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities;
 const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
   ...CodexCapabilities,
@@ -812,12 +799,9 @@ function layerTest(input: {
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly threadsUnreadable?: Ref.Ref<boolean>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   readonly unreadableThread?: Ref.Ref<boolean>;
-=======
   readonly projectionReadCount?: Ref.Ref<number>;
   readonly projectionStoreLayer?: ReturnType<typeof layerCountingProjectionStore>;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   readonly fileSystemLayer?: Layer.Layer<FileSystem.FileSystem>;
 }) {
   const layerConfiguredEventSink =
@@ -963,11 +947,9 @@ function layerTest(input: {
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
           ...(input.unreadableThread === undefined
             ? []
             : [layerUnreadableThreadProjectionStore(input.unreadableThread)]),
-=======
           ...(input.threadsUnreadable === undefined
             ? []
             : [layerUnreadableThreadProjectionStore(input.threadsUnreadable)]),
@@ -975,7 +957,6 @@ function layerTest(input: {
             ? []
             : [layerCountingProjectionStore(input.projectionReadCount)]),
           ...(input.projectionStoreLayer === undefined ? [] : [input.projectionStoreLayer]),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           ...(input.fileSystemLayer === undefined ? [] : [input.fileSystemLayer]),
         ),
       ),

@@ -1506,21 +1506,14 @@ export function VoiceSettingsPanel() {
   const localDefaultPrepared = Option.getOrNull(
     usePreparedConnection(destination.localDefaultEnvironmentId ?? null),
   );
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   const prepared =
     destination.cloudProvider || destination.serverModel
       ? null
       : (destination.prepared ?? localDefaultPrepared);
-  const catalog = useVoiceModels(prepared);
-=======
-  const prepared = destination.cloudProvider
-    ? null
-    : (destination.prepared ?? localDefaultPrepared);
   const catalog = useVoiceModels(
     prepared,
-    destination.cloudProvider ? null : destination.environmentId,
+    destination.cloudProvider || destination.serverModel ? null : destination.environmentId,
   );
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
   const microphoneRefreshId = useRef(0);
   const refreshMicrophones = useStableCallback(async () => {
@@ -1632,11 +1625,11 @@ export function VoiceSettingsPanel() {
     <SettingsPageContainer
       searchTargetFallbacks={{
         "speech-language":
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-          model || destination.cloudProvider || destination.serverModel || destination.device
-=======
-          catalog.loading || model || destination.cloudProvider || destination.device
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+          catalog.loading ||
+          model ||
+          destination.cloudProvider ||
+          destination.serverModel ||
+          destination.device
             ? undefined
             : "voice-transcription-destination",
         "speech-translate-to-english":

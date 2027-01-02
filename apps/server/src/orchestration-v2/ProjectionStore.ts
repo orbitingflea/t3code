@@ -290,15 +290,11 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "snoozedUntil"
   | "lineage"
 > & {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   readonly latestRunMessageId?: MessageId;
-  /** Set when the latest run is a continuation the provider refused with no later reset. */
-=======
   /**
    * Set when the latest run is a continuation refused with no later reset, or sent early and
    * refused with its source's reset. One that reports another reset worked and met a new limit.
    */
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   readonly refusedContinuationOfRunId?: RunId;
   /** Set when `usageLimitResetAt` is a post-reset refusal backoff rather than a future reset. */
   readonly refusedContinuationBackoff?: boolean;
@@ -8146,13 +8142,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )`;
     // A refusal that still waits for its source's reset, or for a retry after a backoff.
     const carriesRecovery = sql`(
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-      ${continuationWithoutReset}
-=======
-      (${refusedContinuation}
+      (${continuationWithoutReset}
         OR ABS(julianday(json_extract(item.payload_json, '$.failure.resetAt'))
           - julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt'))) * 86400000 < ${SAME_RESET_MS})
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
       AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
     )`;
@@ -8281,12 +8273,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly requested_at: string;
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
           readonly has_own_later_reset: number;
-=======
-          readonly refusals: number;
           readonly standing_reset_at: string | null;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           readonly damaged_history: number;
           readonly run_model: string;
           readonly last_error: string | null;
@@ -8302,15 +8290,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             ${laterReset} AS has_own_later_reset,
-=======
-            CASE WHEN ${refusedContinuation}
-              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
-              ELSE 0
-            END AS refusals,
             ${standingReset("r")} AS standing_reset_at,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             -- Resuming decodes every run and error of the thread, so one damaged row refuses it.
             (
               EXISTS (
@@ -8355,15 +8336,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
             LIMIT 1
           )
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-          ${nonEarlyRefusedSourceOf("c1", "r")}
-          ${nonEarlyRefusedSourceOf("c2", "c1")}
-          ${nonEarlyRefusedSourceOf("c3", "c2")}
-=======
-          ${refusedSourceOf("c1", "r")} AND ${standingReset("c1")} IS NULL
-          ${refusedSourceOf("c2", "c1")} AND ${standingReset("c2")} IS NULL
-          ${refusedSourceOf("c3", "c2")} AND ${standingReset("c3")} IS NULL
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+          ${nonEarlyRefusedSourceOf("c1", "r")} AND ${standingReset("c1")} IS NULL
+          ${nonEarlyRefusedSourceOf("c2", "c1")} AND ${standingReset("c2")} IS NULL
+          ${nonEarlyRefusedSourceOf("c3", "c2")} AND ${standingReset("c3")} IS NULL
           WHERE t.deleted_at IS NULL
             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
             AND t.provider_instance_id = r.provider_instance_id
@@ -8496,7 +8471,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             row.last_error,
           );
           if (summary.lastErrorClass !== "usage_limit") continue;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
           let usageLimitResetAt = summary.usageLimitResetAt;
           let refusedSource: string | null = null;
           let refusedBackoff = false;
@@ -8534,40 +8508,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             refusedSource = row.continuation_of_run_id;
             refusedBackoff = resolved.refusedContinuation;
           }
-=======
-          const refusedSource =
-            !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
           const repeatsSourceReset =
             row.standing_reset_at !== null &&
             summary.usageLimitResetAt != null &&
             Math.abs(Date.parse(summary.usageLimitResetAt) - Date.parse(row.standing_reset_at)) <
               SAME_RESET_MS;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             usageLimitResetAt,
-            ...(refusedSource === null
-              ? {}
-              : { refusedContinuationOfRunId: RunId.make(refusedSource) }),
-            ...(refusedBackoff ? { refusedContinuationBackoff: true as const } : {}),
-=======
-            usageLimitResetAt:
-              refusedSource !== null
-                ? (row.standing_reset_at ??
-                  refusedContinuationRetryAt(
-                    DateTime.makeUnsafe(row.completed_at ?? row.requested_at),
-                    row.refusals,
-                  ))
-                : summary.usageLimitResetAt,
             ...(row.continuation_of_run_id === null ||
             (refusedSource === null && !repeatsSourceReset)
               ? {}
               : { refusedContinuationOfRunId: RunId.make(row.continuation_of_run_id) }),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+            ...(refusedBackoff ? { refusedContinuationBackoff: true as const } : {}),
             latestRunId: RunId.make(row.run_id),
             latestRunMessageId: MessageId.make(row.user_message_id),
             ...(row.completed_at === null
@@ -10415,16 +10371,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-            const thread = yield* getThread(threadId);
-            const [threadRows, turnRows, attemptRows, messageRows] = yield* Effect.all([
-              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
-=======
-            const [, threadRows, turnRows, attemptRows, messageRows] = yield* Effect.all(
+            const [thread, threadRows, turnRows, attemptRows, messageRows] = yield* Effect.all(
               [
-                requireThread(threadId),
+                getThread(threadId),
                 sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             WHERE provider_thread_id = ${target.providerThreadId} AND (
               thread_id = ${threadId}
               OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
@@ -11918,6 +11868,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   readonly rowid: number;
                   readonly parent_item_id: string | null;
                   readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
+                  readonly shown_while_queued: number | null;
                   readonly created_by: "user" | "agent" | "system" | null;
                   readonly message_id: string | null;
                 }>,
@@ -11929,20 +11880,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 readonly shown_while_queued: number | null;
                 readonly created_by: "user" | "agent" | "system" | null;
                 readonly message_id: string | null;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-              }>,
-            )
-          : sql<{
-              readonly rowid: number;
-              readonly parent_item_id: string | null;
-              readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
-              readonly shown_while_queued: number | null;
-              readonly created_by: "user" | "agent" | "system" | null;
-              readonly message_id: string | null;
-            }>`
-=======
               }>`
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
               SELECT
                 item.rowid AS rowid,
                 CASE WHEN item.type = 'error' AND item.status = 'failed' THEN item.parent_item_id END AS parent_item_id,
@@ -13805,7 +13743,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
       const runFilter = options.runId === undefined ? sql`` : sql`AND run_id = ${options.runId}`;
       const allItems = sql`FROM orchestration_v2_projection_turn_items
-        WHERE thread_id = ${threadId} ${runFilter} ${visible}`;
+        WHERE thread_id = ${threadId} ${runFilter} AND inline_work_output >= 0 ${visible}`;
       const totalItems =
         options.runId === undefined
           ? ((yield* sql<{ count: number }>`
@@ -13840,16 +13778,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           hasEarlier: options.limit === 0 && position <= after,
         };
       }
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-=======
-      const hiddenIds = local.hidden.map((row) => row.turn_item_id);
-      const visible =
-        hiddenIds.length === 0
-          ? sql``
-          : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
-      const allItems = sql`FROM orchestration_v2_projection_turn_items
-        WHERE thread_id = ${threadId} AND inline_work_output >= 0 ${visible}`;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       const activity = options.view === "activity";
       const trace = options.view === "trace";
       const matches = activity
@@ -14432,7 +14360,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND shown.inline_work_output >= 0 AND shown.inline_work_output = 1
           AND shown.type = 'dynamic_tool'
           AND shown.status = 'completed'
-          AND (shown.payload_json LIKE '%sentMessage%' OR shown.payload_json LIKE '%htmlRender%')
+          AND (shown.payload_json LIKE '%sentMessage%' OR shown.payload_json LIKE '%htmlRender%' OR shown.payload_json LIKE '%spokenMessage%')
       )`;
       return sql`CASE
         WHEN EXISTS (
@@ -14458,22 +14386,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR coalesce(json_array_length(said.payload_json, '$.attachments'), 0) > 0
             )
         ) THEN NULL
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-        ELSE (
-          SELECT json_group_array(json_object(
-            'toolName', json_extract(shown.payload_json, '$.toolName'),
-            'output', json(shown.payload_json -> '$.output')
-          ))
-          FROM orchestration_v2_projection_turn_items shown
-          WHERE shown.run_id = ${run}.run_id
-            AND shown.inline_work_output = 1
-            AND shown.type = 'dynamic_tool'
-            AND shown.status = 'completed'
-            AND (shown.payload_json LIKE '%sentMessage%' OR shown.payload_json LIKE '%htmlRender%' OR shown.payload_json LIKE '%spokenMessage%')
-        )
-=======
         ELSE ${shownByTools}
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       END`;
     };
 

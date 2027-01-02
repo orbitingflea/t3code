@@ -11,15 +11,12 @@ import {
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import { appendLiveVoiceHandoffNote } from "@t3tools/shared/fork/liveVoicePrompt";
 import {
   hasVoiceTranscripts,
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
-=======
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";

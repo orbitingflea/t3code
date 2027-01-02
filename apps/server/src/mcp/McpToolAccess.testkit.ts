@@ -1,4 +1,3 @@
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import {
   type MessageId,
   ProjectId,
@@ -6,15 +5,10 @@ import {
   type ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-=======
-import { type MessageId, ProjectId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
-  OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";

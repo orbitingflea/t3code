@@ -1572,17 +1572,12 @@ const wholeWithInertLinkLabels = cached(withInertLinkLabels);
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-  const markdown = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
-  return nativeAutolinks
-    ? escapeLinkLabelBrackets(markdownWithNativeAutolinks(markdown))
-    : markdown;
-=======
   const markdown = wholeWithInertLinkLabels(
     markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text)),
   );
-  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+  return nativeAutolinks
+    ? escapeLinkLabelBrackets(markdownWithNativeAutolinks(markdown))
+    : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {

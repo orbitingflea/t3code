@@ -147,16 +147,12 @@ import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import { installForkAndroidUpdateChecks } from "./fork/appUpdate/forkAndroidUpdate";
 import { holdLaunchSheetLink, takeLaunchSheetPath } from "./fork/launchSheetLink";
-import { markLaunchSettled } from "./lib/launchSettled";
-=======
 import { enableIdleFrames } from "./lib/idleFrames";
 import { openLaunchPaintGate } from "./lib/launchPaintGate";
 import { knownLaunchURL } from "./lib/launchURL";
 import { markLaunchSettled, whenLaunchQuiet, whenLaunchSettled } from "./lib/launchSettled";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 // Bare, so that it loads now: it returns unsent answers to the draft when a request resolves, which
@@ -188,11 +184,11 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 function opensSheet(path: string): boolean {
   const route = getStateFromPath(path, linkingConfig)?.routes.at(-1);
   return route !== undefined && isWorkspaceOverlayRoute(route.name);
-=======
+}
+
 const launchOpensHome = (url: string | null) =>
   url === null ? launchOpensOnList() : !shouldHandleAppLink(url, hasCloudPublicConfig());
 
@@ -205,8 +201,12 @@ async function readInitialURL(): Promise<string | null> {
     cloudConfigured: hasCloudPublicConfig(),
     isAndroid: Platform.OS === "android",
   });
-  return url ?? (await launchWorkspaceURL());
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+  if (url === null) return launchWorkspaceURL();
+  const held =
+    Platform.OS === "android" &&
+    shouldHandleAppLink(url, hasCloudPublicConfig()) &&
+    holdLaunchSheetLink(url, opensSheet);
+  return held ? launchWorkspaceURL() : url;
 }
 
 const appLinking = {
@@ -222,23 +222,6 @@ const appLinking = {
       return () => subscription.remove();
     },
   }),
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-  getInitialURL: async () => {
-    const url = await consumeInitialAppURL({
-      getInitialURL: () => Linking.getInitialURL(),
-      clearInitialURL: () => Linking.clearInitialURL(),
-      consumeNativeLaunchIntent: (url) =>
-        Platform.OS === "ios" ? consumeIosLaunchURL(url) : consumeAndroidLaunchIntent("url"),
-      cloudConfigured: hasCloudPublicConfig(),
-      isAndroid: Platform.OS === "android",
-    });
-    if (url === null) return launchWorkspaceURL();
-    const held =
-      Platform.OS === "android" &&
-      shouldHandleAppLink(url, hasCloudPublicConfig()) &&
-      holdLaunchSheetLink(url, opensSheet);
-    return held ? launchWorkspaceURL() : url;
-=======
   // Not async: React Navigation renders nothing until a promise resolves.
   getInitialURL: () => {
     const launch = knownLaunchURL();
@@ -248,7 +231,6 @@ const appLinking = {
       launchOpensHome(launch.url)
       ? launch.url
       : readInitialURL();
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],

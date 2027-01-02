@@ -337,26 +337,11 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 function clearModelReset(account: Account, key: string, now: number) {
   account.modelResets.delete(key);
   if (account.pending.size) limit(account, now);
 }
 
-function modelReset({ modelResets }: Account, model: string | undefined, now: number) {
-  if (!model || !modelResets.size) return 0;
-  const direct = modelResets.get(model);
-  let reset = direct && quotaDeadline(direct) > now ? direct.reset : 0;
-  for (const hold of modelResets.values()) {
-    if (
-      quotaDeadline(hold) > now &&
-      typeof hold.model === "object" &&
-      (hold.model.modelIds?.includes(model) ?? windowLimitsModel(hold.model, model))
-    )
-      reset = Math.max(reset, hold.reset);
-  }
-  return reset;
-=======
 function modelHolds({ modelResets }: Account, model: string | undefined) {
   if (!model || !modelResets.size) return [];
   return modelResets
@@ -371,9 +356,12 @@ function modelHolds({ modelResets }: Account, model: string | undefined) {
     .toArray();
 }
 
-function modelReset(account: Account, model: string | undefined) {
-  return Math.max(0, ...modelHolds(account, model).map((hold) => hold.reset));
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+function modelReset(account: Account, model: string | undefined, now: number) {
+  let reset = 0;
+  for (const hold of modelHolds(account, model)) {
+    if (quotaDeadline(hold) > now) reset = Math.max(reset, hold.reset);
+  }
+  return reset;
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>, now: number) {

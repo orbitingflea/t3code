@@ -1050,15 +1050,15 @@ const makeReader = Effect.fnUntraced(function* (
 const CHECKPOINT_FRAMES = 16_000;
 // Under synchronous=NORMAL, app crashes lose nothing (WAL stays in the OS page cache), while
 // power loss or a kernel panic can roll back commits since the last completed checkpoint without
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 // corruption. Each catch-up checkpoint forces the next foreground COMMIT to run walRestartLog()
 // with a synchronous fsync(-wal), so keep periodic catch-up to 5 minutes during light writes.
 const CHECKPOINT_MAX_AGE_MS = 5 * 60_000;
 const CHECKPOINT_NOTIFY_MS = 50;
 // WAL frame threshold at which an unpinned checkpoint pass that still leaves frames behind
-// briefly pauses writers so the WAL can catch up and reset. SQLite's wal_autocheckpoint checks
-// total WAL length on every commit, which stalls foreground writes whenever a reader pins the WAL.
-const WRITER_BACKSTOP_FRAMES = 20_000;
+// briefly pauses writers so the WAL can catch up and reset. Sized well above CHECKPOINT_FRAMES
+// because PASSIVE runs during active writes leave a tail that grows the WAL across passes until a
+// quiet gap lets it reset.
+const WRITER_BACKSTOP_FRAMES = 64_000;
 const WRITER_FALLBACK_AUTOCHECKPOINT_FRAMES = 1_000;
 
 const sqliteWalCheckpointsTotal = Metric.counter("t3_sqlite_wal_checkpoints_total", {
@@ -1104,15 +1104,6 @@ type CheckpointWorkerMessage =
   | { readonly type: "backstop"; readonly active: boolean }
   | { readonly type: "checked"; readonly log: number; readonly checkpointed: number }
   | { readonly type: "failed"; readonly message: string };
-=======
-// corruption. This targets a sync every five minutes; a pinned reader can delay sync indefinitely.
-const CHECKPOINT_MAX_AGE_MS = 5 * 60_000;
-const CHECKPOINT_NOTIFY_MS = 50;
-// If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
-// Sized well above CHECKPOINT_FRAMES because PASSIVE runs during active writes leave a tail that
-// grows the WAL across passes until a quiet gap lets it reset.
-const WRITER_BACKSTOP_FRAMES = 64_000;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
 const checkpointWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");

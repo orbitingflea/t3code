@@ -52,20 +52,13 @@ export function buildCodexAdditionalContext(
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-      t3OrchestrationSections("codex", availability.nativeSubagents, {
-        themeRouting: true,
-        widgetRouting: availability.homeWidgets === true,
-      }).map((section, index) => [
-=======
       (captain
         ? []
-        : t3CodeOrchestrationSections(availability.nativeSubagents, {
+        : t3OrchestrationSections("codex", availability.nativeSubagents, {
             themeRouting: true,
             widgetRouting: availability.homeWidgets === true,
           })
       ).map((section, index) => [
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },
       ]),

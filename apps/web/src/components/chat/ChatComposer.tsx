@@ -1837,15 +1837,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     files: ComposerFileAttachment[],
     options?: {
       readonly allowDuplicates?: boolean;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-      readonly appendReference?: boolean;
-      readonly addition?: AttachmentAddition;
-    },
-  ) =>
-    addComposerDraftFiles(attachmentDraftTarget, files, {
-      appendReference: questionAttachmentTarget === null,
-      ...options,
-=======
       readonly addition?: AttachmentAddition;
       readonly appendReference?: boolean;
     },
@@ -1853,7 +1844,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     addComposerDraftFiles(attachmentDraftTarget, files, {
       ...options,
       appendReference: options?.appendReference ?? questionAttachmentTarget === null,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     });
 
   const removeComposerImageFromDraft = (imageId: string) => {

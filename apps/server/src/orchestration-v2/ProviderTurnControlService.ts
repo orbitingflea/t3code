@@ -38,20 +38,15 @@ import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import { isActiveRun } from "./CommandPolicy.ts";
 import * as VoiceSelectionCutter from "../fork/voiceTranscription/VoiceSelectionCutter.ts";
 import { prepareVoiceMessageForDelivery } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
-=======
 import * as ServerConfig from "../config.ts";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as EventSink from "./EventSink.ts";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
-=======
 import {
   markMovesTold,
   readUntoldMoves,
@@ -59,7 +54,6 @@ import {
   withCaptainNote,
   withUntoldMoves,
 } from "./captain.ts";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -167,24 +161,11 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const selectionCutter = yield* Effect.serviceOption(VoiceSelectionCutter.VoiceSelectionCutter);
-=======
     const readCaptainInstructions = yield* makeReadCaptainInstructions;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
-
-    /** The turn is over for a steer: it completed, or Stop interrupted it. */
-    const steerMissedTurn = Effect.fn("ProviderTurnControlService.steerMissedTurn")(function* (
-      threadId: ThreadId,
-      { run, providerTurn }: ProjectionStore.ProjectionProviderControlContext,
-    ) {
-      if (providerTurn?.status === "completed") return true;
-      if (providerTurn?.status !== "interrupted" || run === undefined) return false;
-      return yield* projections.hasRunInterruptRequest(threadId, run.id);
-    });
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -232,10 +213,6 @@ export const layer: Layer.Layer<
             threadId: input.threadId,
             operation: "steer",
             providerTurnId: input.providerTurnId,
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-=======
-            turnCompleted: yield* steerMissedTurn(input.threadId, context),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }
@@ -544,6 +521,27 @@ export const layer: Layer.Layer<
       const message = withMessageReferences(deliveryMessage, loaded.session.value, false);
       const requeuedIfUnread = isLaunchCompletion(deliveryMessage);
       const appContext = yield* McpAppModelContext.forProvider(mcpAppModelContext, input.threadId);
+      const projected = projectComposerContextForProvider({
+        text: message.text,
+        records: message.context?.records ?? [],
+      });
+      const steerText = withMessageSenderNote(
+        message,
+        isProviderCommand(message) ||
+          (message.attachments.length === 0 && isSlashCommandMessage(message))
+          ? projected
+          : appendLiveVoicePromptContext(projected, message.context, message.id, audioPieces),
+      );
+      const captain = loaded.context.thread?.captain;
+      const untoldMoves =
+        captain == null ? [] : yield* readUntoldMoves(projections, input.threadId);
+      const captainText =
+        captain == null
+          ? steerText
+          : withUntoldMoves(
+              withCaptainNote(steerText, deliveryMessage, yield* readCaptainInstructions()),
+              untoldMoves,
+            );
       const steerInput = {
         threadId: input.threadId,
         runId: run.id,
@@ -555,19 +553,7 @@ export const layer: Layer.Layer<
         placedAt: message.createdAt,
         message: {
           messageId: message.id,
-          text: (() => {
-            const projected = projectComposerContextForProvider({
-              text: message.text,
-              records: message.context?.records ?? [],
-            });
-            return withMessageSenderNote(
-              message,
-              isProviderCommand(message) ||
-                (message.attachments.length === 0 && isSlashCommandMessage(message))
-                ? projected
-                : appendLiveVoicePromptContext(projected, message.context, message.id, audioPieces),
-            );
-          })(),
+          text: captainText,
           attachments: message.attachments,
           createdBy: message.createdBy,
           creationSource: message.creationSource,
@@ -600,7 +586,33 @@ export const layer: Layer.Layer<
               }),
             ),
         }),
+        Effect.catchIf(
+          (cause) => !isProviderTurnControlError(cause),
+          (cause) =>
+            Effect.fail(
+              new ProviderTurnControlError({
+                threadId: input.threadId,
+                operation: "steer",
+                providerTurnId: input.providerTurnId,
+                cause,
+              }),
+            ),
+        ),
       );
+      if (untoldMoves.length > 0) {
+        // The message is out. Saying it twice is better than sending the message again.
+        yield* markMovesTold(projections, deliveryMessage, untoldMoves).pipe(
+          Effect.flatMap((events) =>
+            events.length === 0 ? Effect.void : eventSink.write({ events }),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not record what a captain was told", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
       return {
         _tag: "delivered",
         awaitsReceipt: awaitsReceipt(
@@ -777,7 +789,6 @@ export const layer: Layer.Layer<
           const settled = settledSteerOutcome(yield* steeredItem(input));
           if (settled !== undefined) return settled;
           const context = yield* projections.getProviderControlContext(input.threadId, input);
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
           const notification = context.message?.notification;
           if (
             notification?.source.kind === "delegated_task" &&
@@ -852,128 +863,6 @@ export const layer: Layer.Layer<
             Effect.repeat({ until: isSteerOutcome }),
           );
           return yield* Effect.raceFirst(answered, unanswered);
-=======
-          const ownership = context.message?.delegatedCompletion;
-          if (ownership !== undefined) {
-            const projection = yield* projections.getThreadRecords(input.threadId, ["runs"], {
-              runIds: [ownership.parentRunId],
-            });
-            const cohort = projection.runs.find(
-              (run) => run.id === ownership.parentRunId,
-            )?.delegatedCompletion;
-            if (
-              cohort?.disposition !== "open" ||
-              cohort.delivery?.messageId !== input.messageId ||
-              cohort.delivery.generation !== ownership.generation ||
-              cohort.delivery.taskIds.length === 0
-            )
-              return;
-          }
-          const loaded = yield* load({ ...input, operation: "steer" });
-          if (Option.isNone(loaded.session)) return;
-          const { message: storedMessage, run } = loaded.context;
-          if (storedMessage === undefined || run === undefined) {
-            return yield* new ProviderTurnControlError({
-              threadId: input.threadId,
-              operation: "steer",
-              providerTurnId: input.providerTurnId,
-              cause: "The persisted steering message or target run is missing.",
-            });
-          }
-          const message = withMessageReferences(storedMessage, loaded.session.value, false);
-          const appContext = yield* McpAppModelContext.forProvider(
-            mcpAppModelContext,
-            input.threadId,
-          );
-          const steerText = withMessageSenderNote(
-            message,
-            projectComposerContextForProvider({
-              text: message.text,
-              records: message.context?.records ?? [],
-            }),
-          );
-          const { captain } = yield* projections.getThread(input.threadId);
-          const untoldMoves =
-            captain == null ? [] : yield* readUntoldMoves(projections, input.threadId);
-          const captainText =
-            captain == null
-              ? steerText
-              : withUntoldMoves(
-                  withCaptainNote(steerText, storedMessage, yield* readCaptainInstructions()),
-                  untoldMoves,
-                );
-          yield* loaded.session.value
-            .steerTurn({
-              threadId: input.threadId,
-              runId: run.id,
-              providerThread: loaded.providerThread,
-              providerTurnId: loaded.providerTurn.id,
-              ...(input.modelSelection === undefined
-                ? {}
-                : { modelSelection: input.modelSelection }),
-              ...(appContext.length === 0 ? {} : { appContext }),
-              ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
-              message: {
-                messageId: message.id,
-                text: captainText,
-                attachments: message.attachments,
-                createdBy: message.createdBy,
-                creationSource: message.creationSource,
-                ...(message.delegatedCompletion === undefined
-                  ? {}
-                  : { delegatedCompletion: message.delegatedCompletion }),
-                ...(message.scheduledTaskId === undefined
-                  ? {}
-                  : { scheduledTaskId: message.scheduledTaskId }),
-                ...(message.senderThreadId === undefined
-                  ? {}
-                  : { senderThreadId: message.senderThreadId }),
-              },
-            })
-            .pipe(
-              Effect.catchTags({
-                ProviderAdapterSteerDeclinedError: (cause) =>
-                  Effect.fail(
-                    new ProviderTurnControlError({
-                      threadId: input.threadId,
-                      operation: "steer",
-                      providerTurnId: input.providerTurnId,
-                      steerDeclined: true,
-                      cause,
-                    }),
-                  ),
-              }),
-              Effect.catch((cause) =>
-                Effect.gen(function* () {
-                  if (isProviderTurnControlError(cause)) return yield* cause;
-                  const current = yield* projections.getProviderControlContext(
-                    input.threadId,
-                    input,
-                  );
-                  return yield* new ProviderTurnControlError({
-                    threadId: input.threadId,
-                    operation: "steer",
-                    providerTurnId: input.providerTurnId,
-                    turnCompleted: yield* steerMissedTurn(input.threadId, current),
-                    cause,
-                  });
-                }),
-              ),
-            );
-          if (untoldMoves.length === 0) return;
-          // The message is out. Saying it twice is better than sending the message again.
-          yield* markMovesTold(projections, storedMessage, untoldMoves).pipe(
-            Effect.flatMap((events) =>
-              events.length === 0 ? Effect.void : eventSink.write({ events }),
-            ),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not record what a captain was told", {
-                threadId: input.threadId,
-                cause,
-              }),
-            ),
-          );
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         },
         (effect, input) =>
           effect.pipe(

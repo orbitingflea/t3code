@@ -182,13 +182,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-  const { projectScopes, pickedEnvironmentId, selectedEnvironmentId, setProject } =
-    useNewTaskFlow();
-=======
-  const { selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { pickedEnvironmentId, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const projectScopes = useNewTaskProjectScopes();
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();

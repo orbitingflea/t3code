@@ -261,11 +261,8 @@ export interface FakeThread {
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   readonly messages?: OrchestrationV2ThreadProjection["messages"];
-=======
   /** An item of another thread shows as inherited, as in a fork of that thread. */
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
 }

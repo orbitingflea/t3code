@@ -1112,20 +1112,17 @@ export const make = Effect.gen(function* () {
         }
         return;
       }
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
       const primary: {
         at: number;
         pendingWrites: number;
         waiting: boolean;
         cancelBeforeWrite?: Effect.Effect<void>;
       } = { at: settledAtMs, pendingWrites: 1, waiting: false };
-=======
-      const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
       // The check before the write and the slot limit both decide here, in one step each, so the limit
       // never closes a shell that may run the script, and a late shell never gets it.
       let verdict = "waiting" as "waiting" | "granted" | "stale" | "unreadable" | "expired";
+      const isExpired = () => verdict === "expired";
       // A ready shell can check permission before runForThread returns.
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       settleActions.set(threadId, primary);
       const run = yield* projectScripts
         .runForThread({
@@ -1134,8 +1131,8 @@ export const make = Effect.gen(function* () {
           worktreePath,
           trigger: "settle",
           observeCompletion: {},
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
           canWriteCommand: Effect.gen(function* () {
+            if (isExpired()) return false;
             const actionStillValid = () =>
               settleActions.get(threadId) === primary &&
               primary.pendingWrites > 0 &&
@@ -1174,7 +1171,7 @@ export const make = Effect.gen(function* () {
                     otherActiveThreadInWorktree: false,
                   }
                 : inspectWorktreeSnapshot(threadId, worktreePath, settledAt, readResult.worktree);
-            const verdict = decideTeardown({
+            const decision = decideTeardown({
               claimValid: actionStillValid(),
               readOk: readResult.readOk,
               persisted: readResult.persisted,
@@ -1182,58 +1179,30 @@ export const make = Effect.gen(function* () {
               parentInSameWorktree: current.parentInSameWorktree,
               otherActiveThreadInWorktree: current.otherActiveThreadInWorktree,
             });
-            if (verdict === "authorize") return true;
-            if (verdict === "hold-for-worktree") {
+            if (isExpired()) return false;
+            if (decision === "authorize") {
+              verdict = "granted";
+              return true;
+            }
+            if (!readResult.readOk) {
+              verdict = "unreadable";
+            } else {
+              verdict = "stale";
+            }
+            if (decision === "hold-for-worktree") {
               heldSettleScripts.set(threadId, { worktreePath, settledAt, damageLogged });
               if (worktreeChangeEpoch !== authSnapshotEpoch) {
                 primary.waiting = true;
               }
               return false;
             }
-            if (verdict === "dequeue") {
+            if (decision === "dequeue") {
               primary.pendingWrites = 0;
               if (settleActions.get(threadId) === primary) settleActions.delete(threadId);
               yield* pendingSettleScripts.settle(threadId, settledAt);
             }
             return false;
           }),
-=======
-          // The shell can take long to start: the thread may be reopened, moved or deleted by then,
-          // or another thread may work in the worktree again. A move drops the queued row, also when the
-          // thread moves back. Read it first, so a newer settlement's row meets a newer snapshot.
-          canWriteCommand: Effect.all([
-            pendingSettleScripts.isPersisted(threadId),
-            projections.getShellSnapshot({ worktreePath }),
-          ]).pipe(
-            Effect.map(([persisted, current]) => {
-              if (verdict === "expired") return false;
-              const settled = [...current.threads, ...current.archivedThreads].find(
-                ({ id }) => id === threadId,
-              );
-              const stale =
-                !persisted ||
-                settled?.settledOverride !== "settled" ||
-                toMillis(settled.settledAt) !== settledAtMs ||
-                worktreeUsedByOtherThread(threadId, current);
-              // A newer settlement can already be queued while this shell still holds the slot.
-              const granted =
-                !stale &&
-                settleActions.get(threadId) === primary &&
-                primary.pendingWrites > 0 &&
-                pendingSettleScripts.isQueued(threadId, settledAt);
-              verdict = stale ? "stale" : granted ? "granted" : "waiting";
-              return granted;
-            }),
-            Effect.catchCause((cause) => {
-              // Not "waiting": the limit must leave this script queued for the next start.
-              verdict = "unreadable";
-              return Effect.logWarning("settle script skipped: its thread could not be read", {
-                threadId,
-                cause,
-              }).pipe(Effect.as(false));
-            }),
-          ),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         })
         .pipe(
           Effect.onError(() =>
@@ -1270,7 +1239,6 @@ export const make = Effect.gen(function* () {
       }
       yield* (run.commandWritten ?? Effect.succeed(true)).pipe(
         Effect.flatMap((written): Effect.Effect<void> => {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
           const outcome = decideWriteOutcome({
             written,
             primaryClaimStillActive:
@@ -1286,19 +1254,6 @@ export const make = Effect.gen(function* () {
                 heldSettleScripts.delete(id);
               }
             }
-=======
-          if (!written) {
-            // Release all claims before retrying only the siblings that yielded their turn, and a
-            // stale settlement, which the retry drops or holds.
-            // Retrying every claimed thread would bounce failed writes between siblings.
-            const waiting = covered.filter(({ id, action }) => {
-              if (settleActions.get(id) !== action || action.pendingWrites === 0) return false;
-              action.pendingWrites--;
-              if (action.pendingWrites > 0) return false;
-              settleActions.delete(id);
-              return id === threadId ? verdict === "stale" : action.waiting;
-            });
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             return Effect.forEach(
               covered,
               ({ id, settledAt }) => pendingSettleScripts.settle(id, settledAt),

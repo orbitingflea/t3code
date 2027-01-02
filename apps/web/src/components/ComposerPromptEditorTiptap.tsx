@@ -468,19 +468,13 @@ const ComposerMentionExtension = Node.create({
 function ComposerMentionNodeView({ node }: NodeViewProps) {
   const gt = useGT();
   const actions = use(ComposerContextActionsContext);
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   const mentionPath = (node.attrs.path as string) ?? "";
   const boardMatch = /^\[([^\]]+)\]\((board:\/\/[^)]+)\)$/.exec(mentionPath);
   const path = boardMatch?.[2] ?? mentionPath;
-  const nativeDrag = useNativeFileDrag(boardMatch ? null : actions.environmentId, () =>
-    resolvePathLinkTarget(path, actions.cwd ?? ""),
-=======
-  const path = (node.attrs.path as string) ?? "";
   const nativeDrag = useNativeFileDrag(
-    actions.environmentId,
+    boardMatch ? null : actions.environmentId,
     () => resolveLiteralFilePath(path, actions.cwd ?? ""),
     { mayEndInPosition: true },
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   );
   const chip = (
     <ContextChip

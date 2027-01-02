@@ -210,13 +210,9 @@ export function buildLimitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
   nowMs: number,
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   snooze: boolean,
   allowEarlyRetry: boolean,
-=======
-  snooze = false,
   refilled = false,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 ): OrchestrationV2Command | null {
   const eligible =
     thread.status === "failed" &&
@@ -231,13 +227,22 @@ export function buildLimitRecoveryCommand(
     thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
   );
   const recovery = thread.limitRecovery;
+  const sameRun = recovery?.runId === thread.latestRunId;
+  const sameReset = recovery?.resetAt === thread.usageLimitResetAt;
+  const rawSnoozedUntilMs =
+    thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
+  const bypassWaitOnRefill =
+    refilled &&
+    sameRun &&
+    sameReset &&
+    (recovery?.snooze === true || rawSnoozedUntilMs === null || rawSnoozedUntilMs <= nowMs);
   const decision = decideLimitRecovery({
     eligible,
     failedAtMs,
     resetMs,
-    nowMs,
-    sameRun: recovery?.runId === thread.latestRunId,
-    sameReset: recovery?.resetAt === thread.usageLimitResetAt,
+    nowMs: bypassWaitOnRefill && Number.isFinite(resetMs) ? Math.max(nowMs, resetMs) : nowMs,
+    sameRun,
+    sameReset,
     recoveryAutoResume: recovery?.autoResume === true,
     explicitResumeKnown: recovery?.explicitResume !== undefined,
     recoveryMatchesRefusedSource:
@@ -246,8 +251,7 @@ export function buildLimitRecoveryCommand(
     workflowStep: thread.lineage.workflowStep === true,
     autoResumePref: autoResume,
     snoozePref: snooze,
-    snoozedUntilMs:
-      thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil),
+    snoozedUntilMs: bypassWaitOnRefill ? null : rawSnoozedUntilMs,
     attempt: parseEarlyAttempt(thread.latestRunMessageId),
     allowEarlyRetry,
   });
@@ -284,25 +288,14 @@ export function buildLimitRecoveryCommand(
       },
     };
   }
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 
-  const deliveryIdentity = `${identity}:${recovery?.requestId ?? "legacy"}`;
+  // Its own id on a refill-driven early send, so a refusal leaves the reset send deliverable.
+  const earlyRefillSuffix = refilled && resetMs > nowMs ? ":early" : "";
+  const deliveryIdentity = `${identity}:${recovery?.requestId ?? "legacy"}${earlyRefillSuffix}`;
   const idPrefix =
     decision.dispatchKind === "limit-resume"
       ? LIMIT_RECOVERY_RESUME_ID_PREFIX
       : `${decision.dispatchKind}:`;
-=======
-  if (
-    !recovery.autoResume ||
-    (!refilled && resetMs > nowMs) ||
-    (!(refilled && recovery.snooze) &&
-      thread.snoozedUntil != null &&
-      DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
-  )
-    return null;
-  // Its own id, so a rejected early send leaves the one at the reset deliverable.
-  const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}${resetMs > nowMs ? ":early" : ""}`;
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   return {
     type: "message.dispatch",
     commandId: CommandId.make(`${idPrefix}${deliveryIdentity}`),
@@ -325,6 +318,7 @@ export function limitRecoveryCommand(
   autoResume: boolean,
   nowMs: number,
   snooze = false,
+  refilled = false,
 ): OrchestrationV2Command | null {
-  return buildLimitRecoveryCommand(thread, autoResume, nowMs, snooze, false);
+  return buildLimitRecoveryCommand(thread, autoResume, nowMs, snooze, false, refilled);
 }

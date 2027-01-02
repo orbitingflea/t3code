@@ -11,11 +11,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import { isOrchestrationV2TerminalRunStatus } from "@t3tools/contracts/orchestrationV2";
-=======
-import { isNativeMaintenanceCommand } from "@t3tools/contracts/orchestrationV2";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -51,6 +47,7 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { CLI_CLIENT_NAME } from "../mcp/McpInvocationContext.ts";
+import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";

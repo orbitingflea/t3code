@@ -457,6 +457,7 @@ describe("silent thread send triggers on Web", () => {
     expect(grouping.groupedWithPrevious).toBe(false);
 
     const queuedRuns = getUserQueuedThreadRuns({
+      thread: { captain: null } as never,
       runs: [
         {
           id: run1,

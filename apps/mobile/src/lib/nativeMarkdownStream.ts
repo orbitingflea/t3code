@@ -1,14 +1,9 @@
 import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import { escapeLinkLabelBrackets } from "@t3tools/shared/markdownMath";
-import {
-  mayShareUnfinishedHtmlTag,
-  needsOwnAutolinkParse,
-=======
 import {
   markdownWithInertLinkLabels,
   mayShareUnfinishedHtmlTag,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+  needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
@@ -64,14 +59,7 @@ export function wholeNativeMarkdown(
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-    markdown: markdownWithTextDirection(
-      escapeLinkLabelBrackets(markdownWithTableBreaks(files.markdown)),
-      math,
-    ),
-=======
-    markdown: finished(markdownWithTableBreaks(files.markdown), math),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+    markdown: finished(escapeLinkLabelBrackets(markdownWithTableBreaks(files.markdown)), math),
     fileHrefs: files.fileHrefs,
   };
 }

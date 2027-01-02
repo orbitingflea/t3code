@@ -2397,4 +2397,49 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
         )}`,
     },
   ],
+  [
+    "Take over\nTaking over\nTook over\na thread",
+    {
+      detail: ({ status }: { status: string }) =>
+        status === "completed"
+          ? "Took over a thread"
+          : status === "failed"
+            ? "Failed to take over a thread"
+            : status === "declined"
+              ? "Declined to take over a thread"
+              : status === "stopped"
+                ? "Stopped taking over a thread"
+                : "Taking over a thread",
+    },
+  ],
+  [
+    "Give back\nGiving back\nGave back\na thread",
+    {
+      detail: ({ status }: { status: string }) =>
+        status === "completed"
+          ? "Gave back a thread"
+          : status === "failed"
+            ? "Failed to give back a thread"
+            : status === "declined"
+              ? "Declined to give back a thread"
+              : status === "stopped"
+                ? "Stopped giving back a thread"
+                : "Giving back a thread",
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\nits status",
+    {
+      detail: ({ status }: { status: string }) =>
+        status === "completed"
+          ? "Updated its status"
+          : status === "failed"
+            ? "Failed to update its status"
+            : status === "declined"
+              ? "Declined to update its status"
+              : status === "stopped"
+                ? "Stopped updating its status"
+                : "Updating its status",
+    },
+  ],
 ]);

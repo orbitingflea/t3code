@@ -1,8 +1,5 @@
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-import type { EnvironmentPresentation } from "~/state/environments";
-=======
 import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+import type { EnvironmentPresentation } from "~/state/environments";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";

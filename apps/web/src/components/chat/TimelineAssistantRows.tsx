@@ -184,28 +184,6 @@ export function SentMessageTimelineRow({
   return (
     <div className={cn("min-w-0 px-1 py-0.5", isReply && "group/assistant pb-2.5")}>
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-      {/* Sent messages have no message id; citations name their turn item instead. */}
-      <AssistantCitationSource
-        messageId={MessageId.make(row.id)}
-        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-        itemKey={row.id}
-        request={ctx.citationRequest}
-        listRef={ctx.listRef}
-      >
-        <ChatMarkdown
-          text={row.text}
-          assistantReply
-          previewMarkdownFences
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
-          skills={ctx.skills}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onRunShellCommand={ctx.onRunShellCommand}
-          onImageExpand={ctx.onImageExpand}
-=======
       <div data-thread-find-text="true">
         {/* Sent messages have no message id; citations name their turn item instead. */}
         <AssistantCitationSource
@@ -217,6 +195,7 @@ export function SentMessageTimelineRow({
         >
           <ChatMarkdown
             text={row.text}
+            assistantReply
             previewMarkdownFences
             cwd={ctx.markdownCwd}
             threadRef={ctx.threadRef ?? undefined}
@@ -243,7 +222,6 @@ export function SentMessageTimelineRow({
           }}
           showCopyButton
           copyStreaming={false}
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
         />
       ) : null}
     </div>

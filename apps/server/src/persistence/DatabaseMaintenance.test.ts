@@ -440,7 +440,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           assert.equal(pruned.deletedEventCount, 117);
           assert.equal(pruned.purgedRowCount, 57);
           const afterCleanup = yield* readState;
-          // A kept event also keeps the one it borrows its prompt from.
+          // A kept event also keeps the one it borrows its prompt from, and fork purge adds a deleted tombstone.
           assert.deepEqual(afterCleanup.events, [
             "event-59",
             "event-60",
@@ -448,6 +448,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
             "event-149",
             "event-150",
             "event-180",
+            "purge-deleted:deleted-thread",
           ]);
           // The refused deletes left both events in every other index.
           assert.lengthOf(afterCleanup.problems, 3);
@@ -462,7 +463,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           const repaired = yield* maintenance.compact(dbPath, yield* maintenance.inspect(dbPath));
           assert.equal(repaired.deletedEventCount, 2);
           assert.deepEqual(yield* readState, {
-            events: ["event-120", "event-180"],
+            events: ["event-120", "event-180", "purge-deleted:deleted-thread"],
             problems: ["ok"],
           });
         }),

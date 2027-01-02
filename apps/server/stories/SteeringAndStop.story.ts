@@ -339,7 +339,7 @@ describe("Spec: Steering & Completion Races", () => {
       steer: "the provider never answered",
       outcome: () => [Story.advance("2 seconds")],
     },
-  ])("[#70902] Stop marks a steer $steer as cancelled and says so", ({ outcome }) => {
+  ])("[#70902] Stop holds a steer $steer as queued:held for resend", ({ outcome }) => {
     const t1 = Thread.ref("stop-refused-steer-visible");
     return story(
       Story.runningTurn(t1, "first"),
@@ -349,21 +349,9 @@ describe("Spec: Steering & Completion Races", () => {
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
       ...outcome(t1),
-      Story.runs(t1, ["interrupted"]),
-      Story.projection(t1, (p) => {
-        const steer = p.turnItems.find(
-          (item) => item.type === "user_message" && item.inputIntent === "steer",
-        );
-        const notices = p.turnItems.flatMap((item) =>
-          item.type === "system_notice" && item.title === "Steer delivery not confirmed"
-            ? [item.message]
-            : [],
-        );
-        assert.deepEqual(
-          { steer: steer?.status, notices: notices.length, text: notices[0]?.includes("redirect") },
-          { steer: "cancelled", notices: 1, text: true },
-        );
-      }),
+      Story.runs(t1, ["interrupted", "queued:held"]),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "redirect"),
     );
   });
 

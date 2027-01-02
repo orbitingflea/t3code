@@ -248,13 +248,6 @@ function makeEnvironmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-  const mode = voiceM4aMode(prepared.descriptor?.capabilities);
-  const useM4a =
-    mode === "decode" ||
-    (mode === "passthrough" && (provider !== undefined || serverModel !== undefined));
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   return createEnvironmentTranscriber({
     canSend,
     checkReady: serverModel
@@ -298,7 +291,8 @@ function makeEnvironmentTranscriber(
     // Read per upload: a restarted host may no longer decode M4A.
     get readM4a() {
       const mode = voiceM4aMode(connection().descriptor?.capabilities);
-      return mode === "decode" || (mode === "passthrough" && provider !== undefined)
+      return mode === "decode" ||
+        (mode === "passthrough" && (provider !== undefined || serverModel !== undefined))
         ? async (path: string) => new Uint8Array(await getNativeVoice().readRecording(path))
         : undefined;
     },
@@ -306,25 +300,17 @@ function makeEnvironmentTranscriber(
     upload: async (pcm, signal) =>
       (
         await runSpeech(
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
           serverModel
             ? transcribeServerModelPcm(
-                prepared,
-=======
-          provider
-            ? transcribeCloudPcm(
                 connection(),
-                provider,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
                 pcm,
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
                 serverModel.context,
               )
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             : provider
               ? transcribeCloudPcm(
-                  prepared,
+                  connection(),
                   provider,
                   pcm,
                   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -332,19 +318,11 @@ function makeEnvironmentTranscriber(
                   model,
                 )
               : transcribeEnvironmentPcm(
-                  prepared,
+                  connection(),
                   pcm,
                   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                   canSend,
                 ),
-=======
-            : transcribeEnvironmentPcm(
-                connection(),
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-              ),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
           signal,
           canSend,
         )
@@ -380,8 +358,6 @@ export const voiceRouteAtom = Atom.make((get) => {
   )(grant.destination.environmentId);
   const connection = get(connectionAtom);
   const registry = get.registry;
-  const canSend = () =>
-    registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection;
   const checkReady = (context?: ServerModelDictationContext) => {
     const config = registry.get(
       environmentPresentations.presentationAtom(grant.destination.environmentId),
@@ -400,7 +376,6 @@ export const voiceRouteAtom = Atom.make((get) => {
   return {
     transcriber:
       connection &&
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
       ((draft?: {
         readonly environmentId: EnvironmentId;
         readonly context: ServerModelDictationContext;
@@ -413,23 +388,16 @@ export const voiceRouteAtom = Atom.make((get) => {
             })
           : undefined;
         return makeEnvironmentTranscriber(
-          connection,
-          canSend,
+          () => {
+            const current = registry.get(connectionAtom);
+            if (!current) throw voiceConnectionLost();
+            return current;
+          },
+          () => registry.get(voiceGrantAtom) === grant,
           cloud,
           serverModel ? { context: scoped, checkReady: () => checkReady(scoped) } : undefined,
         );
       }),
-=======
-      makeEnvironmentTranscriber(
-        () => {
-          const current = registry.get(connectionAtom);
-          if (!current) throw voiceConnectionLost();
-          return current;
-        },
-        () => registry.get(voiceGrantAtom) === grant,
-        cloud,
-      ),
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   };
 }).pipe(Atom.withLabel("nitro:voice-route"));
 

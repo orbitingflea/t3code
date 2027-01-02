@@ -460,10 +460,8 @@ function turnFailure(
       }),
     );
   }
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   const payloadTooLarge = antigravityPayloadTooLargeOutcome(text, apiError?.[1]);
   if (payloadTooLarge !== undefined) return payloadTooLarge;
-=======
   if (
     apiError === null
       ? UNAUTHENTICATED_ERROR.test(text)
@@ -479,7 +477,6 @@ function turnFailure(
       }),
     );
   }
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   if (apiError === null) {
     if (sessionStuck) {
       return {

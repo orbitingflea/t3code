@@ -178,12 +178,10 @@ export function useVoiceInputController(input: {
   const recordsRawAudio = !!input.recordingHandler && !retriesKeptDictation(global, input.ownerKey);
   const isAvailable =
     isBusy ||
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-    ((global.isAvailable || disconnectedDestination !== null || startMode.rawAudio) &&
+    ((global.isAvailable ||
+      disconnectedDestination !== null ||
+      (startMode.rawAudio && recordsRawAudio)) &&
       !global.isBusy);
-=======
-    ((global.isAvailable || disconnectedDestination !== null || recordsRawAudio) && !global.isBusy);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   const micVisible =
     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);

@@ -80,8 +80,10 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
+import { CaptainClaims } from "../peer/CaptainClaims.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { PreviewManager } from "../preview/Manager.ts";
 import { PreviewBrowser } from "../preview/PreviewBrowser.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
@@ -833,6 +835,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(LaunchNotices.LaunchNotices)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
+  Layer.mock(AnalyticsService)({}),
+  Layer.mock(CaptainClaims)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-general-role-parity-" }),
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),

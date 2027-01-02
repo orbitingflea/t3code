@@ -437,14 +437,13 @@ async function defaultFlushPendingWrites(): Promise<void> {
 }
 
 async function defaultHasUnsavedDictation(): Promise<boolean> {
-  const [{ voiceInputBlocksSubmission }, { appAtomRegistry }, { voiceInputAtom }] =
-    await Promise.all([
-      import("@t3tools/client-runtime/voice-input"),
-      import("../../state/atom-registry"),
-      import("../voice-input/VoiceInputProvider"),
-    ]);
+  const [{ hasUnsavedVoiceInput }, { appAtomRegistry }, { voiceInputAtom }] = await Promise.all([
+    import("@t3tools/client-runtime/voice-input"),
+    import("../../state/atom-registry"),
+    import("../voice-input/VoiceInputProvider"),
+  ]);
   const state = appAtomRegistry.get(voiceInputAtom).session.controller.currentState;
-  return voiceInputBlocksSubmission(state) || state.hasRetainedRetry === true;
+  return hasUnsavedVoiceInput(state);
 }
 
 async function defaultIsSafeToRestartInBackground(): Promise<boolean> {

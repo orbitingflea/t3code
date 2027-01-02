@@ -11,7 +11,7 @@ import {
   UNUSED_NATIVE_SUBAGENT_TOOLS_LINE,
 } from "./nativeSubagents.ts";
 
-const NATIVE_FIRST = "use your native tool for a child on your provider";
+const NATIVE_FIRST = "your native tool for a child on your provider";
 // Codex truncates a section over this many bytes.
 const SECTION_MAX_BYTES = 4_000;
 

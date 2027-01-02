@@ -1,11 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
-=======
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,

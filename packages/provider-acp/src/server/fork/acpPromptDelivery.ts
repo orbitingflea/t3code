@@ -754,7 +754,11 @@ export function createAcpPromptDeliveryController<
         // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
         const goal =
           args.goalCommand?.type === "set"
-            ? { objective: args.goalCommand.objective, status: "active" as const }
+            ? {
+                objective: args.goalCommand.objective,
+                status: "active" as const,
+                startedAt: DateTime.formatIso(args.startedAt),
+              }
             : previousProviderThread !== undefined
               ? previousProviderThread.goal
               : args.isContinuationTurn || args.isRestartContinuation

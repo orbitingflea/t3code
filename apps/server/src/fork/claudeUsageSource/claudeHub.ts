@@ -122,8 +122,21 @@ const toClaudeRateLimits = <FiveHour, SevenDay, ExtraUsage>(
   extra_usage: usage.extra_usage ?? null,
 });
 
+type ClaudeHubRoutes = {
+  readonly apiCall: string;
+  readonly clearCooldown: string;
+};
+
+type RoutedCliproxyHub = CliproxyHub & { readonly routes?: ClaudeHubRoutes | undefined };
+
+const DEFAULT_CLAUDE_HUB_ROUTES: ClaudeHubRoutes = {
+  apiCall: "v0/management/api-call",
+  clearCooldown: "v0/management/reset-quota",
+};
+
 /** Claude reads and reset claims through a CLIProxyAPI hub's management API. */
 export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
+  H extends RoutedCliproxyHub,
   A extends HubAccount,
   FiveHour,
   SevenDay,
@@ -136,7 +149,10 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
   ) => Effect.Effect<unknown, UsageLimitSourceError>,
   authFiles: (
     hub: CliproxyHub,
-  ) => Effect.Effect<ReadonlyArray<A>, UsageLimitSourceError | Schema.SchemaError>,
+  ) => Effect.Effect<
+    { readonly hub: H; readonly files: ReadonlyArray<A> },
+    UsageLimitSourceError | Schema.SchemaError
+  >,
   decodeUsage: (
     body: string,
   ) => Effect.Effect<ClaudeUsageShape<FiveHour, SevenDay, ExtraUsage>, Schema.SchemaError>,
@@ -144,12 +160,12 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
   const random = yield* SecureRandom.SecureRandom;
 
   const apiCall = Effect.fn("ClaudeHub.apiCall")(function* (
-    hub: CliproxyHub,
+    hub: RoutedCliproxyHub,
     account: HubAccount,
     url: string,
     data?: unknown,
   ) {
-    const raw = yield* management(hub, "api-call", {
+    const raw = yield* management(hub, hub.routes?.apiCall ?? DEFAULT_CLAUDE_HUB_ROUTES.apiCall, {
       auth_index: account.auth_index,
       method: data === undefined ? "GET" : "POST",
       url,
@@ -165,7 +181,7 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
 
   /** Usage in the Claude SDK's get_usage shape, plus reset credits. */
   const usage = Effect.fn("ClaudeHub.usage")(
-    function* (hub: CliproxyHub, account: HubAccount) {
+    function* (hub: RoutedCliproxyHub, account: HubAccount) {
       const response = yield* apiCall(hub, account, CLAUDE_USAGE_URL);
       if (response.status_code < 200 || response.status_code >= 300) {
         return yield* new UsageLimitSourceError({
@@ -193,7 +209,7 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
   );
 
   const claim = Effect.fn("ClaudeHub.claim")(function* (
-    hub: CliproxyHub,
+    hub: RoutedCliproxyHub,
     account: HubAccount,
     grantId: string,
     requestId: string,
@@ -235,8 +251,10 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
     return CLAIM_OUTCOMES[body.result];
   });
 
-  const clearCooldown = (hub: CliproxyHub, account: HubAccount) =>
-    management(hub, "reset-quota", { auth_index: account.auth_index });
+  const clearCooldown = (hub: RoutedCliproxyHub, account: HubAccount) =>
+    management(hub, hub.routes?.clearCooldown ?? DEFAULT_CLAUDE_HUB_ROUTES.clearCooldown, {
+      auth_index: account.auth_index,
+    });
 
   /**
    * The account for a directly signed-in Claude login, taken from the first source that
@@ -252,7 +270,7 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
     if (!email || !organizationId) return undefined;
     for (const readHub of hubs) {
       const hub = yield* readHub;
-      const accounts = yield* authFiles(hub).pipe(
+      const { hub: connectedHub, files: accounts } = yield* authFiles(hub).pipe(
         Effect.mapError((error) =>
           isUsageLimitSourceError(error)
             ? error
@@ -266,14 +284,14 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
           account.email?.toLowerCase() === email.toLowerCase() &&
           account.organization_uuid === organizationId,
       );
-      if (matches.length === 1) return { hub, account: matches[0]! };
+      if (matches.length === 1) return { hub: connectedHub, account: matches[0]! };
     }
     return undefined;
   });
 
   // Claim errors stay typed so the caller's coordinator keeps the request id for retries.
   const claimLogin = Effect.fn("ClaudeHub.claimLogin")(function* (
-    hub: CliproxyHub,
+    hub: RoutedCliproxyHub,
     account: HubAccount,
     grantId: string,
     requestId: string,
@@ -287,7 +305,7 @@ export const makeClaudeHub = Effect.fn("makeClaudeHub")(function* <
 
   /** Redeems a reset on a Claude account the hub lists. */
   const consume = Effect.fn("ClaudeHub.consume")(function* (
-    hub: CliproxyHub,
+    hub: RoutedCliproxyHub,
     account: HubAccount,
     grantId: string,
   ) {

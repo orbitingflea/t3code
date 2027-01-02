@@ -604,22 +604,7 @@ export function SettingsScreen() {
   const m = useMessages();
   const [query, setQuery] = useState("");
   const searchField = useSearchField();
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-  const search = (text: string) => {
-    if (!isHiddenSettingsPhrase(text)) return setQuery(text);
-    setQuery("");
-    searchField.setText("");
-    dismissKeyboard();
-    void savePreferences({ hiddenSettingsUnlocked: true });
-    openPage("Labs")(navigation, splitRole);
-  };
   const overflowTabs = overflowNavigationTabs(preferences);
-=======
-  const overflowTabs = overflowNavigationTabs(
-    preferences.navigationTabOrder,
-    preferences.hiddenNavigationTabs,
-  );
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   const accountLabel = !accountLoaded
     ? m(msg("Checking"))
     : account === null

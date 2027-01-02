@@ -7,27 +7,20 @@ import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import { useHasControlDefaults } from "~/fork/controlDefaults";
 import { useClientSettings } from "~/hooks/useSettings";
-=======
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 import {
   isEnvironmentChoice,
   canChooseDefaultEnvironment,
   isWslSettingsRowVisible,
 } from "./ConnectionsSettings.logic";
-=======
 import { useHiddenSettingsState } from "./useHiddenSettings";
-import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
 import {
   filterAvailableSettingsSearchItems,

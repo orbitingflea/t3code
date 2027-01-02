@@ -340,21 +340,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.ownerKey,
     selectLevel,
   );
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   const ownsState = owns ? snapshot.state : IDLE_VOICE_STATE;
   const retryingDictation =
-    ownsState.phase === "error" &&
-    ownsState.retainsRecording === true &&
-    !snapshot.target?.attachRecording;
+    (ownsState.phase === "error" &&
+      ownsState.retainsRecording === true &&
+      !snapshot.target?.attachRecording) ||
+    retriesKeptDictation(
+      { state: snapshot.state, ownerKey: snapshot.target?.ownerKey ?? null },
+      input.ownerKey,
+    );
   const rawAudio = voiceInputBlocksSubmission(ownsState)
-=======
-  const state = owns ? snapshot.state : IDLE_VOICE_STATE;
-  const retryingDictation = retriesKeptDictation(
-    { state: snapshot.state, ownerKey: snapshot.target?.ownerKey ?? null },
-    input.ownerKey,
-  );
-  const rawAudio = voiceInputBlocksSubmission(state)
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     ? Boolean(snapshot.target?.attachRecording)
     : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
   const state =
@@ -474,13 +469,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     else if (session?.ownerKey === input.ownerKey) session.abandon();
-  }, [input.ownerKey, input.disabled, session]);
-=======
-    else if (session?.ownerKey === input.ownerKey) session.cancel();
   }, [input.ownerKey, ended, session]);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
     if (latestRef.current.input.disabled || state.phase === "preparing") return;
@@ -553,13 +543,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         ? async (wav, addition, signal) => {
             const current = latestRef.current.input;
             if (live()) {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-              if (!current.disabled && current.attachAudio)
-                return current.attachAudio(wav, addition, signal);
-=======
               if ((!current.disabled || current.disconnected) && current.attachAudio)
-                return current.attachAudio(wav, addition);
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+                return current.attachAudio(wav, addition, signal);
             } else if (persistent?.attachStoredAudio && persistent.readStoredText() !== null) {
               return persistent.attachStoredAudio(wav, addition, signal);
             }

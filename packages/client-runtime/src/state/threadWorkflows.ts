@@ -220,9 +220,6 @@ export function getUserQueuedThreadRuns(
 ): ReadonlyArray<Run> {
   if (!projection.runs.some((run) => run.status === "queued")) return [];
 
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-  const shownElsewhereMessageIds = new Set(
-=======
   // Like the captain's conversation, its queue shows only messages the user wrote.
   // Wait for attribution before offering a queued run for editing.
   if (projection.thread.captain != null) {
@@ -237,11 +234,13 @@ export function getUserQueuedThreadRuns(
         .map((message) => message.id),
     );
     return projection.runs.filter(
-      (run) => run.status === "queued" && userMessageIds.has(run.userMessageId),
+      (run) =>
+        run.status === "queued" &&
+        userMessageIds.has(run.userMessageId) &&
+        !isSilentTriggerMessageId(run.userMessageId),
     );
   }
-  const automaticCompletionMessageIds = new Set(
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
+  const shownElsewhereMessageIds = new Set(
     projection.messages
       .filter(
         (message) =>

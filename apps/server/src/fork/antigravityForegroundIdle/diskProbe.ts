@@ -246,6 +246,8 @@ function readTerminalError(db: NodeSqlite.DatabaseSync, after: number, before?: 
     status: typeof row.status === "number" ? row.status : null,
     payload: row.payload instanceof Uint8Array ? row.payload : null,
     reachedModel,
+    lostStreamAt: undefined,
+    repeatedStreamEof: false,
     promptFinished: false,
     blankReply: false,
   };

@@ -118,8 +118,8 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
 
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current?.environmentId === environmentId && current.projectId === projectId) return;
   if (current === null) {
     beginNewChat();
     updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
@@ -152,12 +152,6 @@ export function switchNewChatEnvironmentWithoutProject(input: {
     repositories: null,
     ...(contentEnvironmentIds.length > 0 ? { contentEnvironmentIds } : {}),
   });
-=======
-  const draft = appAtomRegistry.get(newChatDraftAtom);
-  if (draft?.environmentId === environmentId && draft.projectId === projectId) return;
-  if (draft === null) beginNewChat();
-  updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 }
 
 /** Clears a removed project from the draft, unless the draft has since moved to another one. */

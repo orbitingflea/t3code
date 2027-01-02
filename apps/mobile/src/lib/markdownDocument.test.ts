@@ -9,10 +9,7 @@ import {
   markdownWithInlineFileLinks,
 } from "./markdownDocument";
 import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-=======
 
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 

@@ -12,11 +12,7 @@ import {
   collectProviderUsageLimits,
   collectLimitAccounts,
   collectLimitPools,
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-=======
   limitPageWindows,
-  elapsedShare,
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   exhaustedUsageWindow,
   nextPoolRefill,
   resolveNewThreadModelSelection,
@@ -682,8 +678,6 @@ describe("pooled account columns", () => {
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
   });
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-=======
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
     const firstId = unnamed ? "alpha" : "zeta";
@@ -794,7 +788,6 @@ describe("pooled account columns", () => {
     expect(shown([40, 10], [0, 0.2], false, started)).toEqual([4, false]);
     expect(shown([], [0, 0])).toEqual([2, false]);
   });
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 });
 
 describe("/usage-limits", () => {

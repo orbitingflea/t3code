@@ -67,11 +67,7 @@ const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const FORK_COMMAND_DESCRIPTION = msg("Fork from the last response");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
-=======
 const CAPTAIN_COMMAND_DESCRIPTION = msg("Make this thread a captain that runs other threads");
-const WRAPPED_COMMAND_DESCRIPTION = msg("Open your T3 Code Wrapped 2026");
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 

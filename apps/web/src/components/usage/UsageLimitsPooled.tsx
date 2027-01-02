@@ -945,29 +945,23 @@ export function UsageLimitsPooled({
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
         {pools.map((pool) => {
           const poolLinks = externalLinks.filter((link) => link.driver === pool.driver);
-          const defaultSection = <PoolSection pool={pool} now={now} links={poolLinks} />;
+          const defaultSection = (
+            <PoolSection
+              pool={pool}
+              now={now}
+              showOtherModels={showOtherModels}
+              onShowOtherModelsChange={saveShowOtherModels}
+              links={poolLinks}
+            />
+          );
           return (
             <Fragment key={pool.driver}>
               {renderPool ? renderPool(pool, poolLinks, defaultSection) : defaultSection}
             </Fragment>
           );
         })}
-=======
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection
-              pool={pool}
-              now={now}
-              showOtherModels={showOtherModels}
-              onShowOtherModelsChange={saveShowOtherModels}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
-            />
-          </Fragment>
-        ))}
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>

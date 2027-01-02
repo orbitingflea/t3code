@@ -130,6 +130,7 @@ function makeTestLayer(options?: {
           ThreadLaunchService.ThreadLaunchService,
           ThreadLaunchService.ThreadLaunchService.of({
             launch: options.launch,
+            admitChild: () => Effect.die("unused"),
             checkWorktreeBase: () => Effect.die("unused"),
             childWorktreeRepositories: () => Effect.die("unused"),
             isNonGitProject: () => Effect.die("unused"),

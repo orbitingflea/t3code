@@ -1198,7 +1198,6 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
-<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     case "voice-speak": {
       const count = selected.length;
       label = done
@@ -1212,12 +1211,11 @@ export function summarizeT3ToolCalls(
     }
     case "dashboard":
       label = forkToolSummaryLabel(selected.length, done);
-=======
+      break;
     case "status-update":
       label = done
         ? resolve(msg("Updated its status"))
         : resolve(msg("Tried to update its status"));
->>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       break;
     // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
     case "feedback": {
