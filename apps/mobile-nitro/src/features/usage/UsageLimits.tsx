@@ -753,13 +753,15 @@ export function useUsageLimitBlocks(props: {
               {emptyText}
             </Text>
             {retryIds ? (
-              <Button
-                label={m(msg("Retry"))}
-                compact
-                onPress={() => {
-                  for (const environmentId of retryIds) reconnectEnvironment(environmentId);
-                }}
-              />
+              <View>
+                <Button
+                  label={m(msg("Retry"))}
+                  compact
+                  onPress={() => {
+                    for (const environmentId of retryIds) reconnectEnvironment(environmentId);
+                  }}
+                />
+              </View>
             ) : null}
           </View>
         ),
