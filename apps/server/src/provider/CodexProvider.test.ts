@@ -23,6 +23,7 @@ import {
   codexSupportedRuntimeModes,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
+  withCodexAppServerClient,
 } from "./CodexProvider.ts";
 
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
@@ -32,6 +33,7 @@ function makeFakeCodexAppServers(sound = false) {
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
     readonly requests: Array<unknown>;
+    readonly extraRoots: Array<unknown>;
     closed: boolean;
   }> = [];
   // `busy` stands in for `pgrep -g`: whether Codex's process group still runs its startup work.
@@ -72,6 +74,7 @@ function makeFakeCodexAppServers(sound = false) {
         codexHome: command._tag === "StandardCommand" ? command.options.env?.CODEX_HOME : undefined,
         crash,
         requests: [] as Array<unknown>,
+        extraRoots: [] as Array<unknown>,
         closed: false,
       };
       helpers.push(helper);
@@ -105,6 +108,10 @@ function makeFakeCodexAppServers(sound = false) {
                   platformOs: "linux",
                   userAgent: "codex/0.0.0",
                 });
+              }
+              if (frame.method === "skills/extraRoots/set") {
+                helper.extraRoots.push(frame.params);
+                return respond(frame.id, {});
               }
               if (frame.method === "account/read") {
                 return startupWork.holdAccount
@@ -462,3 +469,33 @@ it("offers only the modes whose sandbox Codex's managed requirements allow", () 
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
 });
+
+it.effect(
+  "withCodexAppServerClient registers T3CODE_CODEX_SKILL_ROOT from host environment when given an env overlay",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fake = makeFakeCodexAppServers();
+        yield* withCodexAppServerClient({
+          cwd: "/tmp",
+          binaryPath: "codex",
+          environment: { AGENTKIT_AUTOMATED: "1" },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+        assert.deepStrictEqual(fake.helpers[0]?.extraRoots, [
+          { extraRoots: ["/tmp/codex-eval-skills"] },
+        ]);
+
+        yield* withCodexAppServerClient({
+          cwd: "/tmp",
+          binaryPath: "codex",
+          environment: { AGENTKIT_AUTOMATED: "1", T3CODE_CODEX_SKILL_ROOT: "" },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+        assert.deepStrictEqual(fake.helpers[1]?.extraRoots, []);
+      }),
+    ).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.provideService(HostProcess.Environment, {
+        T3CODE_CODEX_SKILL_ROOT: "/tmp/codex-eval-skills",
+      }),
+    ),
+);
