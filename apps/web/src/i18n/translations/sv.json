@@ -10455,8 +10455,6 @@
   "32714b603fb8d007": ["Körs: ", { "i": 1, "v": "v" }, " från", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }],
   "8fb3727695864f33": ["Körning: inaktiverad från", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }],
   "38b45c3faaa2f21d": ["Låst av ", ["source"]],
-  "7f88501bdc37dd74": "Äldre version",
-  "91918dfbe73ab070": "Pausad tills inloggningsskalet svarar",
   "97f824a265ee1e18": "Telemetri är avstängt på den här datorn.",
   "688280f8a1e75025": "Stäng av",
   "97585565390197f6": "Kasta",

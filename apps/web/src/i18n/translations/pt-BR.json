@@ -10669,8 +10669,6 @@
   "32714b603fb8d007": ["Em execução: ", { "i": 1, "v": "v" }, " de", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }],
   "8fb3727695864f33": ["Em execução: desativado por", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }],
   "38b45c3faaa2f21d": ["Bloqueada por ", ["source"]],
-  "7f88501bdc37dd74": "Versão antiga",
-  "91918dfbe73ab070": "Pausada até o shell de login responder",
   "97f824a265ee1e18": "A telemetria está desativada neste computador.",
   "688280f8a1e75025": "Desativar",
   "97585565390197f6": "Descartar",

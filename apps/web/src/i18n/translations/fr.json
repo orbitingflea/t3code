@@ -10764,8 +10764,6 @@
   "32714b603fb8d007": ["En cours : ", { "i": 1, "v": "v" }, " depuis", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }],
   "8fb3727695864f33": ["Exécution : désactivée depuis", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }],
   "38b45c3faaa2f21d": ["Verrouillée par ", ["source"]],
-  "7f88501bdc37dd74": "Ancienne version",
-  "91918dfbe73ab070": "En pause jusqu’à la réponse de son shell de connexion",
   "97f824a265ee1e18": "La télémétrie est désactivée sur cet ordinateur.",
   "688280f8a1e75025": "Désactiver",
   "97585565390197f6": "Abandonner",

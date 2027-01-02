@@ -9,6 +9,7 @@ import {
   setClientTelemetryTier,
   setServerRelayTelemetry,
 } from "~/cloud/publicConfig";
+import { environmentCatalog } from "~/connection/catalog";
 import {
   getClientSettings,
   getClientSettingsHydratedSnapshot,
@@ -50,6 +51,7 @@ type PrimaryTelemetryLock = TelemetryHost & { readonly status: ServerTelemetrySt
 
 const hostsAtom = telemetryHostsAtom({
   presentationsAtom: environmentPresentations.presentationsAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
   sessionStateAtom: environmentSession.sessionStateAtom,
 });
 

@@ -10707,8 +10707,6 @@
   "32714b603fb8d007": ["En ejecución: ", { "i": 1, "v": "v" }, " desde", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }],
   "8fb3727695864f33": ["En ejecución: desactivado desde", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }],
   "38b45c3faaa2f21d": ["Bloqueada por ", ["source"]],
-  "7f88501bdc37dd74": "Versión anterior",
-  "91918dfbe73ab070": "En pausa hasta que responda su shell de inicio de sesión",
   "97f824a265ee1e18": "La telemetría está desactivada en este equipo.",
   "688280f8a1e75025": "Desactivar",
   "97585565390197f6": "Descartar",

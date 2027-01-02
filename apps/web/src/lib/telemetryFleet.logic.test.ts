@@ -22,6 +22,7 @@ const host = (
   tier: TelemetryTier,
   options: {
     readonly state?: TelemetryHostState;
+    readonly generation?: number;
     readonly updatedAt?: string;
     readonly status?: Partial<ServerTelemetryStatus>;
   } = {},
@@ -29,6 +30,7 @@ const host = (
   environmentId: EnvironmentId.make(name),
   label: name,
   state: options.state ?? "editable",
+  generation: options.generation ?? 1,
   choice: { tier, updatedAt: options.updatedAt },
   status: { effectiveTier: tier, configuredTier: tier, ...options.status },
 });
@@ -165,6 +167,11 @@ describe("createTelemetryOptOutSync", () => {
     setHosts([studio, locked]);
     await settle();
     expect(writes).toHaveLength(2);
+
+    // A socket replacement bumps generation without going offline; retry on the new generation.
+    setHosts([{ ...studio, generation: 2 }, locked]);
+    await settle();
+    expect(writes).toHaveLength(3);
     stop();
   });
 

@@ -1,8 +1,12 @@
-import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
-import { AuthSettingsWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type EnvironmentPresentation,
+} from "@t3tools/client-runtime/connection";
+import { AuthSettingsWriteScope, AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -14,6 +18,7 @@ import {
   setServerRelayTelemetry,
 } from "../cloud/publicConfig";
 import { filterAvailableSettingsSearchItems } from "../components/settings/settingsSearch";
+import { environmentCatalog } from "../connection/catalog";
 import {
   __resetClientSettingsPersistenceForTests,
   __setClientSettingsForTests,
@@ -22,6 +27,8 @@ import { startTelemetry } from "../lib/telemetryFleet";
 import { environmentPresentations } from "../state/presentation";
 import { serverEnvironment } from "../state/server";
 import { environmentSession } from "../state/session";
+
+const decodeAuthSessionState = Schema.decodeUnknownSync(AuthSessionState);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -121,13 +128,29 @@ describe("fork hidden clutter settings", () => {
           ]),
         ],
         [
-          environmentSession.sessionStateAtom(remoteId),
+          environmentCatalog.stateAtom(remoteId),
           AsyncResult.success({
-            authenticated: true,
-            auth: { policy: "loopback-browser" },
-            scopes: [AuthSettingsWriteScope],
-            permissions: [AuthSettingsWriteScope],
-          } as unknown as AuthSessionState),
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            phase: "connected",
+            generation: 1,
+          }),
+        ],
+        [
+          environmentSession.sessionStateAtom(remoteId),
+          AsyncResult.success(
+            decodeAuthSessionState({
+              authenticated: true,
+              auth: {
+                policy: "loopback-browser",
+                bootstrapMethods: ["one-time-token"],
+                sessionMethods: ["bearer-access-token"],
+                sessionCookieName: "t3_session",
+              },
+              scopes: [AuthSettingsWriteScope],
+              permissions: [AuthSettingsWriteScope],
+            }),
+          ),
         ],
       ],
     });

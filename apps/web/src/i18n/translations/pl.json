@@ -11413,8 +11413,6 @@
   "32714b603fb8d007": ["Działa: ", { "i": 1, "v": "v" }, " z", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }],
   "8fb3727695864f33": ["Działa: wyłączone z", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }],
   "38b45c3faaa2f21d": ["Zablokowana przez ", ["source"]],
-  "7f88501bdc37dd74": "Starsza wersja",
-  "91918dfbe73ab070": "Wstrzymana do odpowiedzi powłoki logowania",
   "97f824a265ee1e18": "Telemetria jest wyłączona na tym komputerze.",
   "688280f8a1e75025": "Wyłącz",
   "97585565390197f6": "Odrzuć",

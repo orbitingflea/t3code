@@ -18,7 +18,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
+import type {
+  EnvironmentPresentation,
+  SupervisorConnectionState,
+} from "@t3tools/client-runtime/connection";
 import { type AtomCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 
 /** A telemetry choice and when the user made it. A default nobody chose has no time. */
@@ -41,6 +44,7 @@ export interface TelemetryHost {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly state: TelemetryHostState;
+  readonly generation?: number | undefined;
   /**
    * The host's saved choice. Its tier and time come from one settings value, so a push that
    * carries only one of them can never pair a new time with an old tier.
@@ -54,20 +58,22 @@ function describeTelemetryHost(input: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly connected: boolean;
+  readonly generation?: number | undefined;
   readonly writable: boolean;
   readonly serverConfig: Pick<ServerConfig, "environment" | "observability" | "settings"> | null;
 }): TelemetryHost {
-  const { environmentId, label, serverConfig } = input;
+  const { environmentId, label, generation, serverConfig } = input;
   if (!input.connected || serverConfig === null) return { environmentId, label, state: "offline" };
   const status = serverConfig.observability.telemetry;
   if (status === undefined || serverConfig.environment.capabilities.telemetryTiers !== true) {
-    return { environmentId, label, state: "unsupported" };
+    return { environmentId, label, state: "unsupported", generation };
   }
   const { telemetryTier, telemetryTierUpdatedAt } = serverConfig.settings;
   return {
     environmentId,
     label,
     state: status.lockedBy !== undefined ? "locked" : input.writable ? "editable" : "read_only",
+    generation,
     choice: { tier: telemetryTier, updatedAt: telemetryTierUpdatedAt },
     status,
   };
@@ -76,17 +82,25 @@ function describeTelemetryHost(input: {
 /** The hosts of a client, from its connections and what each session may change. */
 export const telemetryHostsAtom = (input: {
   readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
+  readonly connectionStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>;
   readonly sessionStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
 }) =>
   Atom.make((get): ReadonlyArray<TelemetryHost> =>
     [...get(input.presentationsAtom)].map(([environmentId, presentation]) => {
+      const connection = AsyncResult.getOrElse(
+        get(input.connectionStateAtom(environmentId)),
+        () => null,
+      );
       const session = AsyncResult.getOrElse(get(input.sessionStateAtom(environmentId)), () => null);
       return describeTelemetryHost({
         environmentId,
         label: presentation.entry.target.label,
         connected: presentation.connection.phase === "connected",
+        generation: connection?.generation,
         writable: session !== null && sessionGrantsScope(session, AuthSettingsWriteScope),
         serverConfig: presentation.serverConfig,
       });
@@ -170,23 +184,38 @@ export interface TelemetryOptOutSyncPlatform {
  */
 export function createTelemetryOptOutSync(platform: TelemetryOptOutSyncPlatform) {
   const { registry, hostsAtom } = platform;
-  const attempts = new Map<EnvironmentId, Set<string>>();
+  const attempts = new Map<
+    EnvironmentId,
+    { readonly generation: number | undefined; readonly keys: Set<string> }
+  >();
 
   const sync = () => {
     const hosts = registry.get(hostsAtom);
-    const connected = new Set(
-      hosts.filter((host) => host.state !== "offline").map((host) => host.environmentId),
-    );
-    for (const environmentId of attempts.keys()) {
-      if (!connected.has(environmentId)) attempts.delete(environmentId);
+    const connectedByHost = new Map<EnvironmentId, number | undefined>();
+    for (const host of hosts) {
+      if (host.state !== "offline") {
+        connectedByHost.set(host.environmentId, host.generation);
+      }
+    }
+    for (const [environmentId, record] of attempts) {
+      if (
+        !connectedByHost.has(environmentId) ||
+        connectedByHost.get(environmentId) !== record.generation
+      ) {
+        attempts.delete(environmentId);
+      }
     }
     const local = platform.readLocal();
     if (local === null) return;
     for (const { host, choice } of planTelemetrySync(local, hosts)) {
       const key = `${choice.tier}:${choice.updatedAt}`;
-      const tried = attempts.get(host.environmentId) ?? new Set<string>();
-      if (tried.has(key)) continue;
-      attempts.set(host.environmentId, tried.add(key));
+      const record = attempts.get(host.environmentId) ?? {
+        generation: host.generation,
+        keys: new Set<string>(),
+      };
+      if (record.keys.has(key)) continue;
+      record.keys.add(key);
+      attempts.set(host.environmentId, record);
       void platform.writeHost(host.environmentId, { ...choice, source: "fleet_sync" });
     }
   };

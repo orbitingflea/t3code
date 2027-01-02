@@ -10183,8 +10183,6 @@
   "32714b603fb8d007": ["Running: ", { "i": 1, "v": "v" }, " from", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }],
   "8fb3727695864f33": ["Running: Disabled from", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }],
   "38b45c3faaa2f21d": ["Locked by ", ["source"]],
-  "7f88501bdc37dd74": "Older version",
-  "91918dfbe73ab070": "Paused until its login shell answers",
   "97f824a265ee1e18": "Telemetry is off on this computer.",
   "688280f8a1e75025": "Turn off",
   "97585565390197f6": "Discard",
