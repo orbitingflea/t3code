@@ -59,6 +59,7 @@ import {
   ThreadVoiceTranscriptRetryCommand,
   VoiceMessageTranscripts,
 } from "./fork/voiceTranscription.ts";
+import { LogicalSpeakingPolicy } from "./fork/logicalSession.ts";
 import { HiddenThreadCreateFields } from "./fork/sidebarHidden.ts";
 import {
   OrchestrationV2SecretDeliveryFields,
@@ -2497,6 +2498,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...OrchestrationV2Notification.fields,
       detailTruncated: Schema.optional(Schema.Boolean),
       steerDropped: Schema.optional(Schema.Literal(true)),
+      /** How the agent must address the user from here on, when it may not do so directly. */
+      speakingPolicy: Schema.optional(LogicalSpeakingPolicy),
     }),
     Schema.Struct({
       ...base,

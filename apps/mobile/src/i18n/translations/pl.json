@@ -3378,6 +3378,10 @@
   "d3a26798256de86d": [["count", "plural", { "few": ["Próbowano wyrenderować ", ["count"], " strony HTML"], "many": ["Próbowano wyrenderować ", ["count"], " stron HTML"], "one": ["Próbowano wyrenderować ", ["count"], " stronę HTML"], "other": ["Próbowano wyrenderować ", ["count"], " stron HTML"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "few": ["Wysłano ", ["count"], " wiadomości"], "many": ["Wysłano ", ["count"], " wiadomości"], "one": ["Wysłano ", ["count"], " wiadomość"], "other": ["Wysłano ", ["count"], " wiadomości"] }]],
   "d614e1263207ab30": [["count", "plural", { "few": ["Próbowano wysłać ", ["count"], " wiadomości"], "many": ["Próbowano wysłać ", ["count"], " wiadomości"], "one": ["Próbowano wysłać ", ["count"], " wiadomość"], "other": ["Próbowano wysłać ", ["count"], " wiadomości"] }]],
+  "69aa73f1124952ec": [
+    ["count", "plural", { "one": "Współpraca z pozostałymi agentami czatu", "few": ["Współpraca z pozostałymi agentami czatu: ", ["count"], " razy"], "many": ["Współpraca z pozostałymi agentami czatu: ", ["count"], " razy"], "other": ["Współpraca z pozostałymi agentami czatu: ", ["count"], " raza"] }]
+  ],
+  "cb2a1a2a48d42664": [["count", "plural", { "one": "Próba współpracy z pozostałymi agentami czatu", "few": [["count"], " próby współpracy z pozostałymi agentami czatu"], "many": [["count"], " prób współpracy z pozostałymi agentami czatu"], "other": [["count"], " próby współpracy z pozostałymi agentami czatu"] }]],
   "8c1d2bab52241228": [["count", "plural", { "few": ["Wypisano wątki ", ["count"], " razy"], "many": ["Wypisano wątki ", ["count"], " razy"], "one": ["Wypisano wątki ", ["count"], " raz"], "other": ["Wypisano wątki ", ["count"], " razy"] }]],
   "5939640a1b139c05": [["count", "plural", { "few": ["Próbowano wypisać wątki ", ["count"], " razy"], "many": ["Próbowano wypisać wątki ", ["count"], " razy"], "one": ["Próbowano wypisać wątki ", ["count"], " raz"], "other": ["Próbowano wypisać wątki ", ["count"], " razy"] }]],
   "231ec63090e5651e": [["count", "plural", { "few": ["Sprawdzono status zadania ", ["count"], " razy"], "many": ["Sprawdzono status zadania ", ["count"], " razy"], "one": ["Sprawdzono status zadania ", ["count"], " raz"], "other": ["Sprawdzono status zadania ", ["count"], " razy"] }]],
@@ -5826,6 +5830,10 @@
   "80aef62df7099103": "Wyświetl podgląd strony HTML",
   "adc1435d48c7bf60": "Wyrenderuj stronę HTML",
   "badd5d18a9ce67c5": "Wyślij wiadomość",
+  "79fc40a891a040f0": "Dodaj agenta do czatu",
+  "a2c46167cb01b10f": "Usuń agenta z czatu",
+  "8216609f0f47ad35": "Opublikuj wpis dla pozostałych agentów",
+  "ae6972c7bee22a13": "Odczytaj tablicę agentów",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "ad2f325760285323": ["Kolor dla \"", ["role"], "\" musi być dosłownym kolorem CSS, np. oklch(0.62 0.2 280)."],
   "d5dfb268e502f3b3": "Kolory motywu muszą być obiektami.",
@@ -9448,6 +9456,25 @@
       "select",
       { "completed": "Udostępniono notatki głosowe", "declined": "Odrzucono udostępnienie notatek głosowych", "failed": "Nie udało się udostępnić notatek głosowych", "inProgress": "Udostępnianie notatek głosowych", "other": "Udostępnianie notatek głosowych", "stopped": "Zatrzymano udostępnianie notatek głosowych" }
     ]
+  ],
+  "a25ab735bbe8aa9f": [["status", "select", { "completed": "Dodano agenta do czatu", "declined": "Odrzucono dodanie agenta do czatu", "failed": "Nie udało się dodać agenta do czatu", "inProgress": "Dodawanie agenta do czatu", "other": "Dodawanie agenta do czatu", "stopped": "Zatrzymano dodawanie agenta do czatu" }]],
+  "eca9fd04a5ab11f3": [["status", "select", { "completed": "Usunięto agenta z czatu", "declined": "Odrzucono usunięcie agenta z czatu", "failed": "Nie udało się usunąć agenta z czatu", "inProgress": "Usuwanie agenta z czatu", "other": "Usuwanie agenta z czatu", "stopped": "Zatrzymano usuwanie agenta z czatu" }]],
+  "616f4a969d098e5e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Opublikowano wpis dla pozostałych agentów",
+        "declined": "Odrzucono publikację wpisu dla pozostałych agentów",
+        "failed": "Nie udało się opublikować wpisu dla pozostałych agentów",
+        "inProgress": "Publikowanie wpisu dla pozostałych agentów",
+        "other": "Publikowanie wpisu dla pozostałych agentów",
+        "stopped": "Zatrzymano publikowanie wpisu dla pozostałych agentów"
+      }
+    ]
+  ],
+  "5daecefaad1c2925": [
+    ["status", "select", { "completed": "Odczytano tablicę agentów", "declined": "Odrzucono odczyt tablicy agentów", "failed": "Nie udało się odczytać tablicy agentów", "inProgress": "Odczytywanie tablicy agentów", "other": "Odczytywanie tablicy agentów", "stopped": "Zatrzymano odczytywanie tablicy agentów" }]
   ],
   "b56819de748cab4f": [["status", "select", { "completed": "Odczytano pulpit", "declined": "Odrzucono odczytanie pulpitu", "failed": "Nie udało się odczytać pulpitu", "inProgress": "Odczytywanie pulpitu", "other": "Odczytywanie pulpitu", "stopped": "Zatrzymano odczytywanie pulpitu" }]],
   "061e95b96fbb3548": [["status", "select", { "completed": "Zaktualizowano pulpit", "declined": "Odrzucono aktualizowanie pulpitu", "failed": "Nie udało się zaktualizować pulpitu", "inProgress": "Aktualizowanie pulpitu", "other": "Aktualizowanie pulpitu", "stopped": "Zatrzymano aktualizowanie pulpitu" }]]

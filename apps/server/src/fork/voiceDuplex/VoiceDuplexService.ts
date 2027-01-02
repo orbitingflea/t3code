@@ -10,6 +10,7 @@ import {
   FAST_VOICE_RUNNER_ID,
   type LogicalRunnerId,
   type LogicalRunnerRole,
+  type LogicalSessionRunner,
   PRIMARY_RUNNER_ID,
 } from "@t3tools/contracts/fork/logicalSession";
 import { SpokenCallError } from "@t3tools/contracts/fork/spokenCall";
@@ -29,6 +30,7 @@ import {
   type OrchestrationV2CreationSource,
 } from "@t3tools/contracts/orchestrationV2";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
+import { formatMissedConversation } from "@t3tools/shared/fork/logicalTurnPrompt";
 import { splitSpokenCallSentences } from "@t3tools/shared/fork/spokenCallSentences";
 import {
   formatVoiceDuplexUpdates,
@@ -51,7 +53,8 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { makeLogicalSessionStore } from "../logicalSession/LogicalSessionStore.ts";
+import { type LogicalRunners, makeLogicalRunners } from "../logicalSession/logicalRunners.ts";
+import { makeLogicalSessionStore, seenKey } from "../logicalSession/LogicalSessionStore.ts";
 import { startLogicalSessionLifecycle } from "../logicalSession/logicalSessionLifecycle.ts";
 import { makeLogicalSessionSpeakingPolicyHandler } from "../logicalSession/logicalSessionSpeakingPolicy.ts";
 import * as SpokenCallService from "../spokenCall/SpokenCallService.ts";
@@ -111,8 +114,16 @@ export class VoiceDuplexService extends Context.Service<
       readonly callerThreadId: ThreadId;
       readonly text: string;
     }) => Effect.Effect<void, SpokenCallError>;
+    /** Shows text in the chat the caller works in, and says what became of it. */
+    readonly sendToUser: (input: {
+      readonly callerThreadId: ThreadId;
+      readonly text: string;
+    }) => Effect.Effect<string, SpokenCallError>;
+    readonly runners: LogicalRunners["tools"];
   }
 >()("t3/fork/voiceDuplex/VoiceDuplexService") {}
+
+const SHOWN_MESSAGE = "Shown to the user. Don't repeat it.";
 
 const unavailable = (cause: unknown) =>
   new SpokenCallError({
@@ -409,12 +420,13 @@ const make = Effect.gen(function* () {
   /** Gives the fast agent text that the user's speech kept from being said. */
   const handToFast = Effect.fn("VoiceDuplexService.handToFast")(function* (
     threadId: ThreadId,
+    authorRunnerId: LogicalRunnerId,
     text: string,
     voice: LiveVoiceContextPayload | null,
   ) {
     const draft = yield* store.addHandoff({
       threadId,
-      authorRunnerId: PRIMARY_RUNNER_ID,
+      authorRunnerId,
       targetRunnerId: FAST_VOICE_RUNNER_ID,
       kind: "draft",
       text,
@@ -442,6 +454,56 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** What a runner must read before it may speak, already marked as read because the refusal shows it. */
+  const takeUnread = Effect.fn("VoiceDuplexService.takeUnread")(function* (input: {
+    readonly runner: LogicalSessionRunner;
+    readonly afterMessageId: MessageId | undefined;
+    readonly sends: boolean;
+  }) {
+    const { runner, afterMessageId, sends } = input;
+    const { threadId, runnerId } = runner;
+    const pending = (runner.role === "fast" ? [] : yield* store.pendingInput(runner)).filter(
+      // A voice conversation decides by itself whether the user's own words hold speech back.
+      ({ created_by }) => sends || created_by !== "user",
+    );
+    const keys = pending.map(({ message_id }) => seenKey.input(message_id));
+    const blocks: Array<string | null> = pending.map(({ missed }) => missed);
+    if (runner.role === "worker") {
+      const unread = yield* store.unreadConversation({
+        runner,
+        exceptMessageId: null,
+        startsOut: false,
+      });
+      keys.push(...unread.keys);
+      blocks.push(formatMissedConversation(unread.lines));
+    } else if (sends) {
+      const { updates } = yield* store.undelivered(threadId, runnerId);
+      const unread = updatesThatFit(updates);
+      keys.push(...unread.map(({ seq }) => seenKey.update(seq)));
+      blocks.push(formatVoiceDuplexUpdates(unread.map(({ update }) => update)));
+    } else if (afterMessageId !== undefined) {
+      const unread = yield* store.unreadSpeech(threadId, runnerId, afterMessageId);
+      yield* store.acknowledgeSpeech(threadId, runnerId, unread);
+      blocks.push(formatVoiceDuplexUpdates(unread.map(({ update }) => update)));
+    }
+    blocks.push(
+      formatMissedConversation(
+        pending.flatMap(({ text, created_by, is_post }) =>
+          created_by === "user"
+            ? [
+                `User message: ${text === "" ? "(voice or files; they reach you in this turn)" : text}`,
+              ]
+            : is_post === 1
+              ? [text]
+              : [],
+        ),
+        "Messages to you that this turn had not taken yet.",
+      ),
+    );
+    yield* store.markSeen({ threadId, runnerId, keys, viaMessageId: null });
+    return blocks.filter((block) => block !== null);
+  });
+
   const deliver = Effect.fn("VoiceDuplexService.deliver")(function* (input: {
     readonly threadId: ThreadId;
     readonly runnerId: LogicalRunnerId;
@@ -453,6 +515,8 @@ const make = Effect.gen(function* () {
     readonly afterMessageId: MessageId;
     readonly voice: LiveVoiceContextPayload | null;
     readonly cancelled: Deferred.Deferred<void>;
+    /** Set for text that is shown where the conversation stands rather than said in reply. */
+    readonly sends?: { readonly below: MessageId | undefined } | undefined;
   }) {
     const {
       threadId,
@@ -464,6 +528,7 @@ const make = Effect.gen(function* () {
       afterMessageId,
       voice,
       cancelled,
+      sends,
     } = input;
     const text = input.text.trim();
     if (yield* Deferred.isDone(cancelled)) return yield* Effect.interrupt;
@@ -473,11 +538,10 @@ const make = Effect.gen(function* () {
       const currentGeneration = yield* store
         .ensureGeneration(threadId)
         .pipe(Effect.mapError(unavailable));
-      const runner = yield* store.getRunner(threadId, runnerId).pipe(Effect.mapError(unavailable));
+      const known = yield* store.getRunner(threadId, runnerId).pipe(Effect.mapError(unavailable));
       if (
         currentGeneration !== expectedGeneration ||
-        (runner !== undefined &&
-          (runner.status !== "active" || runner.generation < currentGeneration))
+        (known !== undefined && (known.status !== "active" || known.generation < currentGeneration))
       ) {
         return yield* new SpokenCallError({
           code: "stale_generation",
@@ -485,19 +549,22 @@ const make = Effect.gen(function* () {
             "Speech blocked: this session was stopped or rolled back. Nothing reached the user.",
         });
       }
-      if (runner === undefined) {
-        yield* store
+      const runner =
+        known ??
+        (yield* store
           .activateRunner({ threadId, runnerId, role, physicalThreadId })
-          .pipe(Effect.mapError(unavailable));
-      }
+          .pipe(Effect.mapError(unavailable)));
 
       const gateOnUserSpeech =
-        voice === null || voice.surface === "typed" || isSpokenVoiceCall(voice);
+        sends === undefined
+          ? voice === null || voice.surface === "typed" || isSpokenVoiceCall(voice)
+          : voice !== null;
+      const handsOver = role !== "fast" && voice?.duplex !== undefined;
 
       const blockedByUser = (error: SpokenCallError) =>
-        role !== "primary"
+        !handsOver
           ? Effect.fail(error)
-          : handToFast(threadId, text, voice).pipe(
+          : handToFast(threadId, runnerId, text, voice).pipe(
               Effect.mapError(unavailable),
               Effect.andThen(
                 new SpokenCallError({
@@ -521,18 +588,17 @@ const make = Effect.gen(function* () {
         }
       }
 
-      const unread = yield* store
-        .unreadSpeech(threadId, runnerId, afterMessageId)
-        .pipe(Effect.mapError(unavailable));
+      const unread = yield* takeUnread({
+        runner,
+        afterMessageId,
+        sends: sends !== undefined,
+      }).pipe(Effect.mapError(unavailable));
       if (unread.length > 0) {
-        yield* store
-          .acknowledgeSpeech(threadId, runnerId, unread)
-          .pipe(Effect.mapError(unavailable));
         return yield* new SpokenCallError({
           code: "unread_agent_speech",
           message: [
             "Speech blocked: something was said that you had not read. Nothing reached the user.",
-            formatVoiceDuplexUpdates(unread.map(({ update }) => update)),
+            ...unread,
             "Reply again only if you still have something to add.",
           ].join("\n"),
         });
@@ -550,16 +616,18 @@ const make = Effect.gen(function* () {
         });
       }
 
+      const isSpoken = voice?.replyMode === "spoken";
       const item =
         role !== "primary"
           ? yield* speechItem({
               threadId,
-              answers: afterMessageId,
+              answers: sends?.below ?? afterMessageId,
               speechId: yield* random.uuidV4(),
               text,
+              spoken: sends === undefined || isSpoken,
             })
           : undefined;
-      const isSpoken = voice?.replyMode === "spoken";
+      let readAloud = isSpoken;
       const result = isSpoken
         ? yield* spokenCall
             .speak({
@@ -567,7 +635,7 @@ const make = Effect.gen(function* () {
               text,
               afterMessageId,
               gateOnUserSpeech,
-              started: item?.write({ status: "running" }),
+              started: item?.write({ status: "running" }).pipe(Effect.asVoid),
               cancelled: Deferred.await(cancelled),
             })
             .pipe(
@@ -575,6 +643,15 @@ const make = Effect.gen(function* () {
                 error.code === "playback_error" && item !== undefined
                   ? item.write({ status: "failed" })
                   : Effect.void,
+              ),
+              // Without a listener the text still belongs in the chat.
+              Effect.catchIf(
+                ({ code }) => sends !== undefined && code === "no_active_call",
+                () =>
+                  Effect.sync(() => {
+                    readAloud = false;
+                    return shownInFull(text);
+                  }),
               ),
               Effect.catchIf(
                 ({ code }) => code === "user_speaking" || code === "unread_user_message",
@@ -598,6 +675,16 @@ const make = Effect.gen(function* () {
 
       const wasCancelled = yield* Deferred.isDone(cancelled);
       const heard = heardOf(result.spokenMessage);
+      const shown = yield* (
+        item?.write({ status: "completed", output: result }) ?? Effect.succeed(true)
+      );
+      // Text that only the chat can carry was said once the chat has it.
+      if (!shown && !readAloud && sends !== undefined) {
+        return yield* new SpokenCallError({
+          code: "unavailable",
+          message: "The chat could not show this text. Nothing reached the user.",
+        });
+      }
       if (result.spokenMessage.heardCount > 0) {
         const recorded = yield* store
           .recordSpeech({
@@ -608,7 +695,12 @@ const make = Effect.gen(function* () {
             selfUnseen: wasCancelled,
             expectedResetGeneration,
           })
-          .pipe(Effect.mapError(unavailable));
+          .pipe(
+            Effect.tapError(() =>
+              readAloud ? Effect.void : (item?.write({ status: "failed" }) ?? Effect.void),
+            ),
+            Effect.mapError(unavailable),
+          );
         if (recorded === null) {
           yield* item?.write({ status: "failed" }) ?? Effect.void;
           return yield* new SpokenCallError({
@@ -616,11 +708,9 @@ const make = Effect.gen(function* () {
             message: "Speech cancelled: this session was stopped or rolled back.",
           });
         }
-        yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
       } else {
-        yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
-        if (role === "primary" && result.spokenMessage.interruptReason === "barge_in") {
-          yield* handToFast(threadId, text, voice);
+        if (handsOver && result.spokenMessage.interruptReason === "barge_in") {
+          yield* handToFast(threadId, runnerId, text, voice);
         }
         if (wasCancelled) {
           // A call that ended with its agent's turn returned nothing, so the next message tells the agent.
@@ -664,8 +754,108 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /** Waits for its turn to speak. A caller that stops waiting takes its text back. */
+  const deliverInTurn = Effect.fn("VoiceDuplexService.deliverInTurn")(function* (
+    input: Omit<
+      Parameters<typeof deliver>[0],
+      "expectedGeneration" | "expectedResetGeneration" | "cancelled"
+    >,
+  ) {
+    const { generation: expectedGeneration, resetGeneration: expectedResetGeneration } =
+      yield* store.ensureVersions(input.threadId).pipe(Effect.mapError(unavailable));
+    const cancelled = yield* Deferred.make<void>();
+    const playback = yield* gate
+      .withLock(
+        input.threadId,
+        deliver({ ...input, expectedGeneration, expectedResetGeneration, cancelled }),
+      )
+      .pipe(
+        Effect.mapError((error) => (error._tag === "SpokenCallError" ? error : unavailable(error))),
+        Effect.forkIn(scope),
+      );
+    return yield* Fiber.join(playback).pipe(
+      Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+    );
+  });
+
+  /** Puts a runner's text in the chat; a worker's is read aloud when the user is on a voice call. */
+  const send = Effect.fn("VoiceDuplexService.send")(function* (
+    runner: LogicalSessionRunner,
+    text: string,
+  ) {
+    const { threadId, runnerId, role, physicalThreadId } = runner;
+    const below = yield* store.latestReadMessageId(threadId).pipe(Effect.mapError(unavailable));
+    const latest = yield* spokenCall.latestUserMessageId(threadId);
+    const latestVoice =
+      role === "primary" || latest === undefined
+        ? null
+        : yield* threads.getMessagesById(threadId, [latest]).pipe(
+            Effect.map((messages) => extractLiveVoiceContext(messages.get(latest)?.context)),
+            Effect.mapError(unavailable),
+          );
+    const answers = latest ?? below;
+    if (answers === undefined) {
+      return yield* new SpokenCallError({
+        code: "unavailable",
+        message: "The chat has no message to answer yet. Nothing reached the user.",
+      });
+    }
+    return yield* deliverInTurn({
+      threadId,
+      runnerId,
+      role,
+      physicalThreadId,
+      text,
+      afterMessageId: answers,
+      voice: isSpokenVoiceCall(latestVoice) ? latestVoice : null,
+      sends: { below },
+    }).pipe(
+      // The user replaced the main agent's turn just then, which leaves this runner at work.
+      Effect.retry({
+        times: 1,
+        while: ({ code }) =>
+          code === "stale_generation"
+            ? Effect.all([
+                store.getRunner(threadId, runnerId),
+                store.ensureGeneration(threadId),
+              ]).pipe(
+                Effect.map(
+                  ([now, generation]) => now?.status === "active" && now.generation === generation,
+                ),
+                Effect.orElseSucceed(() => false),
+              )
+            : Effect.succeed(false),
+      }),
+    );
+  });
+
+  const sendToUser: VoiceDuplexService["Service"]["sendToUser"] = Effect.fn(
+    "VoiceDuplexService.sendToUser",
+  )(function* ({ callerThreadId, text }) {
+    const runner = yield* store
+      .resolveRunnerByPhysicalThread(callerThreadId)
+      .pipe(Effect.mapError(unavailable));
+    if (runner === undefined || runner.role === "fast" || !(yield* hasWorkers(runner))) {
+      return SHOWN_MESSAGE;
+    }
+    return (yield* send(runner, text)).message;
+  });
+
+  /** A removed runner stays gated, so its late text is refused rather than lost in its own thread. */
+  const hasWorkers = (runner: LogicalSessionRunner) =>
+    runner.role === "worker"
+      ? Effect.succeed(true)
+      : store.listWorkers(runner.threadId).pipe(
+          Effect.map((workers) => workers.length > 0),
+          Effect.mapError(unavailable),
+        );
+
   const speak: VoiceDuplexService["Service"]["speak"] = Effect.fn("VoiceDuplexService.speak")(
     function* ({ callerThreadId, text, afterMessageId }) {
+      const registered = yield* store
+        .resolveRunnerByPhysicalThread(callerThreadId)
+        .pipe(Effect.mapError(unavailable));
+      if (registered?.role === "worker") return yield* send(registered, text);
       const resolved = yield* resolveCaller(callerThreadId).pipe(Effect.mapError(unavailable));
       const { threadId } = resolved;
       const message = yield* threads.getMessagesById(threadId, [afterMessageId]).pipe(
@@ -673,7 +863,11 @@ const make = Effect.gen(function* () {
         Effect.mapError(unavailable),
       );
       const voice = extractLiveVoiceContext(message?.context);
-      if (resolved.role === "primary" && voice?.duplex === undefined) {
+      if (
+        resolved.role === "primary" &&
+        voice?.duplex === undefined &&
+        (registered === undefined || !(yield* hasWorkers(registered)))
+      ) {
         return yield* spokenCall.speak({
           threadId,
           text,
@@ -681,34 +875,15 @@ const make = Effect.gen(function* () {
           ...(voice?.surface === "meeting" ? { gateOnUserSpeech: false } : {}),
         });
       }
-      const { generation: expectedGeneration, resetGeneration: expectedResetGeneration } =
-        yield* store.ensureVersions(threadId).pipe(Effect.mapError(unavailable));
-      const cancelled = yield* Deferred.make<void>();
-      const playback = yield* gate
-        .withLock(
-          threadId,
-          deliver({
-            threadId,
-            runnerId: resolved.runnerId,
-            role: resolved.role,
-            physicalThreadId: callerThreadId,
-            expectedGeneration,
-            expectedResetGeneration,
-            text,
-            afterMessageId,
-            voice,
-            cancelled,
-          }),
-        )
-        .pipe(
-          Effect.mapError((error) =>
-            error._tag === "SpokenCallError" ? error : unavailable(error),
-          ),
-          Effect.forkIn(scope),
-        );
-      return yield* Fiber.join(playback).pipe(
-        Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
-      );
+      return yield* deliverInTurn({
+        threadId,
+        runnerId: resolved.runnerId,
+        role: resolved.role,
+        physicalThreadId: callerThreadId,
+        text,
+        afterMessageId,
+        voice,
+      });
     },
   );
 
@@ -754,10 +929,13 @@ const make = Effect.gen(function* () {
     speak,
   });
 
+  const runners = yield* makeLogicalRunners({ store, threads, random });
+
   yield* startLogicalSessionLifecycle({
     store,
     threads,
     random,
+    runners,
     onSessionInterrupted: cancelActivePlayback,
     onRunnerReset: (physicalThreadId) => {
       compaction.clear(physicalThreadId);
@@ -765,7 +943,14 @@ const make = Effect.gen(function* () {
     onRunCompleted,
   });
 
-  return VoiceDuplexService.of({ prepare, speak, releaseDraft, shareNotes });
+  return VoiceDuplexService.of({
+    prepare,
+    speak,
+    releaseDraft,
+    shareNotes,
+    sendToUser,
+    runners: runners.tools,
+  });
 });
 
 export const layer = Layer.effect(VoiceDuplexService, make);

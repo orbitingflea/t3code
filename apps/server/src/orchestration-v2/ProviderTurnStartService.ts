@@ -1,6 +1,6 @@
 import { VOICE_TRANSCRIPTION_FAILED_ERROR_CODE } from "@t3tools/contracts/fork/voiceTranscription";
 import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
-import { appendLiveVoicePromptContext } from "@t3tools/shared/fork/liveVoicePrompt";
+import { appendForkPromptContext } from "@t3tools/shared/fork/logicalTurnPrompt";
 import {
   CommandId,
   RunId,
@@ -2539,7 +2539,7 @@ export const layer: Layer.Layer<
           (promptMessage.attachments.length === 0 &&
             isSlashCommandMessage({ role: "user", text: promptMessage.text }))
           ? projectedText
-          : appendLiveVoicePromptContext(
+          : appendForkPromptContext(
               projectedText,
               promptMessage.context,
               promptMessage.id,

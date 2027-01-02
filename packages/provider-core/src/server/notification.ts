@@ -1,3 +1,4 @@
+import { speakingPolicyOfContext } from "@t3tools/shared/fork/logicalTurnPrompt";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -285,7 +286,14 @@ export function notificationTurnItem(
     creationSource: _creationSource,
     scheduledTaskId: _scheduledTaskId,
     modelSwitch: _modelSwitch,
+    context,
     ...base
   } = item;
-  return { ...base, type: "notification", ...notification };
+  const speakingPolicy = speakingPolicyOfContext(context);
+  return {
+    ...base,
+    type: "notification",
+    ...notification,
+    ...(speakingPolicy === "direct" ? {} : { speakingPolicy }),
+  };
 }

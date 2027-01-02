@@ -83,6 +83,22 @@ export function isForBothVoiceAgents(context: OrchestrationMessageContext | unde
   return voice?.duplex?.track === "slow" && voice.surface !== "typed";
 }
 
+/** What another runner needs of a live-voice message, without how the main thread's agent replies. */
+export function relayedVoiceContext(
+  context: OrchestrationMessageContext | undefined,
+): OrchestrationMessageContext | undefined {
+  const voice = extractLiveVoiceContext(context);
+  if (context === undefined || voice === null) return context;
+  const {
+    duplex: _duplex,
+    replyMode: _replyMode,
+    fastAgent: _fastAgent,
+    precedingMessageIds: _precedingMessageIds,
+    ...payload
+  } = voice;
+  return withPayload(context, payload);
+}
+
 export function slowVoiceContext(
   context: OrchestrationMessageContext,
   voice: LiveVoiceContextPayload,

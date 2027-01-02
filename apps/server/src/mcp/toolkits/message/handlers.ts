@@ -3,6 +3,8 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import { refuseSendToUserForSubagent } from "../../../fork/subagentSendToUserGuard.ts";
+import { mapSpokenCallError } from "../../../fork/spokenCall/spokenCallFailure.ts";
+import { VoiceDuplexService } from "../../../fork/voiceDuplex/VoiceDuplexService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -34,15 +36,21 @@ const requireCaptain = Effect.fnUntraced(function* () {
   });
 });
 
-const makeHandlers = Effect.sync(() => {
+const makeHandlers = Effect.gen(function* () {
+  const chat = yield* VoiceDuplexService;
   // Handed to the agent once: the message itself also reaches it, and a second refusal would loop.
   const returned = new Map<ThreadId, ReadonlySet<MessageId>>();
   return {
     send_to_user: McpToolAccess.actsAsCaller((input) =>
-      Effect.succeed({
-        sentMessage: input.message,
-        message: "Shown to the user. Don't repeat it.",
-      }).pipe(Effect.tap(() => refuseSendToUserForSubagent())),
+      Effect.gen(function* () {
+        yield* refuseSendToUserForSubagent();
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "send_to_user");
+        const message = yield* chat
+          .sendToUser({ callerThreadId: thread.threadId, text: input.message })
+          .pipe(Effect.mapError(mapSpokenCallError));
+        return { sentMessage: input.message, message };
+      }),
     ),
     message_user: McpToolAccess.actsAsCaller((input) =>
       Effect.gen(function* () {
@@ -60,6 +68,10 @@ const makeHandlers = Effect.sync(() => {
             message: `Not sent. The user wrote while you were working:\n\n${said.slice(0, UNREAD_TEXT_LIMIT)}\n\nAccount for this message, then call \`message_user\` again.`,
           });
         }
+        // A chat can hold other agents from before it became a captain.
+        yield* chat
+          .sendToUser({ callerThreadId: thread.threadId, text: input.message })
+          .pipe(Effect.mapError(mapSpokenCallError));
         if (input.question === undefined) {
           return {
             sentMessage: input.message,

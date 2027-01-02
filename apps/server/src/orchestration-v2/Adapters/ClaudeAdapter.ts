@@ -3615,6 +3615,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__send_to_user",
   ...SPOKEN_CALL_DIRECT_TOOLS.map((name) => `mcp__t3-code__${name}`),
   "mcp__t3-code__voice_share_notes",
+  "mcp__t3-code__runner_board",
   ...CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS,
   "mcp__t3-code__message_user",
   "mcp__t3-code__user_status_update",

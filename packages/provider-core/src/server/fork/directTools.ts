@@ -30,4 +30,9 @@ export const SPOKEN_CALL_DIRECT_TOOLS = [
 ] as const;
 
 /** Tools the prompts tell an agent to call by name, so a client that defers tools still lists them. */
-export const FORK_DIRECT_TOOLS = [...SPOKEN_CALL_DIRECT_TOOLS, ...TREE_CHAT_DIRECT_TOOLS] as const;
+export const FORK_DIRECT_TOOLS = [
+  ...SPOKEN_CALL_DIRECT_TOOLS,
+  ...TREE_CHAT_DIRECT_TOOLS,
+  // The plain replies of an agent that shares its chat reach nobody.
+  "send_to_user",
+] as const;

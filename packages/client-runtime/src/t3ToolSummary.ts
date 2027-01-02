@@ -1212,6 +1212,29 @@ export function summarizeT3ToolCalls(
           : `${count} voice speeches blocked`;
       break;
     }
+    case "runner": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: "Worked with the chat's other agents",
+                other: part`Worked with the chat's other agents ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: "Tried to work with the chat's other agents",
+                other: part`Tried to work with the chat's other agents ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "dashboard":
       label = forkToolSummaryLabel(selected.length, done);
       break;

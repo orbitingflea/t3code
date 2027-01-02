@@ -878,6 +878,31 @@ describe("buildThreadFeed", () => {
     expect(feed).toMatchObject([{ type: "message", message: { text: "Done" } }]);
   });
 
+  it("hides a plain reply to a notification that only lets the agent speak through a tool", () => {
+    const sharedRun = RunId.make("run-notified");
+    const notification = (speakingPolicy?: "tool_only"): OrchestrationV2TurnItem => ({
+      ...base("item-notified", "2026-06-20T00:00:01.000Z", 1),
+      runId: sharedRun,
+      type: "notification",
+      source: { kind: "command" },
+      outcome: "completed",
+      summary: "Command finished",
+      ...(speakingPolicy === undefined ? {} : { speakingPolicy }),
+    });
+    const reply: OrchestrationV2TurnItem = {
+      ...assistantMessage(),
+      ...base("item-notified-reply", "2026-06-20T00:00:02.000Z", 2),
+      runId: sharedRun,
+      text: "Nobody should see this.",
+    };
+    const textsAfter = (item: OrchestrationV2TurnItem) =>
+      buildThreadFeed([projected(item, 0), projected(reply, 1)]).flatMap((entry) =>
+        entry.type === "message" ? [entry.message.text] : [],
+      );
+    expect(textsAfter(notification())).toContain("Nobody should see this.");
+    expect(textsAfter(notification("tool_only"))).not.toContain("Nobody should see this.");
+  });
+
   it("hides plain assistant replies on tool-only voice duplex segments while keeping typed steers in the same run visible", () => {
     const sharedRun = RunId.make("run-duplex");
     const duplexUser: OrchestrationV2TurnItem = {

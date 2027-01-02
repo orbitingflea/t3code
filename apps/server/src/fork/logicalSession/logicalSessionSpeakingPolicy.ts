@@ -13,8 +13,8 @@ import {
   extractLiveVoiceContext,
   isSilentSpokenCallReply,
   parsePrefixSpeakSilentReply,
-  speakingPolicyOfLiveVoice,
 } from "@t3tools/shared/fork/liveVoicePrompt";
+import { logicalTurnOf, speakingPolicyOfContext } from "@t3tools/shared/fork/logicalTurnPrompt";
 import * as Effect from "effect/Effect";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -26,6 +26,8 @@ import type { LogicalSessionStore } from "./LogicalSessionStore.ts";
 
 const PREFIX_VIOLATION_BOUNCE =
   "Your previous reply was not shown to the user because it did not follow the required format. Start replies meant for the user with [SPEAK] (for example: [SPEAK] Got it, checking now.), or reply only [SILENT] if you have nothing to say.";
+const RUNNER_VIOLATION_BOUNCE =
+  "Nobody saw your final plain reply. To tell the user something, call send_to_user; to tell another runner, call runner_post. Otherwise end your turn with only [SILENT].";
 const TOOL_ONLY_VIOLATION_BOUNCE =
   "Your final plain reply was not shown to the user. To say something to the user, call voice_speak; otherwise end your turn with only [SILENT].";
 const REPEATED_VIOLATION_FYI =
@@ -109,8 +111,8 @@ export const makeLogicalSessionSpeakingPolicyHandler = ({
             ?.context;
 
     const voice = extractLiveVoiceContext(triggerContext);
-    const speakingPolicy = speakingPolicyOfLiveVoice(voice);
-    if (voice === null || speakingPolicy === "direct") return;
+    const speakingPolicy = speakingPolicyOfContext(triggerContext);
+    if (speakingPolicy === "direct") return;
 
     const runner = yield* store
       .resolveRunnerByPhysicalThread(run.threadId)
@@ -121,8 +123,8 @@ export const makeLogicalSessionSpeakingPolicyHandler = ({
 
     const finalText = trailingAssistantTextOf(turnItems);
     const afterMessageId =
-      voice.duplex?.latestUserMessageId ??
-      (voice.duplex?.track === "fast"
+      voice?.duplex?.latestUserMessageId ??
+      (voice?.duplex?.track === "fast"
         ? voiceParentMessageIdOf(triggerMessageId)
         : triggerMessageId);
 
@@ -132,7 +134,7 @@ export const makeLogicalSessionSpeakingPolicyHandler = ({
     ) {
       const id = MessageId.make(`${marker}${yield* random.uuidV4()}`);
       const duplex =
-        voice.duplex === undefined
+        voice?.duplex === undefined
           ? undefined
           : {
               track: voice.duplex.track,
@@ -147,12 +149,16 @@ export const makeLogicalSessionSpeakingPolicyHandler = ({
           messageId: silentTriggerMessageId(id),
           text,
           attachments: [],
-          context: newVoiceContext({
-            ...(voice.replyMode === undefined ? {} : { replyMode: voice.replyMode }),
-            ...(voice.surface === undefined ? {} : { surface: voice.surface }),
-            ...(voice.fastAgent === true ? { fastAgent: true } : {}),
-            ...(duplex === undefined ? {} : { duplex }),
-          }),
+          ...(voice === null
+            ? {}
+            : {
+                context: newVoiceContext({
+                  ...(voice.replyMode === undefined ? {} : { replyMode: voice.replyMode }),
+                  ...(voice.surface === undefined ? {} : { surface: voice.surface }),
+                  ...(voice.fastAgent === true ? { fastAgent: true } : {}),
+                  ...(duplex === undefined ? {} : { duplex }),
+                }),
+              }),
           modelSelection: run.modelSelection,
           deliveryIntent: "auto",
           dispatchMode: { type: "start_immediately" },
@@ -175,7 +181,11 @@ export const makeLogicalSessionSpeakingPolicyHandler = ({
 
     if (speakingPolicy === "tool_only") {
       if (finalText.trim() === "" || isSilentSpokenCallReply(finalText)) return;
-      return yield* recordViolation(TOOL_ONLY_VIOLATION_BOUNCE);
+      return yield* recordViolation(
+        logicalTurnOf(triggerContext) === null
+          ? TOOL_ONLY_VIOLATION_BOUNCE
+          : RUNNER_VIOLATION_BOUNCE,
+      );
     }
 
     const parsed = parsePrefixSpeakSilentReply(finalText);

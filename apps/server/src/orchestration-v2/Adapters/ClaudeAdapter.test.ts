@@ -104,6 +104,7 @@ import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
 import { SpokenCallToolkit } from "../../fork/spokenCall/SpokenCallTools.ts";
 import { TreeChatToolkit } from "../../fork/treeChat/TreeChatTools.ts";
+import { LogicalRunnerToolkit } from "../../fork/logicalSession/LogicalRunnerTools.ts";
 import { VoiceDuplexToolkit } from "../../fork/voiceDuplex/VoiceDuplexTools.ts";
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
@@ -929,6 +930,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(SpokenCallToolkit.tools),
       ...Object.values(TreeChatToolkit.tools),
       ...Object.values(VoiceDuplexToolkit.tools),
+      ...Object.values(LogicalRunnerToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__t3-code__${tool.name}`)

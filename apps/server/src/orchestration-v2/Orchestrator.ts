@@ -233,6 +233,7 @@ import {
   resolveIdleCompactionPolicy,
 } from "../fork/idleCompaction/idleCompactionLevels.ts";
 import { lastUserInputAtMsFromProjection } from "../fork/idleCompaction/lastUserInput.ts";
+import { makeLogicalTurnStamp } from "../fork/logicalSession/logicalTurnStamp.ts";
 import {
   ContextHandoffServiceV2,
   isHandoffSourceRun,
@@ -2380,6 +2381,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const sql =
     getAttachedSqlClient(eventSink) ??
     Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
+  const stampLogicalTurn =
+    sql === undefined
+      ? undefined
+      : yield* makeLogicalTurnStamp.pipe(Effect.provideService(SqlClient.SqlClient, sql));
   const projectionStore = yield* ProjectionStoreV2;
   const foregroundCommands = yield* ForegroundCommands;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -10359,7 +10364,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    sent: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: {
@@ -10371,6 +10376,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly answeredRunId?: RunId | undefined;
     },
   ) {
+    const command = stampLogicalTurn === undefined ? sent : yield* stampLogicalTurn(sent);
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
       command.manualContinuationOfRunId,

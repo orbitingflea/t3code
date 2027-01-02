@@ -106,6 +106,8 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "fork_logical_session_runners",
   "fork_logical_session_updates",
   "fork_logical_session_cursors",
+  "fork_logical_session_posts",
+  "fork_logical_session_seen",
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
 ] as const;

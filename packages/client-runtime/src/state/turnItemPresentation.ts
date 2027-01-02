@@ -6,11 +6,10 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
-  extractLiveVoiceContext,
   isSilentSpokenCallReply,
-  speakingPolicyOfLiveVoice,
   SPOKEN_CALL_SILENT_REPLY,
 } from "@t3tools/shared/fork/liveVoicePrompt";
+import { speakingPolicyOfContext } from "@t3tools/shared/fork/logicalTurnPrompt";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
@@ -28,7 +27,7 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
   );
 }
 
-/** Plain assistant items preceded by a `tool_only` user message in the same run, so they stay hidden. */
+/** Plain assistant items preceded by a `tool_only` message in the same run, so they stay hidden. */
 export function toolOnlyHiddenItemIds(
   rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
 ): ReadonlySet<OrchestrationV2TurnItem["id"]> {
@@ -38,7 +37,10 @@ export function toolOnlyHiddenItemIds(
     if (item.runId === null) continue;
     if (item.type === "user_message") {
       if (item.steerDropped === true || item.status === "pending") continue;
-      policyByRun.set(item.runId, speakingPolicyOfLiveVoice(extractLiveVoiceContext(item.context)));
+      policyByRun.set(item.runId, speakingPolicyOfContext(item.context));
+    } else if (item.type === "notification") {
+      if (item.steerDropped === true || item.status === "pending") continue;
+      policyByRun.set(item.runId, item.speakingPolicy ?? "direct");
     } else if (item.type === "assistant_message" && policyByRun.get(item.runId) === "tool_only") {
       hiddenIds.add(item.id);
     }
