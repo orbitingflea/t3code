@@ -1,12 +1,12 @@
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 const MAX_SEARCH_RESULTS = 10;
 export const MAX_PROXY_SCHEMA_BYTES = 8_000;
 const DEFAULT_SUGGESTION_LIMIT = 5;
+const MAX_SUGGESTION_QUERY_LENGTH = 500;
 
-const T3_MCP_SERVER_PREFIX = /^(?:@|mcp_{1,2})?t3[-_]code(?:_{1,2}|[:/])/i;
+const T3_MCP_SERVER_PREFIX = /^(?:@|mcp_{1,2})?t3[-_]code(?:_{1,2}|:{1,2}|[/.])/i;
 const META_TOOL_NAMES = new Set(["tool_call", "tool_search"]);
 
 const STOPWORDS: ReadonlySet<string> = new Set([
@@ -72,7 +72,6 @@ const SYNONYM_PHRASES: ReadonlyMap<string, ReadonlyArray<ReadonlyArray<string>>>
 ]);
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 export interface DiscoverableTool {
   readonly name: string;
@@ -115,17 +114,40 @@ const utf8Bytes = (value: unknown): number => {
   }
 };
 
-const truncateUtf8 = (text: string, maxBytes: number): string => {
-  if (maxBytes <= 0) return "";
-  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
-  let end = Math.min(text.length, maxBytes);
-  while (end > 0 && Buffer.byteLength(text.slice(0, end), "utf8") > maxBytes) {
-    end -= 1;
+const fitPrefix = (text: string, maxChars: number, fits: (prefix: string) => boolean): string => {
+  let lo = 0;
+  let hi = Math.min(text.length, maxChars);
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(text.slice(0, mid))) lo = mid;
+    else hi = mid - 1;
   }
-  if (end > 0 && text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) {
-    end -= 1;
+  if (lo > 0 && text.charCodeAt(lo - 1) >= 0xd800 && text.charCodeAt(lo - 1) <= 0xdbff) {
+    lo -= 1;
   }
-  return text.slice(0, end);
+  return text.slice(0, lo);
+};
+
+const truncateUtf8 = (text: string, maxBytes: number): string =>
+  maxBytes <= 0
+    ? ""
+    : Buffer.byteLength(text, "utf8") <= maxBytes
+      ? text
+      : fitPrefix(text, text.length, (prefix) => Buffer.byteLength(prefix, "utf8") <= maxBytes);
+
+const fitSerializedDescription = (
+  toolName: string,
+  rawDescription: string,
+  suffix: string,
+  totalMatched: number,
+  maxBytes: number,
+): string => {
+  const fits = (description: string) =>
+    utf8Bytes(buildSearchOutput([{ name: toolName, description }], totalMatched, 1)) <= maxBytes;
+  if (fits(suffix)) {
+    return `${fitPrefix(rawDescription, 200, (prefix) => fits(`${prefix}${suffix}`))}${suffix}`;
+  }
+  return fits("") ? fitPrefix(rawDescription, 200, fits) : "";
 };
 
 /** Strips a leading T3 Code MCP server prefix when a caller copies its harness tool name. */
@@ -149,7 +171,7 @@ export const normalizeToken = (raw: string): string => {
 const splitWords = (text: string): ReadonlyArray<string> =>
   text
     .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z](?:[a-rt-z]|s[a-z]))/gu, "$1 $2")
     .toLowerCase()
     .split(/[^a-z0-9]+/u)
     .filter(Boolean);
@@ -174,11 +196,9 @@ const parseQuery = (query: string): ParsedQuery => {
       .map(normalizeIdentifier)
       .filter((part) => part.length > 0),
   );
-  const rawTokens = splitWords(stripT3McpServerPrefix(trimmed)).map(normalizeToken);
-  const deduped: Array<string> = [];
-  for (const token of rawTokens) {
-    if (!deduped.includes(token)) deduped.push(token);
-  }
+  const deduped = Array.from(
+    new Set(splitWords(stripT3McpServerPrefix(trimmed)).map(normalizeToken)),
+  );
   const nonStop = deduped.filter((token) => !STOPWORDS.has(token));
   const meaningful = nonStop.filter((token) => token !== "t3");
   const tokens = meaningful.length > 0 ? meaningful : nonStop.length > 0 ? nonStop : deduped;
@@ -413,16 +433,13 @@ export const searchTools = (
     }
 
     if (results.length === 0) {
-      const suffix = " (Truncated: exceeds response budget.)";
-      const overhead = utf8Bytes(
-        buildSearchOutput([{ name: tool.name, description: "" }], ranked.length, 1),
+      const description = fitSerializedDescription(
+        tool.name,
+        tool.description,
+        " (Truncated: exceeds response budget.)",
+        ranked.length,
+        maxBytes,
       );
-      const budgetForDesc = maxBytes - overhead;
-      const suffixBytes = Buffer.byteLength(suffix, "utf8");
-      const description =
-        budgetForDesc >= suffixBytes
-          ? `${truncateUtf8(tool.description, Math.min(200, budgetForDesc - suffixBytes))}${suffix}`
-          : truncateUtf8(tool.description, Math.max(0, budgetForDesc));
       results.push({ name: tool.name, description });
       schemasOmitted += 1;
     }
@@ -437,7 +454,7 @@ export const suggestTools = (
   rawName: string,
   limit = DEFAULT_SUGGESTION_LIMIT,
 ): ReadonlyArray<string> =>
-  rankTools(enabledTools, rawName)
+  rankTools(enabledTools, rawName.slice(0, MAX_SUGGESTION_QUERY_LENGTH))
     .slice(0, limit)
     .map((tool) => tool.name);
 
@@ -457,7 +474,7 @@ const stripUndeclaredToolSummary = (
   return rest;
 };
 
-/** Validates and normalizes `tool_call` input, accepting null or JSON-stringified arguments and T3 server prefixes. */
+/** Validates and normalizes `tool_call` input, accepting omitted or null arguments and stripping undeclared toolSummary. */
 export const parseToolCallRequest = (
   payload: unknown,
   enabledTools: ReadonlyArray<DiscoverableTool>,
@@ -486,31 +503,20 @@ export const parseToolCallRequest = (
     return { ok: false, message: `Cannot invoke '${strippedName}' via tool_call.` };
   }
 
-  const enabledByName = new Map(enabledTools.map((tool) => [tool.name, tool]));
-  const targetTool =
-    enabledByName.get(rawName) ??
-    (strippedName !== rawName ? enabledByName.get(strippedName) : undefined);
-  const resolvedName = targetTool?.name ?? rawName;
-
   const rawArgs = record?.arguments;
   let parsedArgs: Record<string, unknown>;
   if (rawArgs === undefined || rawArgs === null) {
     parsedArgs = {};
-  } else if (typeof rawArgs === "string") {
-    const decoded = decodeJsonText(rawArgs);
-    if (Option.isNone(decoded) || !isPlainJsonObject(decoded.value)) {
-      return { ok: false, message: "arguments must be a JSON object." };
-    }
-    parsedArgs = decoded.value;
   } else if (isPlainJsonObject(rawArgs)) {
     parsedArgs = rawArgs;
   } else {
     return { ok: false, message: "arguments must be a JSON object." };
   }
 
+  const targetTool = enabledTools.find((tool) => tool.name === rawName);
   return {
     ok: true,
-    name: resolvedName,
+    name: rawName,
     arguments: stripUndeclaredToolSummary(parsedArgs, targetTool?.inputSchema),
   };
 };
@@ -529,6 +535,13 @@ export const formatToolCallInvalidParams = (
   maxSchemaBytes = MAX_PROXY_SCHEMA_BYTES,
 ): ToolCallInvalidParamsRecovery => {
   if (errorMessage === `Tool '${name}' not found`) {
+    const bare = stripT3McpServerPrefix(name);
+    if (bare !== name && enabledTools.some((tool) => tool.name === bare)) {
+      return {
+        kind: "not_found",
+        message: `${errorMessage}. Pass the bare tool name '${bare}' without the server prefix.`,
+      };
+    }
     const suggestions = suggestTools(enabledTools, name);
     const suffix =
       suggestions.length > 0
@@ -546,7 +559,13 @@ export const formatToolCallInvalidParams = (
   }
 
   const accepted = topLevelSchemaKeys(entry.inputSchema).join(", ") || "none";
-  const guidance = `\nAccepted arguments: ${accepted}. Call tool_search with query "${name}" for schema details.`;
+  const schemaFitsToolSearch =
+    utf8Bytes({
+      tools: [{ name: entry.name, description: entry.description, inputSchema: entry.inputSchema }],
+    }) <= maxSchemaBytes;
+  const guidance = schemaFitsToolSearch
+    ? `\nAccepted arguments: ${accepted}. Call tool_search with query "${name}" for schema details.`
+    : `\nAccepted arguments: ${accepted}.`;
   const fullFallback = `${errorMessage}${guidance}`;
   if (Buffer.byteLength(fullFallback, "utf8") <= maxSchemaBytes) {
     return { kind: "validation", text: fullFallback };

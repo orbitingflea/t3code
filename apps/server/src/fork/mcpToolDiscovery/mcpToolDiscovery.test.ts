@@ -11,161 +11,90 @@ import {
   type DiscoverableTool,
 } from "./mcpToolDiscovery.ts";
 
+const makeTool = (
+  name: string,
+  description: string,
+  properties: Record<string, unknown> = {},
+): DiscoverableTool => ({
+  name,
+  description,
+  inputSchema: { type: "object", properties },
+});
+
 const CATALOG: ReadonlyArray<DiscoverableTool> = [
-  {
-    name: "delegate_task",
-    description: "Start one child agent with task.",
-    inputSchema: { type: "object", properties: { task: { type: "string" } }, required: ["task"] },
-  },
-  {
-    name: "schedule_task",
-    description: "Schedule a task with interval, fixed time, once, or webhook trigger.",
-    inputSchema: { type: "object", properties: { prompt: { type: "string" } } },
-  },
-  {
-    name: "t3_thread_read",
-    description: "Read any thread by id with messages, trace, or activity view.",
-    inputSchema: {
-      type: "object",
-      properties: { threadId: { type: "string" }, view: { type: "string" } },
-      required: ["threadId"],
+  makeTool("delegate_task", "Start one child agent with task.", { task: { type: "string" } }),
+  makeTool(
+    "schedule_task",
+    "Schedule a task with interval, fixed time, once, or webhook trigger.",
+    {
+      prompt: { type: "string" },
     },
-  },
-  {
-    name: "t3_thread_list",
-    description: "List threads newest first by project.",
-    inputSchema: { type: "object", properties: { allProjects: { type: "boolean" } } },
-  },
-  {
-    name: "t3_thread_send",
-    description: "Message a thread whose modes are within yours.",
-    inputSchema: { type: "object", properties: { threadId: { type: "string" } } },
-  },
-  {
-    name: "t3_thread_send_attachments",
-    description: "Send attachments to a thread.",
-    inputSchema: { type: "object", properties: { attachments: { type: "array" } } },
-  },
-  {
-    name: "t3_attachment_prepare_upload",
-    description: "POST the file bytes to uploadUrl, then send with attachmentId.",
-    inputSchema: { type: "object", properties: { upload: { type: "object" } } },
-  },
-  {
-    name: "t3_attachment_discard",
-    description: "Discard a pending upload (not a sent attachment).",
-    inputSchema: { type: "object", properties: { attachmentId: { type: "string" } } },
-  },
-  {
-    name: "t3_worktree_handoff",
-    description: "Move this thread to a new git worktree and branch.",
-    inputSchema: { type: "object", properties: { branch: { type: "string" } } },
-  },
-  {
-    name: "t3_worktree_status",
-    description: "Report this thread's worktree path and branch.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "t3_worktree_list",
-    description: "List branch refs and checkout paths for a workspace.",
-    inputSchema: { type: "object", properties: { query: { type: "string" } } },
-  },
-  {
-    name: "t3_project_create",
-    description: "Register a project folder.",
-    inputSchema: { type: "object", properties: { title: { type: "string" } } },
-  },
-  {
-    name: "t3_project_read",
-    description: "Read one project: workspace and saved scripts.",
-    inputSchema: { type: "object", properties: { projectId: { type: "string" } } },
-  },
-  {
-    name: "preview_open",
-    description: "Open a preview tab in this thread and show it in the browser.",
-    inputSchema: { type: "object", properties: { url: { type: "string" } } },
-  },
-  {
-    name: "preview_snapshot",
-    description: "Inspect page state, elements, and screenshot size.",
-    inputSchema: { type: "object", properties: { includeImage: { type: "boolean" } } },
-  },
-  {
-    name: "device_list",
-    description: "List iOS Simulators and Android Emulators on every device host.",
-    inputSchema: { type: "object", properties: { hostId: { type: "string" } } },
-  },
-  {
-    name: "device_open",
-    description: "Open a simulator or emulator for this thread.",
-    inputSchema: { type: "object", properties: { deviceId: { type: "string" } } },
-  },
-  {
-    name: "device_screenshot",
-    description: "Get a PNG of an open device screen.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "device_close",
-    description: "Remove a device from this thread.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "html_preview",
-    description: "Check HTML before html_render.",
-    inputSchema: { type: "object", properties: { html: { type: "string" } } },
-  },
-  {
-    name: "html_render",
-    description: "Show a finished HTML chart, diagram, or mockup inline.",
-    inputSchema: { type: "object", properties: { html: { type: "string" } } },
-  },
-  {
-    name: "request_secret",
-    description: "Ask for secrets in a private card.",
-    inputSchema: { type: "object", properties: { title: { type: "string" } } },
-  },
-  {
-    name: "t3_environment_links",
-    description: "List linked environments and whether each answers now.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "link_pull_request",
-    description: "Link a PR to this thread.",
-    inputSchema: { type: "object", properties: { url: { type: "string" } } },
-  },
-  {
-    name: "link_pull_requests",
-    description: "Link several PRs to a thread.",
-    inputSchema: { type: "object", properties: { urls: { type: "array" } } },
-  },
-  {
-    name: "read_pull_request_guide",
-    description: "Read the stored PR guide and run state.",
-    inputSchema: { type: "object", properties: { number: { type: "integer" } } },
-  },
-  {
-    name: "pull_request_read",
-    description: "Read a pull request body, checks, and conversation.",
-    inputSchema: { type: "object", properties: { number: { type: "integer" } } },
-  },
-  {
-    name: "pull_request_create",
-    description: "Create a pull request for the current branch.",
-    inputSchema: { type: "object", properties: { title: { type: "string" } } },
-  },
-  {
-    name: "pull_request_merge",
-    description: "Merge a pull request.",
-    inputSchema: { type: "object", properties: { number: { type: "integer" } } },
-  },
-  {
-    name: "t3_environment_read",
-    description: "Read this server's identity, preferences, and machine load.",
-    inputSchema: { type: "object", properties: {} },
-  },
+  ),
+  makeTool("t3_thread_read", "Read any thread by id with messages, trace, or activity view.", {
+    threadId: { type: "string" },
+    view: { type: "string" },
+  }),
+  makeTool("t3_thread_list", "List threads newest first by project.", {
+    allProjects: { type: "boolean" },
+  }),
+  makeTool("t3_thread_send", "Message a thread whose modes are within yours.", {
+    threadId: { type: "string" },
+  }),
+  makeTool("t3_thread_send_attachments", "Send attachments to a thread.", {
+    attachments: { type: "array" },
+  }),
+  makeTool(
+    "t3_attachment_prepare_upload",
+    "POST the file bytes to uploadUrl, then send with attachmentId.",
+    { upload: { type: "object" } },
+  ),
+  makeTool("t3_attachment_discard", "Discard a pending upload (not a sent attachment).", {
+    attachmentId: { type: "string" },
+  }),
+  makeTool("t3_worktree_handoff", "Move this thread to a new git worktree and branch.", {
+    branch: { type: "string" },
+  }),
+  makeTool("t3_worktree_status", "Report this thread's worktree path and branch."),
+  makeTool("t3_worktree_list", "List branch refs and checkout paths for a workspace.", {
+    query: { type: "string" },
+  }),
+  makeTool("t3_project_create", "Register a project folder.", { title: { type: "string" } }),
+  makeTool("t3_project_read", "Read one project: workspace and saved scripts.", {
+    projectId: { type: "string" },
+  }),
+  makeTool("preview_open", "Open a preview tab in this thread and show it in the browser.", {
+    url: { type: "string" },
+  }),
+  makeTool("preview_snapshot", "Inspect page state, elements, and screenshot size.", {
+    includeImage: { type: "boolean" },
+  }),
+  makeTool("device_list", "List iOS Simulators and Android Emulators on every device host.", {
+    hostId: { type: "string" },
+  }),
+  makeTool("device_open", "Open a simulator or emulator for this thread.", {
+    deviceId: { type: "string" },
+  }),
+  makeTool("device_screenshot", "Get a PNG of an open device screen."),
+  makeTool("device_close", "Remove a device from this thread."),
+  makeTool("html_preview", "Check HTML before html_render.", { html: { type: "string" } }),
+  makeTool("html_render", "Show a finished HTML chart, diagram, or mockup inline.", {
+    html: { type: "string" },
+  }),
+  makeTool("request_secret", "Ask for secrets in a private card.", { title: { type: "string" } }),
+  makeTool("t3_environment_links", "List linked environments and whether each answers now."),
+  makeTool("link_pull_request", "Link a PR to this thread.", { url: { type: "string" } }),
+  makeTool("link_pull_requests", "Link several PRs to a thread.", { urls: { type: "array" } }),
+  makeTool("read_pull_request_guide", "Read the stored PR guide and run state.", {
+    number: { type: "integer" },
+  }),
+  makeTool("pull_request_read", "Read a pull request body, checks, and conversation.", {
+    number: { type: "integer" },
+  }),
+  makeTool("pull_request_create", "Create a pull request for the current branch.", {
+    title: { type: "string" },
+  }),
+  makeTool("pull_request_merge", "Merge a pull request.", { number: { type: "integer" } }),
+  makeTool("t3_environment_read", "Read this server's identity, preferences, and machine load."),
 ];
 
 describe("stripT3McpServerPrefix", () => {
@@ -173,6 +102,8 @@ describe("stripT3McpServerPrefix", () => {
     expect(stripT3McpServerPrefix("mcp_t3-code_t3_thread_read")).toBe("t3_thread_read");
     expect(stripT3McpServerPrefix("mcp__t3-code__pull_request_merge")).toBe("pull_request_merge");
     expect(stripT3McpServerPrefix("mcp__t3_code__device_open")).toBe("device_open");
+    expect(stripT3McpServerPrefix("t3-code.html_render")).toBe("html_render");
+    expect(stripT3McpServerPrefix("t3-code::html_render")).toBe("html_render");
     expect(stripT3McpServerPrefix("t3-code:preview_open")).toBe("preview_open");
     expect(stripT3McpServerPrefix("@t3-code/schedule_task")).toBe("schedule_task");
     expect(stripT3McpServerPrefix("t3_thread_read")).toBe("t3_thread_read");
@@ -257,6 +188,11 @@ describe("searchTools", () => {
       "pull_request_merge",
       "pull_request_read",
     ]);
+    expect(
+      searchTools(CATALOG, "PRs")
+        .tools.map((t) => t.name)
+        .slice(0, 3),
+    ).toEqual(["pull_request_create", "pull_request_merge", "pull_request_read"]);
     expect(prMatches).not.toContain("preview_open");
     expect(prMatches).not.toContain("t3_project_create");
     expect(prMatches).not.toContain("t3_attachment_prepare_upload");
@@ -344,11 +280,11 @@ describe("searchTools", () => {
     expect(output.notice).toContain("omitted");
   });
 
-  it("reports an oversized single-tool schema without suggesting another exact-name search and bounds fallback size", () => {
+  it("reports an oversized single-tool schema without suggesting another exact-name search and bounds JSON-escaped fallback size", () => {
     const singleHuge: ReadonlyArray<DiscoverableTool> = [
       {
         name: "t3_single_huge",
-        description: "d".repeat(600),
+        description: `${'"\\'.repeat(150)}\u0007${"d".repeat(300)}`,
         inputSchema: { type: "object", properties: { blob: { description: "x".repeat(9_000) } } },
       },
     ];
@@ -369,7 +305,7 @@ describe("parseToolCallRequest", () => {
   const formatUnknown = (unknown: ReadonlyArray<string>, accepted: string) =>
     `Unknown argument ${unknown.join(", ")}. Accepted arguments: ${accepted}.`;
 
-  it("accepts omitted, null, plain object, and JSON-stringified object arguments", () => {
+  it("accepts omitted, null, and plain object arguments while stripping undeclared toolSummary", () => {
     expect(parseToolCallRequest({ name: "t3_environment_read" }, CATALOG, formatUnknown)).toEqual({
       ok: true,
       name: "t3_environment_read",
@@ -390,7 +326,7 @@ describe("parseToolCallRequest", () => {
       parseToolCallRequest(
         {
           name: "t3_thread_read",
-          arguments: JSON.stringify({ threadId: "t1", toolSummary: "Read thread" }),
+          arguments: { threadId: "t1", toolSummary: "Read thread" },
         },
         CATALOG,
         formatUnknown,
@@ -402,19 +338,7 @@ describe("parseToolCallRequest", () => {
     });
   });
 
-  it("normalizes T3 MCP server prefixes for enabled tools and blocks meta tools", () => {
-    expect(
-      parseToolCallRequest(
-        { name: "mcp_t3-code_t3_thread_read", arguments: { threadId: "t1" } },
-        CATALOG,
-        formatUnknown,
-      ),
-    ).toEqual({
-      ok: true,
-      name: "t3_thread_read",
-      arguments: { threadId: "t1" },
-    });
-
+  it("blocks meta tools including server-prefixed names without rewriting non-meta names", () => {
     expect(
       parseToolCallRequest(
         { name: "mcp_t3-code_tool_call", arguments: {} },
@@ -427,20 +351,27 @@ describe("parseToolCallRequest", () => {
     });
 
     expect(
+      parseToolCallRequest({ name: "t3-code.tool_search", arguments: {} }, CATALOG, formatUnknown),
+    ).toEqual({
+      ok: false,
+      message: "Cannot invoke 'tool_search' via tool_call.",
+    });
+
+    expect(
       parseToolCallRequest(
-        { name: "mcp_t3-code_hidden_tool", arguments: {} },
+        { name: "mcp_t3-code_t3_thread_read", arguments: { threadId: "t1" } },
         CATALOG,
         formatUnknown,
       ),
     ).toEqual({
       ok: true,
-      name: "mcp_t3-code_hidden_tool",
-      arguments: {},
+      name: "mcp_t3-code_t3_thread_read",
+      arguments: { threadId: "t1" },
     });
   });
 
-  it("rejects non-object arguments, invalid JSON strings, and unknown top-level keys", () => {
-    for (const bad of ["[]", "{invalid", "42", [1], 123, true]) {
+  it("rejects non-object arguments including JSON strings and unknown top-level keys", () => {
+    for (const bad of ["{}", "[]", "{invalid", "42", [1], 123, true]) {
       expect(
         parseToolCallRequest({ name: "t3_thread_read", arguments: bad }, CATALOG, formatUnknown),
       ).toEqual({
@@ -458,7 +389,31 @@ describe("parseToolCallRequest", () => {
 });
 
 describe("formatToolCallInvalidParams", () => {
-  it("suggests matching enabled tools on not-found errors without leaking disabled tools", () => {
+  it("hints bare tool name on server-prefixed visible tools and suggests matches on typos without leaking disabled tools", () => {
+    expect(
+      formatToolCallInvalidParams(
+        "mcp_t3-code_t3_thread_read",
+        "Tool 'mcp_t3-code_t3_thread_read' not found",
+        CATALOG,
+      ),
+    ).toEqual({
+      kind: "not_found",
+      message:
+        "Tool 'mcp_t3-code_t3_thread_read' not found. Pass the bare tool name 't3_thread_read' without the server prefix.",
+    });
+
+    expect(
+      formatToolCallInvalidParams(
+        "t3-code.html_render",
+        "Tool 't3-code.html_render' not found",
+        CATALOG,
+      ),
+    ).toEqual({
+      kind: "not_found",
+      message:
+        "Tool 't3-code.html_render' not found. Pass the bare tool name 'html_render' without the server prefix.",
+    });
+
     const recovery = formatToolCallInvalidParams(
       "pull_request_get",
       "Tool 'pull_request_get' not found",
@@ -486,7 +441,7 @@ describe("formatToolCallInvalidParams", () => {
     expect(suggestTools(CATALOG, "disabled_secret")).not.toContain("disabled_secret");
   });
 
-  it("bounds Expected inputSchema output for oversized schemas and oversized error messages", () => {
+  it("bounds Expected inputSchema output and only directs to tool_search when the schema fits its budget", () => {
     const hugeTool: DiscoverableTool = {
       name: "t3_huge",
       description: "Huge schema tool.",
@@ -502,20 +457,32 @@ describe("formatToolCallInvalidParams", () => {
     expect(recovery.kind).toBe("validation");
     if (recovery.kind === "validation") {
       expect(Buffer.byteLength(recovery.text, "utf8")).toBeLessThanOrEqual(8_000);
-      expect(recovery.text).toContain("Accepted arguments: alpha, beta.");
-      expect(recovery.text).not.toContain("Expected inputSchema:");
+      expect(recovery.text).toBe("Invalid alpha\nAccepted arguments: alpha, beta.");
     }
 
+    const compactTool: DiscoverableTool = {
+      name: "t3_compact",
+      description: "Compact schema tool.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          alpha: { type: "string" },
+          beta: { type: "number" },
+        },
+      },
+    };
     const hugeError = formatToolCallInvalidParams(
-      "t3_huge",
+      "t3_compact",
       `Invalid value: ${"z".repeat(9_500)}`,
-      [hugeTool],
+      [compactTool],
       500,
     );
     expect(hugeError.kind).toBe("validation");
     if (hugeError.kind === "validation") {
       expect(Buffer.byteLength(hugeError.text, "utf8")).toBeLessThanOrEqual(500);
-      expect(hugeError.text).toContain("Accepted arguments: alpha, beta.");
+      expect(hugeError.text).toContain(
+        'Accepted arguments: alpha, beta. Call tool_search with query "t3_compact" for schema details.',
+      );
     }
   });
 });

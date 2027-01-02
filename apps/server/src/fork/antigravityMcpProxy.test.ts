@@ -387,7 +387,7 @@ it.effect(
           expect.arrayContaining(["t3_worktree_handoff", "t3_worktree_status", "t3_worktree_list"]),
         );
 
-        const prefixedNullCallRes = yield* httpClient.post("/mcp", {
+        const nullArgsCallRes = yield* httpClient.post("/mcp", {
           headers: sessionHeaders,
           body: HttpBody.text(
             JSON.stringify({
@@ -396,20 +396,20 @@ it.effect(
               method: "tools/call",
               params: {
                 name: "tool_call",
-                arguments: { name: "mcp_t3-code_t3_environment_read", arguments: null },
+                arguments: { name: "t3_environment_read", arguments: null },
               },
             }),
             "application/json",
           ),
         });
-        const prefixedNullCallBody = (yield* prefixedNullCallRes.json) as {
+        const nullArgsCallBody = (yield* nullArgsCallRes.json) as {
           error?: unknown;
           result?: { isError?: boolean };
         };
-        expect(prefixedNullCallBody.error).toBeUndefined();
-        expect(prefixedNullCallBody.result?.isError).not.toBe(true);
+        expect(nullArgsCallBody.error).toBeUndefined();
+        expect(nullArgsCallBody.result?.isError).not.toBe(true);
 
-        const stringifiedArgsRes = yield* httpClient.post("/mcp", {
+        const prefixedNameRes = yield* httpClient.post("/mcp", {
           headers: sessionHeaders,
           body: HttpBody.text(
             JSON.stringify({
@@ -418,18 +418,18 @@ it.effect(
               method: "tools/call",
               params: {
                 name: "tool_call",
-                arguments: { name: "t3_environment_read", arguments: "{}" },
+                arguments: { name: "mcp_t3-code_t3_environment_read", arguments: {} },
               },
             }),
             "application/json",
           ),
         });
-        const stringifiedArgsBody = (yield* stringifiedArgsRes.json) as {
-          error?: unknown;
-          result?: { isError?: boolean };
+        const prefixedNameBody = (yield* prefixedNameRes.json) as {
+          error?: { message?: string };
         };
-        expect(stringifiedArgsBody.error).toBeUndefined();
-        expect(stringifiedArgsBody.result?.isError).not.toBe(true);
+        expect(prefixedNameBody.error?.message).toBe(
+          "Tool 'mcp_t3-code_t3_environment_read' not found. Pass the bare tool name 't3_environment_read' without the server prefix.",
+        );
 
         const typoCallRes = yield* httpClient.post("/mcp", {
           headers: sessionHeaders,
