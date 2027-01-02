@@ -1,6 +1,11 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { TREE_CHAT_EXPORT_TOOL_NAME, TreeChatError } from "@t3tools/contracts/fork/treeChat";
+import {
+  TREE_CHAT_DELETE_TOOL_NAME,
+  TREE_CHAT_EDIT_TOOL_NAME,
+  TREE_CHAT_EXPORT_TOOL_NAME,
+  TreeChatError,
+} from "@t3tools/contracts/fork/treeChat";
 import { TREE_CHAT_DIRECT_TOOLS } from "@t3tools/provider-core/server/fork/directTools";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,8 +24,14 @@ import { threadWorkspaceRoot } from "../../project/threadWorkspaceRoot.ts";
 import { WorkspaceFileSystem } from "../../workspace/WorkspaceFileSystem.ts";
 import { isTreeChatPanelEnvEnabled } from "./treeChatCapability.ts";
 
+const CLAUDE_NON_READ_ONLY_TREE_CHAT_TOOLS = new Set<string>([
+  TREE_CHAT_EDIT_TOOL_NAME,
+  TREE_CHAT_DELETE_TOOL_NAME,
+  TREE_CHAT_EXPORT_TOOL_NAME,
+]);
+
 export const CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS: ReadonlyArray<string> =
-  TREE_CHAT_DIRECT_TOOLS.filter((name) => name !== TREE_CHAT_EXPORT_TOOL_NAME).map(
+  TREE_CHAT_DIRECT_TOOLS.filter((name) => !CLAUDE_NON_READ_ONLY_TREE_CHAT_TOOLS.has(name)).map(
     (name) => `mcp__t3-code__${name}`,
   );
 
