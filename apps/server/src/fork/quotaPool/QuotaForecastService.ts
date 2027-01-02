@@ -76,7 +76,7 @@ const ROLLING_WINDOW_TOLERANCE_SECONDS = 90;
 const MIN_ROLLING_SPAN_SECONDS = 600;
 const MAX_HISTORY_CACHE_ENTRIES = 32;
 const MAX_RECENT_ROLLING_QUERIES = 12;
-const ACTIVE_HISTORY_WARM_WINDOW_MS = 24 * 60 * 60_000;
+const ACTIVE_HISTORY_WARM_WINDOW_MS = 6 * 60_000;
 const BACKGROUND_WARM_INTERVAL_MS = 2 * 60_000;
 
 interface RecentRollingQuery {
@@ -201,12 +201,13 @@ const makeInternal = Effect.gen(function* () {
 
   const readEnabledPoolSources = Effect.fnUntraced(function* (
     skipSourceIds?: ReadonlyArray<UsageLimitSourceId>,
-  ): Effect.fn.Return<ReadonlyArray<ResolvedPoolSource>> {
+  ): Effect.fn.Return<ReadonlyArray<ResolvedPoolSource> | null> {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.orElseSucceed((): ServerSettings | null => null),
     );
+    if (settings === null) return null;
     const skipped = skipSourceIds?.length ? new Set<string>(skipSourceIds) : undefined;
-    const enabled = Object.entries(settings?.usageLimitSources ?? {}).filter(
+    const enabled = Object.entries(settings.usageLimitSources).filter(
       ([id, config]) => config.enabled && config.kind === "pool" && !skipped?.has(id),
     );
     return yield* Effect.forEach(enabled, ([id, config]) => resolvePoolSource(id, config), {
@@ -248,6 +249,7 @@ const makeInternal = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const nowSeconds = nowMs / 1000;
     const poolSources = yield* readEnabledPoolSources(input.skipSourceIds);
+    if (poolSources === null) return { now: nowSeconds, sources: [] };
     const rolling = rollingQueryShape(input, nowSeconds);
     if (poolSources.length === 0) {
       if (rolling !== null) recentRollingQueries.delete(rolling.shapeKey);
