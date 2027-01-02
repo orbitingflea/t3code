@@ -5,9 +5,11 @@ import {
   createPersistedPositionMemory,
   deferCodeRestore,
   flushAllPersistedPreviewPositions,
-  hasPendingCodeRestore,
+  pendingCodeRestore,
   previewPositionPersistence,
+  restoreCodeScroll,
   saveCodeScroll,
+  saveCodeScrollBeforeClose,
   trackCodeScroll,
 } from "./previewPositionStorage";
 
@@ -563,13 +565,13 @@ describe("previewPositionStorage", () => {
     deferCodeRestore(state, saved, 3800);
 
     // Trailing scroll event at the same clamped scrollTop must not cancel the deferred restore.
-    expect(hasPendingCodeRestore(state, 3800)).toBe(true);
-    expect(hasPendingCodeRestore(state, 1200)).toBe(false);
+    expect(pendingCodeRestore(state, 3800)).toEqual(saved);
+    expect(pendingCodeRestore(state, 1200)).toBeNull();
     trackCodeScroll("file-clamped", state, null, 0, () => ({ line: 180, offset: 0 }));
     state.scrollContainer!.onscroll?.(new Event("scroll"));
-    expect(hasPendingCodeRestore(state, 3800)).toBe(true);
+    expect(pendingCodeRestore(state, 3800)).toEqual(saved);
     expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 0)).toBe(true);
-    expect(hasPendingCodeRestore(state, 3800)).toBe(false);
+    expect(pendingCodeRestore(state, 3800)).toBeNull();
     expect(state.position).toEqual(saved);
 
     // Closing at the clamped scrollTop keeps the deferred saved position intact.
@@ -582,5 +584,58 @@ describe("previewPositionStorage", () => {
     deferCodeRestore(state, saved, 3800);
     (state.scrollContainer as { scrollTop: number }).scrollTop = 1200;
     expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 0)).toBe(false);
+  });
+
+  it("keeps a deferred code restore when increasing preview height clamps scrollTop to a lower maximum", () => {
+    const container = {
+      scrollTop: 3800,
+      scrollHeight: 4200,
+      clientHeight: 400,
+      onscroll: null as ((event: Event) => void) | null,
+    };
+    const state = {
+      scrollContainer: container as unknown as HTMLElement,
+      cancelRestore: null,
+      handledRequestId: null,
+      revealedScrollTop: null,
+      position: { line: 180, offset: 0 } as { line: number | null; offset: number } | null,
+    };
+    const saved = { line: 210, offset: 4 };
+    saveCodeScrollBeforeClose("file-height-grow", saved, null, 1);
+    deferCodeRestore(state, saved, 3800);
+    trackCodeScroll("file-height-grow", state, null, 1, () => ({ line: 165, offset: 0 }));
+
+    // Increasing preview height lowers maxScrollTop from 3800 to 3600; browser clamps scrollTop.
+    container.clientHeight = 600;
+    container.scrollTop = 3600;
+    container.onscroll?.(new Event("scroll"));
+    expect(pendingCodeRestore(state, 3600)).toEqual(saved);
+    expect(state.position).toEqual({ line: 180, offset: 0 });
+    expect(restoreCodeScroll("file-height-grow", null, 1).position).toEqual(saved);
+
+    // Saving before close during a deferred restore stamps the dialog request ID for panel handoff.
+    const pending = pendingCodeRestore(state, 3600);
+    expect(pending).toEqual(saved);
+    saveCodeScrollBeforeClose("file-height-grow", pending, null, 7);
+    expect(restoreCodeScroll("file-height-grow", null, 7)).toEqual({
+      handledRequestId: 7,
+      latestRequestId: 7,
+      position: saved,
+    });
+
+    // Remaining content arrives and grows scrollHeight; deferred restore still consumes.
+    container.scrollHeight = 9000;
+    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1)).toBe(true);
+    expect(state.position).toEqual(saved);
+
+    // Genuine user scroll above the clamped bottom still cancels the deferred restore.
+    container.scrollHeight = 4200;
+    container.clientHeight = 600;
+    container.scrollTop = 3600;
+    deferCodeRestore(state, saved, 3600);
+    container.scrollTop = 2400;
+    container.onscroll?.(new Event("scroll"));
+    expect(pendingCodeRestore(state, 2400)).toBeNull();
+    expect(state.position).toEqual({ line: 165, offset: 0 });
   });
 });

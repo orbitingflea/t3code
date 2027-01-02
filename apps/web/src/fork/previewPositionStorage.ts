@@ -439,10 +439,30 @@ export function saveCodeScrollBeforeClose(
   });
 }
 
-const pendingCodeRestores = new WeakMap<
-  CodeScrollState,
-  { readonly position: CodeReadingPosition; readonly scrollTop: number }
->();
+interface PendingCodeRestore {
+  readonly position: CodeReadingPosition;
+  scrollTop: number;
+}
+
+const pendingCodeRestores = new WeakMap<CodeScrollState, PendingCodeRestore>();
+
+function isPendingCodeRestoreUnmoved(
+  pending: PendingCodeRestore,
+  container: HTMLElement | null,
+  scrollTop = container?.scrollTop,
+): boolean {
+  if (scrollTop === undefined) return true;
+  if (Math.abs(scrollTop - pending.scrollTop) <= 1) return true;
+  if (!container) return false;
+  const { scrollHeight, clientHeight } = container;
+  if (!Number.isFinite(scrollHeight) || !Number.isFinite(clientHeight)) return false;
+  const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
+  if (scrollTop < pending.scrollTop && Math.abs(scrollTop - maxScrollTop) <= 1) {
+    pending.scrollTop = scrollTop;
+    return true;
+  }
+  return false;
+}
 
 /** Keeps a streamed code view's saved position pending until more content arrives. */
 export function deferCodeRestore(
@@ -453,13 +473,16 @@ export function deferCodeRestore(
   pendingCodeRestores.set(state, { position, scrollTop });
 }
 
-/** Whether a deferred streamed restore is still waiting at the container's current scroll top. */
-export function hasPendingCodeRestore(state: CodeScrollState, scrollTop?: number): boolean {
+/** Returns the deferred saved position while the container has not scrolled away from it. */
+export function pendingCodeRestore(
+  state: CodeScrollState,
+  scrollTop?: number,
+): CodeReadingPosition | null {
   const pending = pendingCodeRestores.get(state);
-  return (
-    pending !== undefined &&
-    (scrollTop === undefined || Math.abs(scrollTop - pending.scrollTop) <= 1)
-  );
+  if (pending === undefined) return null;
+  return isPendingCodeRestoreUnmoved(pending, state.scrollContainer, scrollTop)
+    ? pending.position
+    : null;
 }
 
 /** Claims a deferred streamed restore once the viewer renders again without user scrolling. */
@@ -473,7 +496,7 @@ export function consumeDeferredCodeRestore(
   if (pending === undefined) return false;
   pendingCodeRestores.delete(state);
   const revealPending = revealLine !== null && state.handledRequestId !== revealRequestId;
-  if (revealPending || Math.abs(scrollContainer.scrollTop - pending.scrollTop) > 1) return false;
+  if (revealPending || !isPendingCodeRestoreUnmoved(pending, scrollContainer)) return false;
   state.position = pending.position;
   return true;
 }
@@ -491,7 +514,7 @@ export function saveCodeScroll(
   pendingCodeRestores.delete(state);
   if (
     pending !== undefined &&
-    (scrollTop === undefined || Math.abs(scrollTop - pending.scrollTop) <= 1)
+    isPendingCodeRestoreUnmoved(pending, state.scrollContainer, scrollTop)
   ) {
     state.position = pending.position;
     return;
@@ -520,7 +543,7 @@ export function trackCodeScroll(
   container.onscroll = () => {
     if (state.scrollContainer !== container || state.cancelRestore !== null) return;
     const pending = pendingCodeRestores.get(state);
-    if (pending !== undefined && Math.abs(container.scrollTop - pending.scrollTop) <= 1) return;
+    if (pending !== undefined && isPendingCodeRestoreUnmoved(pending, container)) return;
     pendingCodeRestores.delete(state);
     const position = readPosition(container);
     if (sameCodePosition(position, state.position)) return;
