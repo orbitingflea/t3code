@@ -13,6 +13,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { HIDDEN_THREAD_TAG } from "@t3tools/contracts/fork/sidebarHidden";
+import { voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadShell,
@@ -159,6 +160,15 @@ describe("startup agent activity", () => {
         }),
         shell({ id: ThreadId.make("idle"), status: "idle" }),
         shell({ id: ThreadId.make("missing-project"), projectId: ProjectId.make("missing") }),
+        shell({
+          id: voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1")),
+          lineage: {
+            rootThreadId: SECOND_THREAD_ID,
+            parentThreadId: voiceFastThreadIdOf(SECOND_THREAD_ID),
+            relationshipToParent: "fork",
+            sideChatContextThreadId: SECOND_THREAD_ID,
+          },
+        }),
       ],
     });
     assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed]);
@@ -874,6 +884,51 @@ describe("AgentAwarenessRelay", () => {
       assert.deepEqual(
         publications.map((publication) => publication.state?.phase ?? null),
         ["completed", null, "failed"],
+      );
+    }),
+  );
+
+  it.effect("never publishes voice-fast compaction forks even without sideChat lineage", () =>
+    Effect.gen(function* () {
+      const compactionId = voiceFastThreadIdOf(ThreadId.make("voice-fast-compaction:1"));
+      const compactionShell = shell({
+        id: compactionId,
+        lineage: {
+          rootThreadId: SECOND_THREAD_ID,
+          parentThreadId: voiceFastThreadIdOf(SECOND_THREAD_ID),
+          relationshipToParent: "fork",
+          sideChatContextThreadId: SECOND_THREAD_ID,
+        },
+      });
+      const readShell = (threadId: ThreadId) =>
+        Effect.succeed(threadId === compactionId ? compactionShell : null);
+      const first = yield* makeTestRelay({ readShell });
+      yield* first.relay.publishThread(compactionId);
+      yield* TestClock.adjust("5 seconds");
+      yield* first.relay.drain;
+      assert.equal(first.publications.length, 0);
+
+      yield* first.secrets.set(
+        AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
+        new TextEncoder().encode(JSON.stringify([compactionId])),
+      );
+      const restarted = yield* makeTestRelay({ sharedSecrets: first.secrets, readShell });
+      yield* restarted.relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* restarted.relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* restarted.relay.drain;
+      assert.equal(restarted.publications.length, 1);
+      assert.isTrue(
+        decodeURIComponent(restarted.publications[0]?.url ?? "").includes(
+          `/threads/${compactionId}/`,
+        ),
+      );
+      assert.equal(restarted.publications[0]?.state, null);
+      const remaining = yield* first.secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET);
+      assert.equal(
+        Option.isSome(remaining) ? new TextDecoder().decode(remaining.value) : null,
+        "[]",
       );
     }),
   );

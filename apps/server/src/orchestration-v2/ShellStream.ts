@@ -533,7 +533,10 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
       .withTransaction(
         Effect.gen(function* () {
           const selection = trims
-            ? selectSubscriberThreads(yield* input.listShellIndex, input.options)
+            ? selectSubscriberThreads(
+                (yield* input.listShellIndex).filter(({ id }) => !isVoiceFastThreadId(id)),
+                input.options,
+              )
             : undefined;
           return {
             facts: selection?.facts,

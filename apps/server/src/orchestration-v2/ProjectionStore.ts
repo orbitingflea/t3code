@@ -19,6 +19,7 @@ import {
   NodeId,
   ProjectId,
 } from "@t3tools/contracts/baseSchemas";
+import { VOICE_FAST_ID_PREFIX } from "@t3tools/contracts/fork/voiceDuplex";
 import { type GuestShareListResult, pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import {
   isIntermediateCheckpointBaseline,
@@ -16015,6 +16016,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return sql`CASE WHEN ${indexedField("$.lineage.rootThreadId")} IS NULL
           THEN ${raw} ELSE ${indexedField(path)} END`;
       };
+      const notVoiceFastSql = sql.literal(
+        `substr(t.thread_id, 1, ${VOICE_FAST_ID_PREFIX.length}) <> '${VOICE_FAST_ID_PREFIX}'`,
+      );
       // ISO strings in one format, so string order is time order.
       const older = sql`
         SELECT t.thread_id, t.project_id,
@@ -16024,6 +16028,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
+          AND ${notVoiceFastSql}
           AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
           AND ${field("$.lineage.sideChat")} IS NOT 1
           AND ${field("$.lineage.workflowStep")} IS NOT 1
