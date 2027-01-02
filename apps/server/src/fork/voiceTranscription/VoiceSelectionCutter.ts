@@ -20,6 +20,7 @@ import { readPcm16Wav } from "../pcm16Wav.ts";
 
 const SAMPLE_RATE = 16_000;
 const MAX_PCM_BYTES = 64 * 1024 * 1024;
+const MAX_AUDIO_FILE_BYTES = MAX_PCM_BYTES + 64 * 1024;
 const FRAME_SAMPLES = SAMPLE_RATE / 50;
 const MIN_SPEECH_FRAMES = 4;
 const MIN_SPEECH_RMS = 60;
@@ -95,10 +96,14 @@ const make = Effect.gen(function* () {
   const decodeVoice = yield* makeVoiceDecoder;
 
   const readPcm = Effect.fn("VoiceSelectionCutter.readPcm")(function* (path: string) {
+    const info = yield* fileSystem.stat(path);
+    if (info.size > MAX_AUDIO_FILE_BYTES) return Option.none<Uint8Array>();
     const bytes = yield* fileSystem.readFile(path);
     const wav = readPcm16Wav(bytes);
     if (!wav.ok) return yield* decodeVoice(bytes, MAX_PCM_BYTES);
-    return wav.sampleRate === SAMPLE_RATE && wav.channels === 1
+    return wav.sampleRate === SAMPLE_RATE &&
+      wav.channels === 1 &&
+      wav.s16le.byteLength <= MAX_PCM_BYTES
       ? Option.some(wav.s16le)
       : Option.none<Uint8Array>();
   });
@@ -106,11 +111,17 @@ const make = Effect.gen(function* () {
   const cut = Effect.fn("VoiceSelectionCutter.cut")(
     function* (message: OrchestrationV2ConversationMessage) {
       const voice = extractLiveVoiceContext(message.context);
-      const timesMs = liveVoiceSelectionsOf(voice).map(({ atMs }) => atMs);
+      const selections = liveVoiceSelectionsOf(voice);
       const recordings = chatVoiceAttachments(message);
       // The fast agent follows a list of times in one recording better than a split one.
       if (voice?.duplex?.track === "fast" || recordings.length !== 1) return Option.none();
-      if (!timesMs.some((atMs) => atMs > 0)) return Option.none();
+      if (
+        selections.some((selection) => selection.atMs === undefined) ||
+        !selections.some((selection) => (selection.atMs ?? 0) > 0)
+      ) {
+        return Option.none();
+      }
+      const timesMs = selections.map((selection) => selection.atMs!);
       const [recording] = recordings;
       const path = resolveAttachmentPath({ attachmentsDir, attachment: recording! });
       const s16le = path === null ? Option.none<Uint8Array>() : yield* readPcm(path);

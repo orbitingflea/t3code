@@ -686,31 +686,21 @@ export function useVoiceInputSessionActivity<T>(
 }
 
 // Editors register the owner they show, so the indicator appears only while its draft is off screen.
-const presentedOwners = new Map<string, Array<Window | null>>();
+const presentedOwners = new Map<string, number>();
 const presentationListeners = new Set<() => void>();
 
-/** The windows that show an editor: this page's and its thread pop-outs'. */
-export function presentedVoiceOwnerWindows(): Set<Window> {
-  return new Set([...presentedOwners.values()].flat().filter((view) => view !== null));
-}
-
-export function presentVoiceOwner(ownerKey: string, ownerWindow: Window | null = null): () => void {
-  const list = presentedOwners.get(ownerKey);
-  if (list) list.push(ownerWindow);
-  else presentedOwners.set(ownerKey, [ownerWindow]);
+export function presentVoiceOwner(ownerKey: string): () => void {
+  presentedOwners.set(ownerKey, (presentedOwners.get(ownerKey) ?? 0) + 1);
   for (const listener of presentationListeners) listener();
   return () => {
-    const current = presentedOwners.get(ownerKey);
-    if (current) {
-      const idx = current.lastIndexOf(ownerWindow);
-      if (idx >= 0) current.splice(idx, 1);
-      if (current.length === 0) presentedOwners.delete(ownerKey);
-    }
+    const count = (presentedOwners.get(ownerKey) ?? 0) - 1;
+    if (count > 0) presentedOwners.set(ownerKey, count);
+    else presentedOwners.delete(ownerKey);
     for (const listener of presentationListeners) listener();
   };
 }
 
-export function subscribeVoiceOwnerPresentation(listener: () => void): () => void {
+function subscribeVoiceOwnerPresentation(listener: () => void): () => void {
   presentationListeners.add(listener);
   return () => presentationListeners.delete(listener);
 }

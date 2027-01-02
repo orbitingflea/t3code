@@ -67,3 +67,75 @@ it("reads only the text that the chat displays, and nothing once it is covered",
     page.remove();
   }
 });
+
+it("excludes text covered by a floating preview or clipped horizontally in a code block", () => {
+  const page = document.createElement("div");
+  page.innerHTML = `<div data-chat-column style="position:fixed;inset:0 auto auto 0;width:400px;height:200px;font:16px/20px monospace">
+    <div id="scroll" style="height:200px;overflow:auto">
+      <div data-timeline-row-id="1" data-timeline-row-kind="message">
+        <div style="height:40px">top visible text</div>
+        <pre id="code" style="margin:0;height:40px;width:6ch;overflow:auto;white-space:pre">0123456789HIDDEN\nabcdefghijSECRET</pre>
+        <div style="height:40px">middle text</div>
+        <div style="height:80px">lower hidden behind preview</div>
+      </div>
+    </div>
+  </div>`;
+  document.body.append(page);
+  const scroll = page.querySelector<HTMLElement>("#scroll")!;
+  const code = page.querySelector<HTMLElement>("#code")!;
+  const unregister = registerChatTimeline(scroll, () => scopedThreadKey(target));
+  const host = document.createElement("div");
+  host.style.display = "contents";
+  const preview = document.createElement("div");
+  preview.style.cssText =
+    "position:fixed;left:0;top:100px;width:400px;height:100px;background:white";
+  host.append(preview);
+  document.body.append(host);
+  try {
+    const first = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
+    expect(first).toContain("top visible text");
+    expect(first).toContain("012345");
+    expect(first).not.toContain("HIDDEN");
+    expect(first).not.toContain("SECRET");
+    expect(first).not.toContain("lower hidden behind preview");
+
+    code.scrollLeft = code.scrollWidth;
+    const scrolled = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
+    expect(scrolled).toContain("HIDDEN");
+    expect(scrolled).toContain("SECRET");
+    expect(scrolled).not.toContain("012345");
+    expect(scrolled).not.toContain("lower hidden behind preview");
+
+    host.style.display = "block";
+    host.style.height = "0px";
+    const portaled = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
+    expect(portaled).toContain("top visible text");
+    expect(portaled).not.toContain("lower hidden behind preview");
+  } finally {
+    unregister();
+    host.remove();
+    page.remove();
+  }
+});
+
+it("clips right-to-left text horizontally according to rendered glyph positions", () => {
+  const page = document.createElement("div");
+  page.innerHTML = `<div data-chat-column style="position:fixed;inset:0 auto auto 0;width:400px;height:120px;font:16px/20px monospace">
+    <div id="scroll" style="height:120px;overflow:auto">
+      <div data-timeline-row-id="1" data-timeline-row-kind="message">
+        <div id="rtl" dir="rtl" style="height:30px;width:5ch;overflow:auto;white-space:pre">אבגדהוזחטי</div>
+      </div>
+    </div>
+  </div>`;
+  document.body.append(page);
+  const scroll = page.querySelector<HTMLElement>("#scroll")!;
+  const unregister = registerChatTimeline(scroll, () => scopedThreadKey(target));
+  try {
+    const shown = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
+    expect(shown).toContain("אבג");
+    expect(shown).not.toContain("חטי");
+  } finally {
+    unregister();
+    page.remove();
+  }
+});

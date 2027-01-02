@@ -978,8 +978,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           voiceTranscripts: {
             "voice-1": {
               status: "completed",
-              transcript: "Spoken follow-up",
-              selectionOffsets: [7, 16],
+              transcript: `Spoken follow-up https://t3.test/api/hooks/h/${"z".repeat(30)} done`,
+              selectionOffsets: [7, 16, 22, 48],
               updatedAt: "2026-12-20T01:00:00.000Z",
             },
           },
@@ -990,6 +990,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
                 selections: [
                   { atMs: 900, text: "save button" },
                   { atMs: 1_900, text: `https://t3.test/api/hooks/h/${"s".repeat(43)}` },
+                  { atMs: 2_200, text: "host" },
+                  { atMs: 2_500, text: "webhook" },
                 ],
               }),
             ],
@@ -1026,6 +1028,10 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(text).toContain('Spoken [selected: "save button"] follow-up');
         expect(text).toContain("[withheld]");
         expect(text).not.toContain("sss");
+        expect(text).not.toContain("zzz");
+        expect(text).toContain(
+          'https://t3.test/api/hooks/h/[withheld] [selected: "host"] [selected: "webhook"] done',
+        );
         expect(text).toContain("<assistant_citations>");
         expect(text).toContain("Quoted excerpt");
         expect(text).toContain("Clarify this");
@@ -1964,6 +1970,91 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           .pipe(Effect.flip);
         expect(badRead.code).toBe("invalid_request");
         expect(badRead.message).toContain("runId cannot be combined with itemId");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("replaces raw DEL in trace tool arguments and error output", () =>
+    Effect.gen(function* () {
+      const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const projection = makeProjection(shell, {
+        runs: [makeRun({ id: activeRunId, ordinal: 1, status: "completed" })],
+      });
+      const cmdItemId = TurnItemId.make("turn-item-trace-del-cmd");
+      const toolItemId = TurnItemId.make("turn-item-trace-del-tool");
+      const commonItem = {
+        threadId: parentThreadId,
+        runId: activeRunId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "failed" as const,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      const rows: ReadonlyArray<OrchestrationV2ThreadProjection["visibleTurnItems"][number]> = [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: cmdItemId,
+          item: {
+            ...commonItem,
+            id: cmdItemId,
+            ordinal: 0,
+            type: "command_execution",
+            input: "echo a\u007fb",
+            output: "err\u007fdetail",
+            exitCode: 1,
+            title: "cmd\u007ftitle",
+          },
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: toolItemId,
+          item: {
+            ...commonItem,
+            id: toolItemId,
+            ordinal: 1,
+            type: "dynamic_tool",
+            toolName: "custom_tool",
+            input: { payload: "arg\u007fval", nested: ["x\u007fy"] },
+            output: { isError: true, error: "tool\u007ffail" },
+            title: null,
+          },
+        },
+      ];
+      const layer = layerService({
+        getTimelinePage: () =>
+          Effect.succeed({
+            items: rows,
+            totalItems: rows.length,
+            hasMore: false,
+            hasEarlier: false,
+          }),
+        getThreadRecords: () => Effect.succeed(projection),
+        getProjectThreadRecords: () => Effect.succeed(projection),
+        getRunCount: () => Effect.succeed(1),
+        getThreadShell: () => Effect.succeed(shell),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const page = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "trace",
+          limit: 10,
+        });
+        const serialized = JSON.stringify(page);
+        expect(serialized).not.toContain("\u007f");
+        expect(page.items[0]?.args).toEqual({ command: "echo a␡b" });
+        expect(page.items[0]?.output).toBe("exit=1: err␡detail");
+        expect(page.items[1]?.args).toEqual({ payload: "arg␡val", nested: ["x␡y"] });
+        expect(page.items[1]?.output).toBe("tool␡fail");
       }).pipe(Effect.provide(layer));
     }),
   );

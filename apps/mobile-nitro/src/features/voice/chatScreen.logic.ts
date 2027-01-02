@@ -8,6 +8,9 @@ interface MeasuredMessage {
   readonly key: string;
   readonly top: number;
   readonly bottom: number;
+  /** Vertical bounds of the message's text when the row also shows images or controls. */
+  readonly textTop?: number;
+  readonly textBottom?: number;
   readonly readMarkdown: () => string;
 }
 
@@ -24,14 +27,22 @@ export function describeChatScreen(input: {
   const { top, bottom, lastKey, rows } = input;
   if (lastKey === undefined) return { shows: "nothing" };
   const visibleText = rows
-    .filter((row) => row.bottom > top && row.top < bottom && row.bottom > row.top)
-    .sort((a, b) => a.top - b.top)
-    .map((row) => {
+    .map((row) => ({
+      row,
+      textTop: row.textTop ?? row.top,
+      textBottom: row.textBottom ?? row.bottom,
+    }))
+    .filter(
+      ({ textTop, textBottom }) => textBottom > top && textTop < bottom && textBottom > textTop,
+    )
+    .sort((a, b) => a.textTop - b.textTop)
+    .map(({ row, textTop, textBottom }) => {
       const text = markdownVisibleText(row.readMarkdown());
       const at = (y: number) =>
-        Math.round(Math.min(1, Math.max(0, (y - row.top) / (row.bottom - row.top))) * text.length);
+        Math.round(Math.min(1, Math.max(0, (y - textTop) / (textBottom - textTop))) * text.length);
       return text.slice(at(top), at(bottom));
     })
+    .filter((part) => part.length > 0)
     .join("\n");
   const last = rows.find((row) => row.key === lastKey);
   return {

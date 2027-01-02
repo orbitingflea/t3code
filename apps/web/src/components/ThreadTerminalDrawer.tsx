@@ -846,7 +846,11 @@ function TerminalSessionViewport({
           void sendTerminalInput(data, readMessages()(msg("Terminal write failed")), "reply"),
         onResize: (cols, rows) => void resizeTerminal(cols, rows),
         onSelectionChange: () =>
-          notifyTerminalSelection(mount, () => terminalRef.current?.getSelection() ?? ""),
+          notifyTerminalSelection(
+            mount,
+            () => terminalRef.current?.getSelection() ?? "",
+            environmentId,
+          ),
         beforeKey: (event) => handleBeforeKey(event),
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),

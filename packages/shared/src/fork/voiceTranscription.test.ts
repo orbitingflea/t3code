@@ -147,9 +147,21 @@ describe("voiceTranscription shared helpers", () => {
 
   it("transcribes the audio files of a spoken message under any name, and others by recorder name", () => {
     const wav = voiceAttachment("att-wav", "u-1-1.wav");
+    const xWav: ChatFileAttachment = {
+      ...voiceAttachment("att-x-wav", "meeting-1.wav"),
+      mimeType: "audio/x-wav",
+    };
     const m4a: ChatFileAttachment = {
       ...voiceAttachment("att-m4a", "u-1-2.m4a"),
       mimeType: "audio/mp4",
+    };
+    const m4aAlias: ChatFileAttachment = {
+      ...voiceAttachment("att-m4a-alias", "meeting-2.m4a"),
+      mimeType: "audio/m4a",
+    };
+    const xM4a: ChatFileAttachment = {
+      ...voiceAttachment("att-x-m4a", "meeting-3.m4a"),
+      mimeType: "audio/x-m4a",
     };
     const recorded: ChatFileAttachment = {
       ...voiceAttachment("att-recorded", "recording-1734300000000-51408ms.m4a"),
@@ -162,7 +174,7 @@ describe("voiceTranscription shared helpers", () => {
     const transcribed = (surface?: "meeting" | "typed") =>
       Object.keys(
         buildInitialVoiceTranscripts({
-          attachments: [wav, m4a, recorded, notes],
+          attachments: [wav, xWav, m4a, m4aAlias, xM4a, recorded, notes],
           context: {
             version: 1,
             records: [
@@ -176,8 +188,22 @@ describe("voiceTranscription shared helpers", () => {
         }) ?? {},
       );
 
-    expect(transcribed("meeting")).toEqual(["att-wav", "att-m4a", "att-recorded"]);
-    expect(transcribed()).toEqual(["att-wav", "att-m4a", "att-recorded"]);
+    expect(transcribed("meeting")).toEqual([
+      "att-wav",
+      "att-x-wav",
+      "att-m4a",
+      "att-m4a-alias",
+      "att-x-m4a",
+      "att-recorded",
+    ]);
+    expect(transcribed()).toEqual([
+      "att-wav",
+      "att-x-wav",
+      "att-m4a",
+      "att-m4a-alias",
+      "att-x-m4a",
+      "att-recorded",
+    ]);
     expect(transcribed("typed")).toEqual(["att-recorded"]);
   });
 

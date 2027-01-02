@@ -5,6 +5,7 @@ import {
   formatLiveVoiceSelections,
   insertSelectionMarks,
   limitLiveVoiceSelections,
+  liveVoiceSelectionsOf,
   normalizeLiveVoiceSelectedText,
 } from "./liveVoiceSelections.ts";
 
@@ -78,5 +79,47 @@ describe("live voice selections", () => {
     expect(
       insertSelectionMarks({ transcript, offsets: [0], selections: chosen, style: "numbered" }),
     ).toBe(transcript);
+  });
+
+  it("keeps legacy selectedText untimed and omits inline marks for it", () => {
+    const legacy = liveVoiceSelectionsOf({ selectedText: "chosen at end" });
+    expect(legacy).toEqual([{ text: "chosen at end" }]);
+    const formatted = formatLiveVoiceSelections(legacy)!;
+    expect(formatted).toContain("[selection 1]:\nchosen at end");
+    expect(formatted).not.toContain("before speaking");
+    expect(formatted).not.toContain("Times are seconds");
+    expect(
+      insertSelectionMarks({
+        transcript: "Look at this please.",
+        offsets: [0],
+        selections: legacy,
+        style: "numbered",
+      }),
+    ).toBe("Look at this please.");
+  });
+
+  it("withholds webhook tokens before shortening long or budgeted selections", () => {
+    const secret = "s".repeat(43);
+    const webhookUrl = `https://t3.test/api/hooks/h/${secret}`;
+    const longSelection = `${"a".repeat(2_200)} ${webhookUrl}`;
+    const normalized = normalizeLiveVoiceSelectedText(longSelection)!;
+    expect(normalized).toContain("[withheld]");
+    expect(normalized).not.toContain("sssss");
+
+    const budgeted = limitLiveVoiceSelections([
+      { atMs: 1_000, text: `${"a".repeat(200)} ${webhookUrl}` },
+      ...Array.from({ length: 14 }, (_, index) => ({
+        atMs: 2_000 + index,
+        text: `${index}`.repeat(1_000),
+      })),
+    ]);
+    expect(budgeted[0]!.text).toContain("[withheld]");
+    expect(budgeted[0]!.text).not.toContain("sssss");
+
+    const held = limitLiveVoiceSelections([
+      { atMs: 0, text: `${"a".repeat(200)} ${webhookUrl}`, held: true },
+    ]);
+    expect(held[0]!.text).toContain("[withheld]");
+    expect(held[0]!.text).not.toContain("sssss");
   });
 });

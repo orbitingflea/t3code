@@ -5,7 +5,7 @@ import { LiveVoiceSelectionTracker } from "./liveVoiceSelectionTracker.ts";
 const page = {};
 
 describe("LiveVoiceSelectionTracker", () => {
-  it("keeps selections made shortly before and during speech, even ones already cleared", () => {
+  it("keeps selections made shortly before and during speech, and leaves post-speech ones for later", () => {
     const tracker = new LiveVoiceSelectionTracker();
     tracker.record(page, "long gone", 0);
     tracker.record(page, "just before", 9_000);
@@ -16,7 +16,9 @@ describe("LiveVoiceSelectionTracker", () => {
       { atMs: -12_000, text: "long gone" },
       { atMs: -3_000, text: "just before" },
       { atMs: 1_000, text: "during" },
-      { atMs: 4_000, text: "after the last word" },
+    ]);
+    expect(tracker.take({ threadKey: "a", startedAt: 18_000, durationMs: 4_000 })).toEqual([
+      { atMs: -1_000, text: "after the last word" },
     ]);
   });
 
@@ -61,6 +63,40 @@ describe("LiveVoiceSelectionTracker", () => {
       { atMs: 0, text: "in the chat", held: true },
       { atMs: 0, text: "in the terminal", held: true },
       { atMs: 2_000, text: "chosen next" },
+    ]);
+  });
+
+  it("does not mark selections dropped by the selection limit as sent", () => {
+    const tracker = new LiveVoiceSelectionTracker();
+    const terminal = {};
+    tracker.record(terminal, "pinned terminal output", 0);
+    for (let index = 1; index <= 20; index += 1) {
+      tracker.record(page, `selection ${index}`, index * 100);
+    }
+    const first = tracker.take({ threadKey: "a", startedAt: 1_000, durationMs: 3_000 });
+    expect(first).toHaveLength(20);
+    expect(first.some((item) => item.text === "pinned terminal output")).toBe(false);
+
+    const second = tracker.take({ threadKey: "a", startedAt: 5_000, durationMs: 1_000 });
+    expect(second).toContainEqual({ atMs: -5_000, text: "pinned terminal output" });
+  });
+
+  it("keeps full text in a queued message when an earlier send fails before markSent", () => {
+    const tracker = new LiveVoiceSelectionTracker();
+    tracker.record(page, "important error trace", 0);
+    const firstBatch = tracker.prepare({ threadKey: "a", startedAt: 1_000, durationMs: 1_000 });
+    const secondBatch = tracker.prepare({ threadKey: "a", startedAt: 3_000, durationMs: 1_000 });
+
+    const first = firstBatch.resolve();
+    expect(first.selections).toEqual([{ atMs: -1_000, text: "important error trace" }]);
+    // Simulate first dispatch failing: markSent() is not called.
+    const second = secondBatch.resolve();
+    expect(second.selections).toEqual([{ atMs: -3_000, text: "important error trace" }]);
+
+    // Once the second send succeeds, a later message gets held: true.
+    second.markSent();
+    expect(tracker.take({ threadKey: "a", startedAt: 5_000, durationMs: 1_000 })).toEqual([
+      { atMs: 0, text: "important error trace", held: true },
     ]);
   });
 });
