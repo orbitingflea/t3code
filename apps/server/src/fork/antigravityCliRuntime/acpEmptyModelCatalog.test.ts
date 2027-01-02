@@ -68,11 +68,11 @@ const layerSession = Layer.mergeAll(
 const selectModelOption = (
   currentValue: string,
   options: ReadonlyArray<{ readonly value: string; readonly name: string }>,
-  category: "model" | undefined = "model",
+  category: "model" | null = "model",
 ): EffectAcpSchema.SessionConfigOption => ({
   id: "model",
   name: "Model",
-  ...(category === undefined ? {} : { category }),
+  ...(category === null ? {} : { category }),
   type: "select",
   currentValue,
   options: [...options],
@@ -86,6 +86,10 @@ interface FakeRuntimeSpec {
   readonly index: number;
   readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
   readonly rejectModel?: (value: string) => boolean;
+  readonly onSetConfigOption?: (
+    id: string,
+    value: string | boolean,
+  ) => ReadonlyArray<EffectAcpSchema.SessionConfigOption> | undefined;
   readonly onResume?: (index: number) => void;
   readonly onPrompt?: (index: number) => void;
   readonly onCreated?: (controller: FakeAcpRuntimeController) => void;
@@ -95,6 +99,7 @@ interface FakeRuntimeSpec {
 const makeTrackedFakeRuntime = (input: FakeAcpRuntimeAttachment, spec: FakeRuntimeSpec) =>
   Effect.gen(function* () {
     yield* Scope.addFinalizer(yield* Effect.scope, Effect.sync(spec.onClose));
+    let currentConfigOptions = spec.configOptions;
     const fake = yield* makeFakeAcpRuntime({
       sessionId: `bootstrap-${spec.index}`,
       initializeResult: resumeInitResult,
@@ -107,15 +112,23 @@ const makeTrackedFakeRuntime = (input: FakeAcpRuntimeAttachment, spec: FakeRunti
             initializeResult: resumeInitResult,
             sessionSetupResult: {
               sessionId: targetSessionId,
-              configOptions: spec.configOptions,
+              configOptions: currentConfigOptions,
             },
-            modelConfigId: spec.configOptions.find((option) => option.id === "model")?.id,
+            modelConfigId: currentConfigOptions.find((option) => option.id === "model")?.id,
           };
         }),
-      onSetConfigOption: (id, value) =>
-        id === "model" && typeof value === "string" && spec.rejectModel?.(value) === true
-          ? Effect.fail(EffectAcpErrors.AcpRequestError.invalidParams(`Unknown model ID: ${value}`))
-          : Effect.succeed({ configOptions: spec.configOptions }),
+      onSetConfigOption: (id, value) => {
+        if (id === "model" && typeof value === "string" && spec.rejectModel?.(value) === true) {
+          return Effect.fail(
+            EffectAcpErrors.AcpRequestError.invalidParams(`Unknown model ID: ${value}`),
+          );
+        }
+        const updated = spec.onSetConfigOption?.(id, value);
+        if (updated !== undefined) {
+          currentConfigOptions = updated;
+        }
+        return Effect.succeed({ configOptions: currentConfigOptions });
+      },
       onPrompt: () =>
         Effect.sync(() => {
           spec.onPrompt?.(spec.index);
@@ -130,6 +143,7 @@ const openAcpFixture = (input: {
   readonly label: string;
   readonly kind?: "antigravity" | "generic";
   readonly initialModel?: string;
+  readonly initialOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
   readonly resumedSessionId?: string;
   readonly makeRuntime: (
     input: FakeAcpRuntimeAttachment,
@@ -175,15 +189,20 @@ const openAcpFixture = (input: {
       interactionMode: "default",
       cwd: tmp,
     });
+    const initialSelection = {
+      instanceId,
+      model: initialModel,
+      ...(input.initialOptions === undefined ? {} : { options: input.initialOptions }),
+    };
     const session = yield* adapter.openSession({
       threadId,
       providerSessionId: ProviderSessionId.make(`provider-session-${input.label}`),
-      modelSelection: { instanceId, model: initialModel },
+      modelSelection: initialSelection,
       runtimePolicy,
     });
     const existingThread = yield* session.ensureThread({
       threadId,
-      modelSelection: { instanceId, model: initialModel },
+      modelSelection: initialSelection,
       runtimePolicy,
     });
     const providerThread =
@@ -356,9 +375,10 @@ describe("ACP empty model catalog startup handling", () => {
           selectModelOption(
             "gemini-helium",
             [{ value: "gemini-helium", name: "Gemini Helium" }],
-            undefined,
+            null,
           ),
         ];
+        assert.isFalse("category" in configOptions[0]!);
         let runtimeCount = 0;
         let closedRuntimes = 0;
 
@@ -500,6 +520,128 @@ describe("ACP empty model catalog startup handling", () => {
         yield* Queue.take(fixture.terminalQueue);
         yield* Fiber.interrupt(fixture.collector);
         assert.equal(runtimeCount, 2);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "tears down and restarts a generic ACP runtime whose id-only model option has an empty choice list",
+    () =>
+      Effect.gen(function* () {
+        let runtimeCount = 0;
+        let closedRuntimes = 0;
+        const promptedByRuntime: Array<number> = [];
+
+        const fixture = yield* openAcpFixture({
+          label: "acp-id-only-empty-choices",
+          kind: "generic",
+          initialModel: "default",
+          resumedSessionId: "session-generic-id-only-empty",
+          makeRuntime: (input) => {
+            const index = ++runtimeCount;
+            const online = index >= 2;
+            return makeTrackedFakeRuntime(input, {
+              index,
+              configOptions: [
+                selectModelOption(
+                  online ? "model-a" : "",
+                  online ? [{ value: "model-a", name: "Model A" }] : [],
+                  null,
+                ),
+              ],
+              onPrompt: (i) => promptedByRuntime.push(i),
+              onClose: () => {
+                closedRuntimes += 1;
+              },
+            });
+          },
+        });
+
+        const firstAttempt = yield* fixture.session
+          .startTurn(fixture.turnInput(1, "Attempt with id-only empty choices", "model-a"))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(firstAttempt));
+        if (Exit.isFailure(firstAttempt)) {
+          assert.equal(
+            makeProviderFailure({ cause: firstAttempt.cause }).message,
+            'The agent started without an available model list, so it could not select "model-a". Check the provider connection and retry.',
+          );
+        }
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 1);
+        assert.deepEqual(promptedByRuntime, []);
+
+        yield* fixture.session.startTurn(
+          fixture.turnInput(2, "Retry with id-only populated choices", "model-a"),
+        );
+        yield* Queue.take(fixture.terminalQueue);
+        yield* Fiber.interrupt(fixture.collector);
+        assert.equal(runtimeCount, 2);
+        assert.deepEqual(promptedByRuntime, [2]);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps a healthy runtime alive when a setup config write populates models before a later empty picker",
+    () =>
+      Effect.gen(function* () {
+        let runtimeCount = 0;
+        let closedRuntimes = 0;
+        let controller: FakeAcpRuntimeController | undefined;
+        const providerOption = (currentValue: string): EffectAcpSchema.SessionConfigOption => ({
+          id: "provider",
+          name: "Provider",
+          type: "select",
+          currentValue,
+          options: [
+            { value: "p1", name: "Provider 1" },
+            { value: "p2", name: "Provider 2" },
+          ],
+        });
+
+        const fixture = yield* openAcpFixture({
+          label: "acp-provider-switch-models",
+          kind: "generic",
+          initialModel: "default",
+          initialOptions: [{ id: "provider", value: "p2" }],
+          makeRuntime: (input) =>
+            makeTrackedFakeRuntime(input, {
+              index: ++runtimeCount,
+              configOptions: [providerOption("p1"), selectModelOption("", [])],
+              onSetConfigOption: (id, value) =>
+                id === "provider" && value === "p2"
+                  ? [
+                      providerOption("p2"),
+                      selectModelOption("model-a", [{ value: "model-a", name: "Model A" }]),
+                    ]
+                  : undefined,
+              rejectModel: (value) => value !== "model-a",
+              onCreated: (created) => {
+                controller = created;
+              },
+              onClose: () => {
+                closedRuntimes += 1;
+              },
+            }),
+        });
+
+        yield* controller!.emitSessionUpdate({
+          sessionUpdate: "config_option_update",
+          configOptions: [providerOption("p2"), selectModelOption("", [])],
+        });
+
+        const refused = yield* fixture.session
+          .startTurn(fixture.turnInput(1, "Invalid model after empty picker", "model-b"))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(refused));
+        if (Exit.isFailure(refused)) {
+          assert.equal(
+            makeProviderFailure({ cause: refused.cause }).message,
+            'The agent did not accept the model "model-b". Choose another model for this provider, then retry.',
+          );
+        }
+        yield* Fiber.interrupt(fixture.collector);
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 0);
       }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
 });
