@@ -856,8 +856,8 @@ function isNativeMaintenanceCommand(message: {
   readonly attachments: ReadonlyArray<unknown>;
 }): boolean {
   return (
-    message.attachments.length === 0 &&
-    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
+    isCompactCommand(message) ||
+    (message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout")
   );
 }
 

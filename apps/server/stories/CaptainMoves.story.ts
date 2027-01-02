@@ -128,4 +128,31 @@ describe("Spec: what a working captain hears of moved threads", () => {
       ...turnsStarted(3),
     ),
   );
+
+  it.effect(
+    "keeps assigned threads untold when Stop drops a steered message before confirmation",
+    () =>
+      story(
+        ...idleThread(login),
+        ...busyCaptain,
+        ...give(login),
+        Story.when(Thread.queue(captain, "take care of the login thread")),
+        Story.call(Provider.steerTurn, {
+          threadId: captain,
+          text: /^take care of the login thread[\s\S]*assigned these threads[\s\S]*login/,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.when(Thread.stop(captain)),
+        Story.turnInterrupts(captain),
+        ...reactorRuns,
+        Story.when(Thread.resumeQueue(captain)),
+        Story.turnStarts(
+          captain,
+          /^take care of the login thread[\s\S]*assigned these threads[\s\S]*login/,
+        ),
+        Story.emit(sent("told", "I have it.")),
+        ...turnEnds,
+        ...turnsStarted(2),
+      ),
+  );
 });

@@ -188,6 +188,31 @@ describe("Spec: Captains", () => {
     },
   );
 
+  it.effect(
+    "does not remind a captain after /compact with instructions finishes without a reply",
+    () => {
+      const withReactor = Story.make({
+        name: "captain-compact-instructions",
+        settings: { captainsEnabled: true },
+        captainReactor: true,
+      });
+      return withReactor(
+        Story.when(Thread.create(captain, { captain: true })),
+        Story.when(Thread.send(captain, "ship the release")),
+        Story.turnStarts(captain),
+        Story.emit(sent("told", "On it.")),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.advance("0 seconds"),
+        Story.when(Thread.send(captain, "/compact keep test status")),
+        Story.turnStarts(captain, "/compact keep test status"),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.advance("0 seconds"),
+        Story.advance("0 seconds"),
+        Story.runs(captain, ["completed", "completed"]),
+      );
+    },
+  );
+
   it.effect("records no question for a turn the user stopped", () =>
     story(
       Story.when(Thread.create(captain, { captain: true })),
