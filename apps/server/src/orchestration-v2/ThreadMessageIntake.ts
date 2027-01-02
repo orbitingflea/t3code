@@ -1,7 +1,8 @@
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import { type CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
@@ -397,30 +398,46 @@ const launchWithVoice = Effect.fn("ThreadMessageIntake.launchWithVoice")(functio
   input: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
-  const { threadId } = input;
   const initialMessage = input.initialMessage && {
     ...input.initialMessage,
     context: withoutVoiceDuplex(input.initialMessage.context),
   };
+  if (initialMessage === undefined) {
+    return yield* launches.launch(input);
+  }
+  if (input.reuseExistingThread === true && input.threadId === undefined) {
+    return yield* launches.launch({ ...input, initialMessage });
+  }
+  const needsAllocation = input.threadId === undefined || initialMessage.messageId === undefined;
+  const isRetryWithoutIds =
+    needsAllocation &&
+    (yield* (yield* ThreadManagement.ThreadManagementService).hasReceipt(
+      input.reuseExistingThread === true
+        ? ThreadLaunch.initialMessageCommandId(input.commandId)
+        : input.commandId,
+    ));
+  if (isRetryWithoutIds) {
+    return yield* launches.launch({ ...input, initialMessage });
+  }
+  const threadId = input.threadId ?? ThreadId.make(yield* randomUuidV4);
+  const messageId = initialMessage.messageId ?? MessageId.make(yield* randomUuidV4);
   return yield* withVoiceDuplex(
-    threadId === undefined || initialMessage?.messageId === undefined
-      ? undefined
-      : {
-          ...initialMessage,
-          threadId,
-          projectId: input.projectId,
-          messageId: initialMessage.messageId,
-          commandId: input.commandId,
-          context: initialMessage.context,
-          createdBy: input.createdBy,
-          creationSource: input.creationSource,
-        },
+    {
+      ...initialMessage,
+      threadId,
+      projectId: input.projectId,
+      messageId,
+      commandId: input.commandId,
+      context: initialMessage.context,
+      createdBy: input.createdBy,
+      creationSource: input.creationSource,
+    },
     (prepared) =>
-      launches.launch(
-        initialMessage === undefined
-          ? input
-          : { ...input, initialMessage: { ...initialMessage, ...prepared } },
-      ),
+      launches.launch({
+        ...input,
+        threadId,
+        initialMessage: { ...initialMessage, messageId, ...prepared },
+      }),
   );
 });
 
