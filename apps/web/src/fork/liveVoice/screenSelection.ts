@@ -65,8 +65,8 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
   const changed = new Map<object, { readonly read: ReadSelection; readonly at: number }>();
   const watched = new Map<Window, () => void>();
   const activeTerminals = new Set<object>();
+  const pressed = new Set<Window>();
   let currentEnvironmentId = target?.environmentId;
-  let pressed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const matchesEnvironment = (environmentId: EnvironmentId | null | undefined) =>
@@ -77,7 +77,7 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
 
   const flush = () => {
     clearTimeout(timer);
-    if (pressed) return;
+    if (pressed.size > 0) return;
     for (const [source, { read, at }] of changed) record(source, read(), at);
     changed.clear();
   };
@@ -92,13 +92,16 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
   };
 
   const watch = (view: Window) => {
-    const read = () => readWindowSelection(view);
+    const read = () =>
+      view === window && !matchesEnvironment(windowTimelineEnvironmentId(window))
+        ? ""
+        : readWindowSelection(view);
     const onChange = () => change(view, read);
     const onPress = () => {
-      pressed = true;
+      pressed.add(view);
     };
     const onRelease = () => {
-      pressed = false;
+      pressed.delete(view);
       settle();
     };
     view.document.addEventListener("selectionchange", onChange);
@@ -107,6 +110,7 @@ export function observeScreenSelection<Target extends LiveVoiceTarget = LiveVoic
     view.addEventListener("pointercancel", onRelease, true);
     view.addEventListener("blur", onRelease);
     watched.set(view, () => {
+      pressed.delete(view);
       view.document.removeEventListener("selectionchange", onChange);
       view.removeEventListener("pointerdown", onPress, true);
       view.removeEventListener("pointerup", onRelease, true);

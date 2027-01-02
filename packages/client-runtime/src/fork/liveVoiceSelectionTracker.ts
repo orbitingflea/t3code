@@ -26,8 +26,8 @@ interface KeptSelection {
   readonly text: string;
   readonly at: number;
   clearedAt: number | null;
-  /** The thread that already received the whole text. */
-  sentTo: string | null;
+  /** The threads that already received the whole text. */
+  readonly sentTo: Set<string>;
 }
 
 /** Remembers what the user selects on screen until the speech it belongs to is sent. */
@@ -42,7 +42,7 @@ export class LiveVoiceSelectionTracker {
     if (text === current?.text) return;
     if (current) current.clearedAt = at;
     if (text === undefined) return;
-    this.kept.push({ source, text, at, clearedAt: null, sentTo: null });
+    this.kept.push({ source, text, at, clearedAt: null, sentTo: new Set() });
     if (this.kept.length > MAX_KEPT) this.kept.shift();
   };
 
@@ -79,7 +79,7 @@ export class LiveVoiceSelectionTracker {
       resolve: () => {
         const emitted = candidates.flatMap(({ entry, atMs, heldAtStart }) => {
           const { text } = entry;
-          if (entry.sentTo === threadKey) {
+          if (entry.sentTo.has(threadKey)) {
             return continues || !heldAtStart
               ? []
               : [
@@ -106,7 +106,7 @@ export class LiveVoiceSelectionTracker {
             for (let index = 0; index < kept.length; index += 1) {
               const item = kept[index]!;
               if (item.fullCandidate && selections[index]?.text === item.entry.text) {
-                item.entry.sentTo = threadKey;
+                item.entry.sentTo.add(threadKey);
               }
             }
           },

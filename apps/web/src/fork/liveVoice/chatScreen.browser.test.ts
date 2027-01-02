@@ -96,9 +96,10 @@ it("excludes text covered by a floating preview or clipped horizontally in a cod
     expect(first).not.toContain("SECRET");
     expect(first).not.toContain("lower hidden behind preview");
 
-    code.scrollLeft = 80;
+    code.scrollLeft = code.scrollWidth;
     const scrolled = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
     expect(scrolled).toContain("HIDDEN");
+    expect(scrolled).toContain("SECRET");
     expect(scrolled).not.toContain("012345");
   } finally {
     unregister();

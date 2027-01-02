@@ -300,6 +300,12 @@ function baseMimeType(mimeType: string): string {
   return mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 }
 
+/** Whether `mimeType` is one of the WAV or M4A audio types accepted for voice attachments. */
+export function isVoiceAudioMimeType(mimeType: string): boolean {
+  const base = baseMimeType(mimeType);
+  return WAV_MIME_TYPES.has(base) || M4A_MIME_TYPES.has(base);
+}
+
 /** M4A is variable-rate. Recorder WAVs have a 44-byte header and 32,000 bytes per second. */
 export function voiceMessageDuration(file: {
   readonly name: string;

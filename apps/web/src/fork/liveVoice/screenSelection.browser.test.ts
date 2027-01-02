@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { useThreadPopoutStore } from "../../threadPopoutStore";
+import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
 import { notifyTerminalSelection, observeScreenSelection } from "./screenSelection";
 
 it("reports settled selections in the page, a panel's own tree and a terminal, but not typing", async () => {
@@ -73,7 +73,7 @@ it("ignores selections from other environments' terminals and pop-out windows", 
         window: popoutWindow,
         chat: popoutWindow.document.body,
         popups: popoutWindow.document.body,
-        ChatView: (() => null) as never,
+        ChatView: (() => null) as unknown as ThreadPopout["ChatView"],
         stopMirroringStyles: () => {},
       },
     ],
@@ -95,6 +95,14 @@ it("ignores selections from other environments' terminals and pop-out windows", 
     observer.setTarget?.({ environmentId: envB });
     expect(reported).toContain("remote terminal");
     expect(reported).toContain("foreign secret");
+
+    // Unwatching a window mid-pointer-press must clear its press lock so later flushes still fire.
+    popoutWindow.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    observer.setTarget?.({ environmentId: envA });
+    expect(reported.at(-1)).toBe("local terminal");
+    notifyTerminalSelection(terminalA, () => "after switch", envA);
+    observer.flush();
+    expect(reported.at(-1)).toBe("after switch");
   } finally {
     observer.stop();
     notifyTerminalSelection(terminalA, null);

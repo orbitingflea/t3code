@@ -41,6 +41,7 @@ import { disarmSlashCommands } from "../model.ts";
 import {
   decodeSpeechUploadFrame,
   encodeSpeechUploadFrame,
+  isVoiceAudioMimeType,
   voiceMessageDuration,
   type SpeechUpload,
 } from "../speech.ts";
@@ -49,19 +50,6 @@ import { insertSelectionMarks, liveVoiceSelectionsOf } from "./liveVoiceSelectio
 import { withoutWebhookUrlToken, withoutWebhookUrlTokenWithOffsets } from "./webhookUrlToken.ts";
 
 export { WITHHELD, withoutWebhookUrlToken } from "./webhookUrlToken.ts";
-
-const VOICE_AUDIO_MIME_TYPES: ReadonlySet<string> = new Set([
-  "audio/wav",
-  "audio/x-wav",
-  "audio/mp4",
-  "audio/m4a",
-  "audio/x-m4a",
-]);
-
-function isVoiceAudioMimeType(mimeType: string): boolean {
-  const base = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  return VOICE_AUDIO_MIME_TYPES.has(base);
-}
 
 export interface ChatVoiceMessage {
   readonly attachments: ReadonlyArray<ChatAttachment>;
