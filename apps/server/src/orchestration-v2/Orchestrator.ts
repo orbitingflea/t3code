@@ -1194,6 +1194,10 @@ const decodeUserInputAnswers = Schema.decodeUnknownEffect(
   ),
 );
 
+export function threadTitleCompleteCommandId(requestId: CommandId): CommandId {
+  return CommandId.make(`${requestId}:title-complete`);
+}
+
 function pendingThreadTitleGenerationEffect(
   commandId: CommandId,
   threadId: ThreadId,
@@ -5044,6 +5048,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const isVoiceTitleReply = (
+    run: OrchestrationV2Run,
+    message: OrchestrationV2ConversationMessage | undefined,
+  ): boolean => {
+    if (run.status !== "completed" || message === undefined) return false;
+    // Resume sends a notice too, but its reply answers the opening message.
+    const resumed = run.manualContinuationOfRunId !== undefined;
+    return !isNativeMaintenanceCommand(message) && (resumed || !isAutomaticMessage(message));
+  };
+
   // The title model cannot hear a voice message, so a thread opened by one alone keeps its seed
   // until the transcript arrives, or until a reply shows what was asked if transcription failed.
   const planVoiceThreadTitle = Effect.fn("Orchestrator.planVoiceThreadTitle")(function* (input: {
@@ -5074,7 +5088,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread.id,
       transcribed ? { type: "initial", messageId: message.id } : { type: "regenerate" },
     );
-    if (Option.isSome(yield* effectOutbox.get(effect.id))) return undefined;
+    // Settled outbox rows prune after seven days, while completion receipts outlive them.
+    if (
+      Option.isSome(yield* effectOutbox.get(effect.id)) ||
+      Option.isSome(yield* commandReceipts.getByCommandId(threadTitleCompleteCommandId(commandId)))
+    )
+      return undefined;
     const now = yield* DateTime.now;
     return {
       event: {
@@ -5100,16 +5119,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runIds: [message.runId],
     });
     const opening = runs[0];
-    if (opening?.ordinal !== 1 || opening.userMessageId !== message.id) return undefined;
-    // A later turn can have answered a stopped opening while its recording was transcribed again.
-    const answered = yield* projectionStore.getThreadRecords(message.threadId, ["runs"], {
-      runStatuses: ["completed"],
-    });
+    if (
+      opening?.ordinal !== 1 ||
+      opening.status === "rolled_back" ||
+      opening.userMessageId !== message.id
+    )
+      return undefined;
+    let replied = false;
+    if (!areVoiceMessagesTranscribed([message])) {
+      if (opening.status === "completed") {
+        replied = isVoiceTitleReply(opening, message);
+      } else if (UNANSWERED_RUN_STATUSES.some((status) => status === opening.status)) {
+        // A later turn can have answered a stopped opening while its recording was transcribed again.
+        const answered = yield* projectionStore.getThreadRecords(message.threadId, ["runs"], {
+          runStatuses: ["completed"],
+        });
+        if (answered.runs.length > 0) {
+          const answeredMessages = yield* projectionStore.getMessagesById(
+            message.threadId,
+            answered.runs.map((run) => run.userMessageId),
+          );
+          replied = answered.runs.some((run) =>
+            isVoiceTitleReply(run, answeredMessages.get(run.userMessageId)),
+          );
+        }
+      }
+    }
     return yield* planVoiceThreadTitle({
       thread,
       opening,
       message,
-      replied: answered.runs.length > 0,
+      replied,
     });
   });
 
@@ -5128,18 +5168,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       opening = runs[0];
     }
     const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageIds: [opening.userMessageId, run.userMessageId],
+      messageIds:
+        run.id === opening.id
+          ? [opening.userMessageId]
+          : [opening.userMessageId, run.userMessageId],
     });
-    // Resume sends a notice too, but its reply answers the opening message.
-    const resumed = run.manualContinuationOfRunId !== undefined;
-    if (
-      messages.some(
-        (entry) => isNativeMaintenanceCommand(entry) || (!resumed && isAutomaticMessage(entry)),
-      )
-    )
-      return;
     const message = messages.find((entry) => entry.id === opening.userMessageId);
-    if (message === undefined) return;
+    const replyMessage = messages.find((entry) => entry.id === run.userMessageId);
+    if (message === undefined || !isVoiceTitleReply(run, replyMessage)) return;
     const title = yield* planVoiceThreadTitle({ thread, opening, message, replied: true });
     if (title !== undefined) yield* writeSystemEvents([title.event], [title.effect]);
   });

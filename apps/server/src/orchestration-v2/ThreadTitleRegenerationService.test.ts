@@ -440,6 +440,158 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
+  it.effect("keeps completed transcripts when another recording on the same message failed", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () => Effect.succeed({ title: "Flaky login test" }),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:partial-voice:create",
+          thread: "thread:title:partial-voice",
+        });
+        const messageId = MessageId.make("command:title:partial-voice:message");
+        const first = {
+          type: "file" as const,
+          id: "recording-1",
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        const second = {
+          type: "file" as const,
+          id: "recording-2",
+          name: "recording-1734300001000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:title:partial-voice:send"),
+          threadId,
+          messageId,
+          text: "",
+          titleSeed: "Seed title",
+          attachments: [first, second],
+          modelSelection,
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const stored = (yield* threads.getMessagesById(threadId, [messageId])).get(messageId)!;
+        yield* threads.dispatch({
+          type: "thread.voice-transcript.apply",
+          commandId: CommandId.make("command:title:partial-voice:ok"),
+          threadId,
+          messageId,
+          attachmentId: first.id,
+          attempt: stored.voiceTranscripts![first.id]!.updatedAt,
+          outcome: { status: "completed", transcript: "Investigate the flaky login test" },
+        });
+        yield* threads.dispatch({
+          type: "thread.voice-transcript.apply",
+          commandId: CommandId.make("command:title:partial-voice:fail"),
+          threadId,
+          messageId,
+          attachmentId: second.id,
+          attempt: stored.voiceTranscripts![second.id]!.updatedAt,
+          outcome: { status: "failed", error: "No words." },
+        });
+
+        const initialRequest = yield* armRegeneration({
+          command: "command:title:partial-voice:initial",
+          threadId,
+        });
+        yield* titleRegeneration.execute({
+          threadId,
+          requestId: initialRequest,
+          kind: { type: "initial", messageId },
+        });
+        const initialCall = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.include(initialCall?.message, "Investigate the flaky login test");
+        assert.isEmpty(initialCall?.attachments);
+
+        const regenRequest = yield* armRegeneration({
+          command: "command:title:partial-voice:regen",
+          threadId,
+        });
+        yield* titleRegeneration.execute({
+          threadId,
+          requestId: regenRequest,
+          kind: { type: "regenerate" },
+        });
+        const regenCall = harness.generateThreadTitle.mock.calls[1]?.[0];
+        assert.include(regenCall?.message, "Investigate the flaky login test");
+        assert.isEmpty(regenCall?.attachments);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("ignores a late transcript for a rolled-back opening voice turn", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = yield* createThread({
+          command: "command:title:voice-rollback:create",
+          thread: "thread:title:voice-rollback",
+        });
+        const messageId = MessageId.make("command:title:voice-rollback:message");
+        const recording = {
+          type: "file" as const,
+          id: "recording",
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:title:voice-rollback:send"),
+          threadId,
+          messageId,
+          text: "",
+          titleSeed: "Seed title",
+          attachments: [recording],
+          modelSelection,
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const { runs } = yield* threads.getThreadProjection(threadId);
+        const opening = runs[0]!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            runEvent("command:title:voice-rollback:rolled-back", "run.updated", {
+              ...opening,
+              status: "rolled_back",
+              completedAt: now,
+            }),
+          ],
+        });
+        const stored = (yield* threads.getMessagesById(threadId, [messageId])).get(messageId)!;
+        yield* threads.dispatch({
+          type: "thread.voice-transcript.apply",
+          commandId: CommandId.make("command:title:voice-rollback:transcript"),
+          threadId,
+          messageId,
+          attachmentId: recording.id,
+          attempt: stored.voiceTranscripts![recording.id]!.updatedAt,
+          outcome: { status: "completed", transcript: "Discarded voice request" },
+        });
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        assert.isNotOk(thread.titleRegeneration);
+        assert.isEmpty(
+          yield* outbox.listByCommandId(CommandId.make(`command:voice-thread-title:${opening.id}`)),
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("arms and clears the regeneration marker through metadata commands", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
@@ -576,6 +728,111 @@ describe("ThreadTitleRegenerationService", () => {
           assert.equal(fork.thread.title, "Generated title");
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.effect("substitutes completed voice transcripts in inherited fork history", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const sourceThreadId = yield* createThread({
+          command: "command:title:voice-fork:create",
+          thread: "thread:title:voice-fork:source",
+        });
+        const now = yield* DateTime.now;
+        const forkRunId = RunId.make("thread:title:voice-fork:run:1");
+        const providerThreadId = ProviderThreadId.make("thread:title:voice-fork:provider");
+        const recording = {
+          type: "file" as const,
+          id: "recording",
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        const userMessageId = MessageId.make("thread:title:voice-fork:user");
+        yield* eventSink.write({
+          events: [
+            runEvent(
+              `${forkRunId}:created`,
+              "run.created",
+              makeRun(sourceThreadId, forkRunId, now, {
+                ordinal: 1,
+                modelSelection,
+                providerThreadId,
+                userMessageId,
+                status: "completed",
+                completedAt: now,
+              }),
+            ),
+            providerThreadUpdatedEvent(
+              `${forkRunId}:provider-thread`,
+              makeProviderThread(sourceThreadId, providerThreadId, now, {
+                driver: adapter.driver,
+                nativeThreadRef: { driver: adapter.driver, nativeId: "native", strength: "strong" },
+                lastRunOrdinal: 1,
+              }),
+            ),
+            messageUpdatedEvent(
+              `${forkRunId}:user`,
+              makeMessage(sourceThreadId, userMessageId, now, {
+                runId: forkRunId,
+                role: "user",
+                text: "",
+                attachments: [recording],
+                voiceTranscripts: {
+                  [recording.id]: {
+                    status: "completed",
+                    transcript: "Move session storage from Redis to Postgres",
+                    updatedAt: DateTime.formatIso(now),
+                  },
+                },
+                createdBy: "user",
+                creationSource: "web",
+              }),
+            ),
+            messageUpdatedEvent(
+              `${forkRunId}:assistant`,
+              makeMessage(
+                sourceThreadId,
+                MessageId.make("thread:title:voice-fork:assistant"),
+                now,
+                {
+                  runId: forkRunId,
+                  role: "assistant",
+                  text: "Done.",
+                  createdBy: "agent",
+                  creationSource: "web",
+                },
+              ),
+            ),
+          ],
+        });
+        const forkThreadId = ThreadId.make("thread:title:voice-fork:target");
+        yield* threads.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("command:title:voice-fork:fork"),
+          sourceThreadId,
+          targetThreadId: forkThreadId,
+          sourcePoint: { type: "run", runId: forkRunId },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:title:voice-fork:regen",
+          threadId: forkThreadId,
+        });
+        yield* titleRegeneration.execute({
+          threadId: forkThreadId,
+          requestId,
+          kind: { type: "regenerate" },
+        });
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");
+        assert.notInclude(call?.forkSource?.history, "voice message (not transcribed)");
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect("gives the title model the title of a thread the first message names by id", () =>

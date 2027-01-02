@@ -2,7 +2,7 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
-  hasVoiceTranscripts,
+  hasCompletedVoiceTranscripts,
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
 import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -23,10 +23,9 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-import { areVoiceMessagesTranscribed } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import type { OrchestratorV2Error } from "./Orchestrator.ts";
+import { type OrchestratorV2Error, threadTitleCompleteCommandId } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -106,7 +105,7 @@ function referencedThreadIdCandidates(
 const withTranscribedVoice = (
   message: OrchestrationV2ConversationMessage,
 ): OrchestrationV2ConversationMessage =>
-  hasVoiceTranscripts(message.voiceTranscripts) && areVoiceMessagesTranscribed([message])
+  hasCompletedVoiceTranscripts(message.voiceTranscripts)
     ? {
         ...message,
         context: undefined,
@@ -134,7 +133,7 @@ const make = Effect.gen(function* () {
     threads
       .dispatch({
         type: "thread.title.regeneration.complete",
-        commandId: CommandId.make(`${input.requestId}:title-complete`),
+        commandId: threadTitleCompleteCommandId(input.requestId),
         threadId: input.threadId,
         requestId: input.requestId,
         ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
@@ -187,7 +186,7 @@ const make = Effect.gen(function* () {
       title ??= source.thread.title;
       current = source.thread;
     }
-    const context = formatThreadTitleContext(history.reverse().flat());
+    const context = formatThreadTitleContext(history.reverse().flat().map(withTranscribedVoice));
     return title === undefined || context.message.length === 0
       ? undefined
       : { title, history: context.message };
