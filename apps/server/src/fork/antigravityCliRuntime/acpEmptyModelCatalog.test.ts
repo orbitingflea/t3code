@@ -85,6 +85,7 @@ const resumeInitResult = defaultAcpInitializeResult({
 interface FakeRuntimeSpec {
   readonly index: number;
   readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+  readonly models?: EffectAcpSchema.SessionModelState;
   readonly rejectModel?: (value: string) => boolean;
   readonly onSetConfigOption?: (
     id: string,
@@ -104,6 +105,7 @@ const makeTrackedFakeRuntime = (input: FakeAcpRuntimeAttachment, spec: FakeRunti
       sessionId: `bootstrap-${spec.index}`,
       initializeResult: resumeInitResult,
       configOptions: spec.configOptions,
+      ...(spec.models === undefined ? {} : { models: spec.models }),
       onResumeSession: (targetSessionId) =>
         Effect.sync(() => {
           spec.onResume?.(spec.index);
@@ -113,6 +115,7 @@ const makeTrackedFakeRuntime = (input: FakeAcpRuntimeAttachment, spec: FakeRunti
             sessionSetupResult: {
               sessionId: targetSessionId,
               configOptions: currentConfigOptions,
+              ...(spec.models === undefined ? {} : { models: spec.models }),
             },
             modelConfigId: currentConfigOptions.find((option) => option.id === "model")?.id,
           };
@@ -144,6 +147,7 @@ const openAcpFixture = (input: {
   readonly kind?: "antigravity" | "generic";
   readonly initialModel?: string;
   readonly initialOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
+  readonly customModels?: ReadonlyArray<string>;
   readonly resumedSessionId?: string;
   readonly makeRuntime: (
     input: FakeAcpRuntimeAttachment,
@@ -167,6 +171,7 @@ const openAcpFixture = (input: {
             capabilities: AntigravityProviderCapabilities,
             resumeMethod: "resume",
             preferResumeSession: true,
+            ...(input.customModels === undefined ? {} : { customModels: input.customModels }),
             makeRuntime: input.makeRuntime,
           }
         : withoutProfileHooks(
@@ -642,6 +647,82 @@ describe("ACP empty model catalog startup handling", () => {
         yield* Fiber.interrupt(fixture.collector);
         assert.equal(runtimeCount, 1);
         assert.equal(closedRuntimes, 0);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "preserves legacy session model state when an empty id-only model option is also present",
+    () =>
+      Effect.gen(function* () {
+        let runtimeCount = 0;
+        let closedRuntimes = 0;
+        const promptedByRuntime: Array<number> = [];
+
+        const fixture = yield* openAcpFixture({
+          label: "acp-legacy-models-over-empty-id-only",
+          kind: "generic",
+          initialModel: "legacy-a",
+          makeRuntime: (input) =>
+            makeTrackedFakeRuntime(input, {
+              index: ++runtimeCount,
+              configOptions: [selectModelOption("", [], null)],
+              models: {
+                currentModelId: "legacy-a",
+                availableModels: [{ modelId: "legacy-a", name: "Legacy A" }],
+              },
+              onPrompt: (i) => promptedByRuntime.push(i),
+              onClose: () => {
+                closedRuntimes += 1;
+              },
+            }),
+        });
+
+        yield* fixture.session.startTurn(
+          fixture.turnInput(1, "Use legacy model despite empty id-only option", "legacy-a"),
+        );
+        yield* Queue.take(fixture.terminalQueue);
+        yield* Fiber.interrupt(fixture.collector);
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 0);
+        assert.deepEqual(promptedByRuntime, [1]);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "supports custom model selection and in-session model switching on an id-only model option",
+    () =>
+      Effect.gen(function* () {
+        let runtimeCount = 0;
+        const selectedModels: Array<string> = [];
+
+        const fixture = yield* openAcpFixture({
+          label: "acp-id-only-custom-model",
+          kind: "generic",
+          initialModel: "model-a",
+          customModels: ["custom-model"],
+          makeRuntime: (input) =>
+            makeTrackedFakeRuntime(input, {
+              index: ++runtimeCount,
+              configOptions: [
+                selectModelOption("model-a", [{ value: "model-a", name: "Model A" }], null),
+              ],
+              onSetConfigOption: (id, value) => {
+                if (id === "model" && typeof value === "string") selectedModels.push(value);
+                return undefined;
+              },
+              onClose: () => {},
+            }),
+        });
+
+        assert.isTrue(
+          fixture.session.providerSession.capabilities.sessions.supportsModelSwitchInSession,
+        );
+        yield* fixture.session.startTurn(
+          fixture.turnInput(1, "Use configured custom model", "custom-model"),
+        );
+        yield* Queue.take(fixture.terminalQueue);
+        yield* Fiber.interrupt(fixture.collector);
+        assert.include(selectedModels, "custom-model");
       }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
 });

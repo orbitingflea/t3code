@@ -1202,7 +1202,7 @@ function canSwitchModelInSession(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
   models: EffectAcpSchema.SessionModelState | null | undefined,
 ): boolean {
-  return findModelConfigOption(configOptions) !== undefined || models != null;
+  return findAdvertisedModelConfigOption(configOptions, models) !== undefined || models != null;
 }
 
 const STEER_DELIVERY_BOUND = "2 seconds";
@@ -11113,8 +11113,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           )
             return;
           const configOptions = yield* runtime.getConfigOptions;
-          const option = findAdvertisedModelConfigOption(configOptions);
           const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+          const option = findAdvertisedModelConfigOption(configOptions, models);
           observeAdvertisedModels(configOptions, models);
           // A picker can omit the model the session is already running.
           const current = option?.type === "select" ? option.currentValue : models?.currentModelId;
@@ -11216,8 +11216,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Stored catalog choices can expire; explicitly configured custom IDs
             // are validated by the agent instead.
             const isCustomModel = flavor.customModels?.includes(requestedModel) === true;
-            const modelOption = findAdvertisedModelConfigOption(yield* runtime.getConfigOptions);
             const modelState = startResult.sessionSetupResult.models;
+            const modelOption = findAdvertisedModelConfigOption(
+              yield* runtime.getConfigOptions,
+              modelState,
+            );
             if (modelOption?.type === "select") {
               if (
                 !isCustomModel &&
@@ -11230,6 +11233,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* runtime
                 .setConfigOption(modelOption.id, requestedModel, {
                   resendCurrentValue: flavor.alwaysSetModel === true,
+                  ...(isCustomModel ? { allowUnlistedValue: true } : {}),
                 })
                 .pipe(
                   Effect.tap((response) =>
