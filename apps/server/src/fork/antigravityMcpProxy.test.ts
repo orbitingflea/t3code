@@ -365,6 +365,93 @@ it.effect(
         };
         expect(callBody.error).toBeUndefined();
         expect(callBody.result?.isError).not.toBe(true);
+
+        const pluralSearchRes = yield* httpClient.post("/mcp", {
+          headers: sessionHeaders,
+          body: HttpBody.text(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 5,
+              method: "tools/call",
+              params: { name: "tool_search", arguments: { query: "worktrees" } },
+            }),
+            "application/json",
+          ),
+        });
+        const pluralSearchBody = (yield* pluralSearchRes.json) as {
+          result?: {
+            structuredContent?: { tools?: ReadonlyArray<{ name: string }> };
+          };
+        };
+        expect(pluralSearchBody.result?.structuredContent?.tools?.map((t) => t.name)).toEqual(
+          expect.arrayContaining(["t3_worktree_handoff", "t3_worktree_status", "t3_worktree_list"]),
+        );
+
+        const nullArgsCallRes = yield* httpClient.post("/mcp", {
+          headers: sessionHeaders,
+          body: HttpBody.text(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 6,
+              method: "tools/call",
+              params: {
+                name: "tool_call",
+                arguments: { name: "t3_environment_read", arguments: null },
+              },
+            }),
+            "application/json",
+          ),
+        });
+        const nullArgsCallBody = (yield* nullArgsCallRes.json) as {
+          error?: unknown;
+          result?: { isError?: boolean };
+        };
+        expect(nullArgsCallBody.error).toBeUndefined();
+        expect(nullArgsCallBody.result?.isError).not.toBe(true);
+
+        const prefixedNameRes = yield* httpClient.post("/mcp", {
+          headers: sessionHeaders,
+          body: HttpBody.text(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 7,
+              method: "tools/call",
+              params: {
+                name: "tool_call",
+                arguments: { name: "mcp_t3-code_t3_environment_read", arguments: {} },
+              },
+            }),
+            "application/json",
+          ),
+        });
+        const prefixedNameBody = (yield* prefixedNameRes.json) as {
+          error?: { message?: string };
+        };
+        expect(prefixedNameBody.error?.message).toBe(
+          "Tool 'mcp_t3-code_t3_environment_read' not found. Pass the bare tool name 't3_environment_read' without the server prefix.",
+        );
+
+        const typoCallRes = yield* httpClient.post("/mcp", {
+          headers: sessionHeaders,
+          body: HttpBody.text(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 8,
+              method: "tools/call",
+              params: {
+                name: "tool_call",
+                arguments: { name: "t3_environment_get", arguments: {} },
+              },
+            }),
+            "application/json",
+          ),
+        });
+        const typoCallBody = (yield* typoCallRes.json) as {
+          error?: { message?: string };
+        };
+        expect(typoCallBody.error?.message).toContain("Tool 't3_environment_get' not found.");
+        expect(typoCallBody.error?.message).toContain("t3_environment_read");
+        expect(typoCallBody.error?.message).not.toContain("t3_thread_import");
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, McpProviderSessions.layer))),
 );
