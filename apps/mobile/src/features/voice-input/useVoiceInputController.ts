@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
 import { use, useCallback, useEffect, useRef } from "react";
 import {
+  retriesKeptDictation,
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
@@ -75,7 +76,9 @@ export function useVoiceInputController(input: {
       !session.getSnapshot().focusedOwners.has(ownerKey)
     )
       return;
-    if (!captured.recordingHandler && disconnectedDestination !== null) {
+    // A kept recording is retried; choosing another place, as the alert suggests, would discard it.
+    const retries = retriesKeptDictation(session.getSnapshot(), ownerKey);
+    if (!captured.recordingHandler && disconnectedDestination !== null && !retries) {
       // Never another machine or this device: the person chose where their audio goes.
       const openVoice = () => navigation.navigate("SettingsVoice");
       Dialog.alert(
@@ -172,10 +175,15 @@ export function useVoiceInputController(input: {
   const isBusy = voiceInputBlocksSubmission(state);
   const sendPending =
     global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
+  const recordsRawAudio = !!input.recordingHandler && !retriesKeptDictation(global, input.ownerKey);
   const isAvailable =
     isBusy ||
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     ((global.isAvailable || disconnectedDestination !== null || startMode.rawAudio) &&
       !global.isBusy);
+=======
+    ((global.isAvailable || disconnectedDestination !== null || recordsRawAudio) && !global.isBusy);
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   const micVisible =
     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
@@ -204,6 +212,8 @@ export function useVoiceInputController(input: {
       session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
     blocksSubmission: isBusy,
     start,
+    /** Sends the kept recording again; undefined when `start` would record a new one. */
+    retry: state.hasRetainedRetry && isAvailable && !input.disabled ? start : undefined,
     stop: global.stop,
     cancel: global.cancel,
     discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),

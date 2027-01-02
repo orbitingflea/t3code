@@ -99,7 +99,11 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
               target.attachRecording && state.errorAction === "retry" ? null : state.errorAction
             }
             errorCode={state.errorCode}
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             retainsRecording={state.retainsRecording === true}
+=======
+            hasRetainedRetry={state.hasRetainedRetry}
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
             onRetry={() => void session.start(target)}
             onDismiss={() => session.cancel()}
           />

@@ -451,7 +451,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
   const usageRead = yield* FiberHandle.make();
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
-  const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
+  const managedProvider = yield* Deferred.make<ManagedServerProvider>();
   const scope = yield* Effect.scope;
   const readAccountEmail = usageAccess.pipe(
     Effect.flatMap((allowed) =>
@@ -501,7 +501,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             };
           }),
         ),
-        // Enrichment cannot change published limits; a health check publishes them.
+        Effect.andThen(publishUsage),
+        // A health check publishes the limits of a new account together with its address.
         Effect.andThen(
           Deferred.await(republish).pipe(
             Effect.flatten,
@@ -515,6 +516,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       { onlyIfMissing: true, startImmediately: false },
     );
   });
+  // The health check after a read can hang for 90 seconds, so publish the same account's limits now.
+  const publishUsage = Effect.gen(function* () {
+    const { auth, usageLimits } = (yield* SubscriptionRef.get(metadata)).draft;
+    const managed = yield* Deferred.await(managedProvider);
+    const published = yield* managed.getSnapshot;
+    if (usageLimits?.windows.length && auth.email === published.auth.email) {
+      const { checkedAt, windows } = usageLimits;
+      yield* managed.applyUsageLimits({
+        checkedAt,
+        windows,
+        complete: true,
+        keepAuthLabel: true,
+      });
+    }
+  });
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
     yield* FiberHandle.clear(usageRead);
@@ -526,6 +542,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     const local = !options.shouldProbeUsage || (yield* options.shouldProbeUsage);
     yield* SubscriptionRef.update(metadata, (state) => ({
       ...state,
@@ -544,6 +561,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ? { ...denied, clearEmail: true }
         : { checkedAt, windows: [], clear: true, clearEmail: true },
     );
+=======
+    const changed = yield* SubscriptionRef.modify(metadata, (state) => {
+      if (state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
+      // The address is read with usage access, so it goes with it.
+      const { email: _email, ...auth } = state.draft.auth;
+      return [true, { ...state, draft: { ...state.draft, auth, usageLimits: denied } }] as const;
+    });
+    if (changed) yield* (yield* Deferred.await(managedProvider)).applyUsageLimits(denied);
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
@@ -717,7 +743,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ),
   });
   yield* Deferred.succeed(republish, managed.refresh);
-  yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);
+  yield* Deferred.succeed(managedProvider, managed);
 
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -973,9 +999,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   return {
     snapshot: {
       ...managed,
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
       getSnapshot,
       refresh: Effect.flatMap(managed.refresh, reconcileUsageAccess),
       streamChanges: Stream.mapEffect(managed.streamChanges, reconcileUsageAccess),
+=======
+      // The registry applies snapshots by arrival. A reading returned before the stream publishes
+      // it would be replaced by the older one on the next session update.
+      getSnapshot: Effect.zipWith(getSnapshot, managed.getSnapshot, (current, published) =>
+        current.usageLimits?.windows.length &&
+        published.usageLimits?.windows.length &&
+        current.auth.email === published.auth.email
+          ? { ...current, usageLimits: published.usageLimits }
+          : current,
+      ),
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       // A revoked grant clears limits without a health check, which can hang. Each read launches
       // agy, so only a user's refresh skips the interval, and it joins a read already running.
       refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({

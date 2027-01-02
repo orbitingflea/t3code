@@ -28,7 +28,11 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "issues",
   "background-wait",
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   "bash",
+=======
+  "captain",
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
@@ -80,6 +84,13 @@ export const MODE_LIMIT_HEADER = "t3-mode-limit";
 export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
 
 /**
+ * `T3-Keep-Link-Expiry: 1` marks a peer link's request that its server makes on its own, with
+ * no user behind it. The session is verified as usual but keeps its expiry. Older peers ignore
+ * it; one with the `delegationClaims` capability reads it.
+ */
+export const KEEP_LINK_EXPIRY_HEADER = "t3-keep-link-expiry";
+
+/**
  * `T3-Sender-Thread: <environmentId>/<threadId>/<title>`, each URI-encoded: the
  * thread another environment makes a request for, so what it sends here can name
  * it. Read only from a linked client.
@@ -88,6 +99,8 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
 
 /** A header because older peers reject unknown tool arguments. */
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
+/** On a linked captain's stop: the takeover it stops under. A thread under another is left alone. */
+export const CAPTAIN_CLAIM_HEADER = "t3-captain-claim";
 
 /**
  * `T3-Link-Label: <URI-encoded name>`: a linked environment's current name. The
@@ -167,6 +180,8 @@ export interface McpInvocationScope {
   /** HTTP requests can defer work until the server finishes writing the reply. */
   readonly afterResponseSent?: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly questionCursor?: string | undefined;
+  /** See `CAPTAIN_CLAIM_HEADER`. */
+  readonly captainClaimId?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;
   readonly issuedAt: number;
@@ -255,6 +270,13 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   return (
     scope === undefined || (scope.thread !== undefined && scope.capabilities.has("background-wait"))
   );
+};
+
+/** `McpSchema.EnabledWhen` for the one way a captain speaks to the user. */
+export const captainsOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || scope.capabilities.has("captain");
 };
 
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */

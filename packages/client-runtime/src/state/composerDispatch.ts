@@ -1,6 +1,7 @@
 import {
   isClearComposerCommand,
   isForkComposerCommand,
+  parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
@@ -78,6 +79,7 @@ export function composerRunsDraftLocally(input: {
   readonly codexFeedback: boolean;
   readonly freshSession: boolean;
   readonly fork: boolean;
+  readonly captain: boolean;
 }): boolean {
   if (input.sideChat && parseSideChatCommand(input.text) !== null) return true;
   if (!input.holdsOnlyText) return false;
@@ -86,6 +88,7 @@ export function composerRunsDraftLocally(input: {
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
     (input.fork && isForkComposerCommand(commandText)) ||
+    (input.captain && parseCaptainCommand(commandText)?.prompt === "") ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
 }

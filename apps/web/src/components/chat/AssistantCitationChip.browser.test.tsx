@@ -171,6 +171,7 @@ function mount(
     return (
       <AssistantCitationChip
         citation={chipCitation}
+        threadRef={null}
         commentEditor={{
           open,
           sourceAnchor,
@@ -333,6 +334,7 @@ describe("citation comment discard confirmation", () => {
 describe("citation comment voice persistence across thread switches", () => {
   const composerActions = {
     environmentId: EnvironmentId.make("environment"),
+    threadRef: null,
     expandImage: () => {},
     expandVideo: () => {},
     openFile: () => {},

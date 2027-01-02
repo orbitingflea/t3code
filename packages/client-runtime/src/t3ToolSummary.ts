@@ -1,6 +1,7 @@
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
+import { nonEmptyStructuredContent } from "@t3tools/shared/toolOutput";
 
 import { forkToolSummaryLabel } from "./fork/forkCopy.ts";
 
@@ -53,7 +54,7 @@ function readResult(value: unknown, depth = 0): ToolResult {
     record.is_error === true ||
     (typeof record._tag === "string" && /(?:Error|Failure)$/.test(record._tag)) ||
     record.error != null;
-  const content = record.structuredContent ?? record.content;
+  const content = nonEmptyStructuredContent(record.structuredContent) ?? record.content;
   if (content !== undefined) {
     const result = readResult(content, depth + 1);
     return { ...(result.data ? { data: result.data } : {}), failed: failed || result.failed };
@@ -1197,6 +1198,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
     case "voice-speak": {
       const count = selected.length;
       label = done
@@ -1210,6 +1212,12 @@ export function summarizeT3ToolCalls(
     }
     case "dashboard":
       label = forkToolSummaryLabel(selected.length, done);
+=======
+    case "status-update":
+      label = done
+        ? resolve(msg("Updated its status"))
+        : resolve(msg("Tried to update its status"));
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
       break;
     // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
     case "feedback": {

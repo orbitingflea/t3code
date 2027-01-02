@@ -207,12 +207,41 @@ export function threadSupportsProviderHandoff(
   );
 }
 
+/** The provider lock is temporary here: it lifts once the worktree is ready and the agent starts. */
+export function threadProviderSwitchAwaitsWorktree(
+  projection: Pick<Projection, "runs"> | null | undefined,
+): boolean {
+  const activeRun = projection ? resolveActiveThreadRun(projection) : null;
+  return activeRun?.status === "preparing" && activeRun.workspacePreparation?.type === "worktree";
+}
+
 export function getUserQueuedThreadRuns(
-  projection: Pick<Projection, "runs" | "messages">,
+  projection: Pick<Projection, "thread" | "runs" | "messages">,
 ): ReadonlyArray<Run> {
   if (!projection.runs.some((run) => run.status === "queued")) return [];
 
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   const shownElsewhereMessageIds = new Set(
+=======
+  // Like the captain's conversation, its queue shows only messages the user wrote.
+  // Wait for attribution before offering a queued run for editing.
+  if (projection.thread.captain != null) {
+    const userMessageIds = new Set(
+      projection.messages
+        .filter(
+          (message) =>
+            message.createdBy === "user" &&
+            message.notification === undefined &&
+            message.delegatedCompletion === undefined,
+        )
+        .map((message) => message.id),
+    );
+    return projection.runs.filter(
+      (run) => run.status === "queued" && userMessageIds.has(run.userMessageId),
+    );
+  }
+  const automaticCompletionMessageIds = new Set(
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     projection.messages
       .filter(
         (message) =>

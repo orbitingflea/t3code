@@ -4,11 +4,13 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isCompactCommand,
   type OrchestrationV2Command,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
   type OrchestrationV2Run,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ThreadProjection,
+  isNativeMaintenanceCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -78,6 +80,7 @@ export function isProviderSignOutPrompt(message: {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
 }
 
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 export { isCompactCommand };
 
 export function isNativeMaintenanceCommand(message: {
@@ -90,6 +93,8 @@ export function isNativeMaintenanceCommand(message: {
   return isCompactCommand(message) || isProviderSignOutPrompt(message);
 }
 
+=======
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 /**
  * A goal command sent into active work stops that work when it starts or
  * replaces goal work, or ends a goal that is driving the run.
@@ -150,6 +155,19 @@ export function resolveMessageDispatchIntent(
   return turns !== undefined && !turns.supportsActiveSteering && providerSwitchWaitsForTurn(turns)
     ? { type: "queue_after_active" }
     : mode;
+}
+
+/** A person typed it into a client; agents, schedules and the server send the rest. */
+export function isDirectUserMessage(
+  message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource"> & {
+    readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
+  },
+): boolean {
+  return (
+    message.scheduledTaskId === undefined &&
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile")
+  );
 }
 
 /** A run that still owns the thread's provider turn. */

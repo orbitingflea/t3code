@@ -312,6 +312,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   }
 
   if (ESCAPED_CURRENCY_PATTERN.test(trimmed)) return null;
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
   if (trimmed.startsWith("\\") && !isWindowsAbsolutePath(trimmed)) return null;
   const candidate =
     isWindowsAbsolutePath(trimmed) ||
@@ -319,6 +320,11 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     RELATIVE_PATH_PREFIX_PATTERN.test(trimmed)
       ? trimmed
       : trimmed.replaceAll("\\", "/");
+=======
+  // One leading backslash is an escape or regex (`\.ts`), not a root. A UNC path has two.
+  if (trimmed.startsWith("\\") && !trimmed.startsWith("\\\\")) return null;
+  const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   const position = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
   const hasPosition = position !== undefined;
   const withoutPosition = candidate.replace(INLINE_CODE_POSITION_PATTERN, "");

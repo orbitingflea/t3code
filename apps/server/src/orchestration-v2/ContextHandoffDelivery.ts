@@ -20,7 +20,12 @@ import {
 const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 /** A raw DEL in a prompt can make Claude Code send a cut-off request (anthropics/claude-code#94055). */
 export const withVisibleDel = (text: string) => text.replaceAll("\u007f", "␡");
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 const quoteStoredText = (text: string) => withVisibleDel(disarmSlashCommands(text));
+=======
+export const quoteStoredText = (text: string) =>
+  withVisibleDel(text.replace(QUOTED_SLASH_COMMAND, "/\u2060"));
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 
 /** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
 export const isSlashCommandMessage = (message: {

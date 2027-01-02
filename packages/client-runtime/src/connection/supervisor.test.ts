@@ -332,6 +332,7 @@ it.effect("signing out ends a direct session that signed in through T3 Connect",
   }),
 );
 
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
 it.effect("a queued better-route check skips preflight if the environment stopped being used", () =>
   Effect.gen(function* () {
     let viewed: string | undefined = environmentId;
@@ -344,6 +345,15 @@ it.effect("a queued better-route check skips preflight if the environment stoppe
     const releaseFirstPreflight = yield* Deferred.make<void>();
     let preflightCalls = 0;
 
+=======
+it.effect("checks the old host before a replacement only while the network is the same", () =>
+  Effect.gen(function* () {
+    const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+    const dialed = yield* Queue.unbounded<number>();
+    const probed = yield* Queue.unbounded<void>();
+    let dials = 0;
+    let hostChecks = 0;
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
     const dependencies = Layer.mergeAll(
       Layer.succeed(
         Connectivity.Connectivity,
@@ -357,6 +367,7 @@ it.effect("a queued better-route check skips preflight if the environment stoppe
         ConnectionDriver.ConnectionDriver,
         ConnectionDriver.ConnectionDriver.of({
           connect: () =>
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
             Effect.succeed({
               prepared: {
                 environmentId,
@@ -417,5 +428,66 @@ it.effect("a queued better-route check skips preflight if the environment stoppe
     yield* TestClock.adjust("1 second");
 
     expect(preflightCalls).toBe(1);
+=======
+            Queue.offer(dialed, ++dials).pipe(
+              Effect.as({
+                prepared: {
+                  environmentId,
+                  label: "Host",
+                  httpBaseUrl: "https://host.example.test",
+                  socketUrl: "wss://host.example.test/ws",
+                  httpAuthorization: null,
+                  target: RELAY,
+                },
+                session: {
+                  client: {} as WsRpcProtocolClient,
+                  // Keeps the silent socket check, which also asks the host, out of this test.
+                  initialConfig: Effect.never,
+                  subscribeServerConfig: () => Stream.never,
+                  ready: Effect.void,
+                  probe: Queue.offer(probed, undefined).pipe(Effect.andThen(Effect.never)),
+                  socketOpened: Effect.void,
+                  inboundFrames: Effect.succeed(0),
+                  awaitingReply: Effect.succeed(false),
+                  closed: Effect.never,
+                },
+                refusedRouteIds: [],
+              }),
+            ),
+          preflight: () => Effect.succeed("silent"),
+          checkHost: () =>
+            Effect.suspend(() => {
+              hostChecks += 1;
+              return Effect.never;
+            }),
+        }),
+      ),
+    );
+    const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+      initiallyDesired: true,
+    }).pipe(Effect.provide(dependencies));
+    const connected = (generation: number) =>
+      SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.filter((state) => state.phase === "connected" && state.generation === generation),
+        Stream.runHead,
+      );
+    yield* connected(1);
+    expect(yield* Queue.take(dialed)).toBe(1);
+
+    // The clock stands still: the replacement needs neither a timer nor the old host.
+    yield* Queue.offer(wakeups, "network-changed");
+    expect(yield* Queue.take(dialed)).toBe(2);
+    expect(hostChecks).toBe(0);
+    yield* connected(2);
+
+    yield* Queue.clear(probed);
+    yield* Queue.offer(wakeups, "application-active-probe");
+    yield* Queue.take(probed);
+    // The live socket gets 150 ms to answer, and its host then a second.
+    yield* TestClock.adjust("150 millis");
+    yield* TestClock.adjust("1 second");
+    expect(yield* Queue.take(dialed)).toBe(3);
+    expect(hostChecks).toBe(3);
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   }),
 );

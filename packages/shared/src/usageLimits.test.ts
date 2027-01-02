@@ -12,6 +12,11 @@ import {
   collectProviderUsageLimits,
   collectLimitAccounts,
   collectLimitPools,
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
+=======
+  limitPageWindows,
+  elapsedShare,
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
   exhaustedUsageWindow,
   nextPoolRefill,
   resolveNewThreadModelSelection,
@@ -677,6 +682,119 @@ describe("pooled account columns", () => {
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
   });
+<<<<<<< 0188a8fe3d0a2c2a370e414c218fadcc9b73abd4
+=======
+
+  it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
+    const firstId = unnamed ? "alpha" : "zeta";
+    const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
+    const secondId = "beta";
+    const secondLabel = unnamed ? "Antigravity" : "Claude and GPT models";
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const interleaved = [
+      {
+        id: `${firstId}-weekly`,
+        kind: "weekly" as const,
+        label: unnamed ? "Antigravity weekly" : "Weekly",
+        usedPercent: 55,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: `${secondId}-5h`,
+        kind: "session" as const,
+        label: `${secondLabel} · 5-hour`,
+        usedPercent: 10,
+        windowDurationMins: 300,
+      },
+      {
+        id: `${firstId}-5h`,
+        kind: "session" as const,
+        label: `${firstLabel} · 5-hour`,
+        usedPercent: 80,
+        windowDurationMins: 300,
+      },
+      {
+        id: `${secondId}-weekly`,
+        kind: "weekly" as const,
+        label: unnamed ? "Antigravity weekly" : "Claude and GPT weekly",
+        usedPercent: 25,
+        windowDurationMins: 10_080,
+      },
+    ];
+    const [pool] = collectLimitPools(
+      [
+        {
+          key: "antigravity:a@example.com",
+          driver: antigravity,
+          displayName: "Antigravity",
+          email: "a@example.com",
+          plan: undefined,
+          accentColor: undefined,
+          environments: [{ environmentId: EnvironmentId.make("env-a"), label: "Laptop" }],
+          sourceLabel: null,
+          redeem: null,
+          limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
+        },
+      ],
+      now,
+    );
+    expect(pool?.windows.map((row) => row.id)).toEqual([
+      `${firstId}-5h`,
+      `${firstId}-weekly`,
+      `${secondId}-5h`,
+      `${secondId}-weekly`,
+    ]);
+
+    const agyInstance = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
+    });
+    const report = collectProviderUsageLimits(agyInstance.instanceId, [agyInstance], [], now);
+    expect(report?.accounts[0]?.limits.windows.map((row) => row.id)).toEqual([
+      `${firstId}-5h`,
+      `${firstId}-weekly`,
+      `${secondId}-5h`,
+      `${secondId}-weekly`,
+    ]);
+  });
+
+  it("hides Antigravity's other models only while untouched beside Gemini", () => {
+    const shown = (
+      gemini: readonly number[],
+      other: readonly number[],
+      showOther = false,
+      reset: { readonly resetsAt?: string } = {},
+    ) => {
+      const windows = [
+        ...gemini.map((usedPercent, index) => ({ id: `gemini-${index}`, usedPercent })),
+        ...other.map((usedPercent, index) => ({ id: `3p-${index}`, usedPercent, ...reset })),
+      ].map((entry) => ({ ...entry, kind: "weekly" as const, label: "Quota" }));
+      const agy = provider({
+        driver: ProviderDriverKind.make("antigravity"),
+        instanceId: ProviderInstanceId.make("antigravity"),
+        usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
+      });
+      const report = new Map([
+        [
+          EnvironmentId.make("env-a"),
+          { entry: { target: { label: "A" } }, serverConfig: { providers: [agy] } },
+        ],
+      ]);
+      const [pool] = collectLimitPools(collectLimitAccounts(report), now);
+      const page = limitPageWindows(pool!, showOther);
+      return [page.windows.length, page.hasOtherModels];
+    };
+    // agy reports float dust such as 0.0003% on quotas nobody has touched.
+    expect(shown([40, 10], [0, 0.0003])).toEqual([2, true]);
+    expect(shown([40, 10], [0, 0.0003], true)).toEqual([4, true]);
+    expect(shown([40, 10], [0, 12])).toEqual([4, false]);
+    // A weekly window that rounds to 100% left has still started once it has a reset time.
+    const started = { resetsAt: "2026-09-08T11:00:00.000Z" };
+    expect(shown([40, 10], [0, 0.2], false, started)).toEqual([4, false]);
+    expect(shown([], [0, 0])).toEqual([2, false]);
+  });
+>>>>>>> b2684207678c51b19b4ff61805a99ffd8520a620
 });
 
 describe("/usage-limits", () => {
