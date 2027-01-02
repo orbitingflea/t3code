@@ -3202,7 +3202,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               }
               return;
             }
-            if (event["success"] !== false) return;
+            if (event["success"] !== false) {
+              if (pendingPrompt?.steerAck !== undefined) {
+                yield* Deferred.fail(
+                  pendingPrompt.steerAck.deferred,
+                  protocolError("Pi returned a prompt response without a boolean success field"),
+                );
+              }
+              return;
+            }
             if (command === "steer" || pendingPrompt?.kind === "steer") {
               // A rejected steer refuses only that message; its target turn keeps running.
               const declinedViaAck =
@@ -3362,13 +3370,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 // Send before the handler can probe settlement, so Pi sees the
                 // prompt first. Prompts whose turn ended or is stopping are dropped.
                 rejectedHeldCount = 0;
-                for (const held of heldPrompts.splice(0)) {
+                while (heldPrompts.length > 0) {
+                  const held = heldPrompts[0]!;
                   const turn = threadState?.activeTurn;
                   if (
                     turn?.providerTurn.id !== held.providerTurnId ||
                     turn.interrupted ||
                     stopRequested
                   ) {
+                    heldPrompts.shift();
                     if (held.steerAck !== undefined) {
                       yield* Deferred.fail(
                         held.steerAck.deferred,
@@ -3382,6 +3392,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     continue;
                   }
                   yield* sendPrompt(held);
+                  heldPrompts.shift();
                   releasedPromptTurnId = held.providerTurnId;
                 }
               }
@@ -4813,18 +4824,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
             }
             const compactCommand = parsePiCompactCommand(steerInput.message.text);
-            const payload =
-              compactCommand === null
-                ? yield* resolvePromptPayload(
-                    steerInput.message.text,
-                    steerInput.message.attachments,
-                  )
-                : null;
             // Serialize steers and await Pi's prompt response outside sessionEventPermit so
             // extension dialogs never deadlock and a rejected steer declines before the next sends.
             // /compact uses its RPC, which aborts the agent first.
             yield* steerSendPermit.withPermits(1)(
               Effect.gen(function* () {
+                const payload =
+                  compactCommand === null
+                    ? yield* resolvePromptPayload(
+                        steerInput.message.text,
+                        steerInput.message.attachments,
+                      )
+                    : null;
                 const steerAck =
                   compactCommand === null && payload !== null
                     ? {
