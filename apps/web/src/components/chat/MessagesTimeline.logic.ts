@@ -1129,6 +1129,17 @@ function responseBoundaryRunId(entry: TimelineEntry): RunId | null {
 function lastResponseBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>): number {
   return timelineEntries.findLastIndex((entry, index) => {
     if (!timelineEntryStartsResponse(entry)) return false;
+    // Unread queued turns and pending notifications have not started a response yet.
+    if (
+      (entry.kind === "message" &&
+        entry.message.inputIntent === "queued_turn" &&
+        entry.projectedItem?.item.status === "pending") ||
+      (entry.kind === "work" &&
+        entry.entry.projectedItem?.item.type === "notification" &&
+        entry.entry.projectedItem.item.status === "pending")
+    ) {
+      return false;
+    }
     // A report delivered during a turn doesn't start a new response. A wake after the answer does.
     if (entry.kind !== "work" || !isCommandCompletion(entry.entry.structuredPayload)) return true;
     const previous = timelineEntries[index - 1];
@@ -1518,7 +1529,6 @@ function deriveTurnFolds(input: {
   replies: ReturnType<typeof deriveFoldReplies>;
   foldBackgroundUpdates: boolean;
   foldAllWork?: boolean;
-  revealedMessageId?: MessageId | null;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -1595,8 +1605,7 @@ function deriveTurnFolds(input: {
         entry.id === visibleCompactionId ||
         timelineEntryIsPersistentResourceCard(entry) ||
         input.liveSubagentEntryIds.has(entry.id) ||
-        input.replies.retained.has(entry.id) ||
-        (entry.kind === "message" && entry.message.id === input.revealedMessageId)
+        input.replies.retained.has(entry.id)
       ) {
         continue;
       }
@@ -2110,7 +2119,6 @@ function deriveTimelineTurnFolds(
     ),
     foldBackgroundUpdates: input.foldBackgroundUpdates === true,
     foldAllWork,
-    revealedMessageId: input.revealedMessageId ?? null,
     resolve: m,
   });
 }
@@ -2258,7 +2266,6 @@ export function deriveMessagesTimelineRows(
     replies,
     foldBackgroundUpdates: input.foldBackgroundUpdates === true,
     foldAllWork,
-    revealedMessageId: input.revealedMessageId ?? null,
     resolve,
   });
   const standaloneTrailingWorkEntryIds = foldAllWork

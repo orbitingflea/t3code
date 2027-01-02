@@ -1930,13 +1930,11 @@ describe("MessagesTimeline citations", () => {
       message(`Question ${index}`, {}, `followup-u-${index}`),
       message(`Answer ${index}\n\n`.repeat(6), { role: "assistant" }, `followup-a-${index}`),
     ]).flat();
-    let sendFollowUp: (() => void) | null = null;
-    let listHandle: LegendListRef | null = null;
+    const listRef = createRef<LegendListRef | null>();
 
     function FollowUpSendTimeline() {
       const [staticProps] = useState(baseProps);
       const [entries, setEntries] = useState(initialEntries);
-      const listRef = useRef<LegendListRef | null>(null);
       const [anchor, setAnchor] = useState<{
         readonly threadKey: string | null;
         readonly messageId: MessageId | null;
@@ -1957,8 +1955,7 @@ describe("MessagesTimeline citations", () => {
         timelineAnchorMessageId: anchor.messageId,
         setTimelineAnchor: setAnchor,
       });
-      listHandle = listRef.current;
-      sendFollowUp = () => {
+      const sendFollowUp = () => {
         const nextId = MessageId.make("followup-voice");
         follow.anchorNewTurn(routeThreadKey, nextId);
         setEntries((current) => [
@@ -1968,6 +1965,9 @@ describe("MessagesTimeline citations", () => {
       };
       return (
         <div className="relative flex h-80 w-[640px] flex-col">
+          <button type="button" onClick={sendFollowUp}>
+            Send follow-up
+          </button>
           <MessagesTimeline
             {...staticProps}
             listRef={listRef}
@@ -2005,14 +2005,12 @@ describe("MessagesTimeline citations", () => {
     viewport.dispatchEvent(new Event("scroll"));
     await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
 
-    await act(() => {
-      sendFollowUp?.();
-    });
+    await userEvent.click(screen.getByRole("button", { name: "Send follow-up" }));
 
     await vi.waitFor(() => {
       expect(screen.container.textContent).toContain("Follow-up voice note");
       expect(distance()).toBeLessThanOrEqual(2);
-      expect(listHandle?.getState().isFollowingEnd).toBe(true);
+      expect(listRef.current?.getState().isFollowingEnd).toBe(true);
     });
     await expect
       .element(screen.getByRole("button", { name: "Scroll to end" }))

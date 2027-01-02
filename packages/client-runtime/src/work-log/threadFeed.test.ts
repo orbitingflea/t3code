@@ -2367,6 +2367,76 @@ describe("buildThreadFeed", () => {
       input: "git status",
     };
     expect(rows([user, step, runningCmd], "zen", running)).toEqual(["user", "thinking:git status"]);
+    const emptyStreamingReply: OrchestrationV2TurnItem = {
+      ...assistantMessage(at(5)),
+      id: TurnItemId.make("empty-stream"),
+      messageId: MessageId.make("empty-stream"),
+      status: "running",
+      completedAt: null,
+      text: "```",
+      streaming: true,
+    };
+    const thinkingWithPendingStream = deriveThreadFeedPresentation(
+      buildThreadFeed([user, runningCmd, emptyStreamingReply].map((item, i) => projected(item, i))),
+      running,
+      new Set(),
+      new Set(),
+      at(1),
+      false,
+      undefined,
+      { toolCallVisibility: "zen", revealedMessageId: null },
+    ).find((row) => row.type === "thinking");
+    expect(thinkingWithPendingStream?.type === "thinking" && thinkingWithPendingStream.label).toBe(
+      "git status",
+    );
+    expect(
+      thinkingWithPendingStream?.type === "thinking"
+        ? thinkingWithPendingStream.streamingSource
+        : undefined,
+    ).toEqual({ type: "assistant_message", itemId: TurnItemId.make("empty-stream") });
+    const doneSubagent: OrchestrationV2TurnItem = {
+      ...base("sub-1", at(2), 2),
+      type: "subagent",
+      subagentId: NodeId.make("sub-1"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: sourceThreadId,
+      prompt: "Check files",
+      result: "Done",
+    };
+    const zenSubagentFeed = buildThreadFeed(
+      [user, doneSubagent, final].map((item, i) => projected(item, i)),
+    );
+    const zenSubagentDisplay = {
+      hasSubagents: true,
+      toolCallVisibility: "zen" as const,
+      revealedMessageId: null,
+    };
+    expect(
+      deriveThreadFeedPresentation(
+        zenSubagentFeed,
+        null,
+        new Set(),
+        new Set(),
+        null,
+        false,
+        undefined,
+        zenSubagentDisplay,
+      ).map((row) => row.type),
+    ).toEqual(["message", "run-fold", "message"]);
+    expect(
+      deriveThreadFeedPresentation(
+        zenSubagentFeed,
+        null,
+        new Set([runId]),
+        new Set(),
+        null,
+        false,
+        undefined,
+        zenSubagentDisplay,
+      ).map((row) => row.type),
+    ).toEqual(["message", "run-fold", "activity-group", "message"]);
     expect(rows([user, passed], "zen", running)).toEqual(["user", "thinking:vp check"]);
     const commandNotice: OrchestrationV2TurnItem = {
       ...base("command-notice", at(4), 4),

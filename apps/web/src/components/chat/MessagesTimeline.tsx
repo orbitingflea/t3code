@@ -647,6 +647,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
 
+  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
   const [observedLatestRun, setObservedLatestRun] = useState({
     identity: listIdentityKey,
     runId: latestRun?.runId,
@@ -664,11 +665,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
     const { runId, status } = observedLatestRun;
     if (observedLatestRun.identity === listIdentityKey && latestRun && runId && status) {
-      setRunFolds((folds) => runFoldsAfterLatestRunChange(folds, { runId, status }, latestRun));
+      setRunFolds((folds) =>
+        runFoldsAfterLatestRunChange(
+          folds,
+          { runId, status },
+          latestRun,
+          preferredToolCallVisibility !== "zen",
+        ),
+      );
     }
   }
 
-  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
   // Find shows Zen as `hideAll`, but Zen ignores this toggle either way.
   const foldBackgroundUpdates = useClientSettings(
     (settings) => settings.foldBackgroundUpdates && settings.toolCallVisibility !== "zen",

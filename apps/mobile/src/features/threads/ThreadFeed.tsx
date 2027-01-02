@@ -5148,8 +5148,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const latest = props.latestRun;
     const previous = previousLatestRun;
     if (latest && previous) {
+      const autoExpandInterrupted =
+        (props.toolCallVisibility ?? DEFAULT_TOOL_CALL_VISIBILITY) !== "zen";
       setInteractionState((current) => {
-        const next = runFoldsAfterLatestRunChange(current.runFolds, previous, latest);
+        const next = runFoldsAfterLatestRunChange(
+          current.runFolds,
+          previous,
+          latest,
+          autoExpandInterrupted,
+        );
         return next === current.runFolds ? current : { ...current, runFolds: next };
       });
     }

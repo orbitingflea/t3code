@@ -1945,7 +1945,6 @@ function deriveThreadFeedRunFolds(
   cutOffRun: CutOffRun | undefined,
   foldBackgroundUpdates: boolean,
   foldAllWork = false,
-  revealedMessageId: MessageId | null = null,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const { groupsByRunId, runlessKey, wakeEntryIds } = groupFeedEntriesByRun(
     feed,
@@ -2004,10 +2003,7 @@ function deriveThreadFeedRunFolds(
             return false;
           }
           return (
-            !(
-              entry.type === "message" &&
-              (retainedAnswerIds.has(entry.message.id) || entry.message.id === revealedMessageId)
-            ) &&
+            !(entry.type === "message" && retainedAnswerIds.has(entry.message.id)) &&
             entry.id !== visibleCompactionId &&
             (!staysOutOfFold(entry) ||
               (wakeEntryIds.has(entry.id) &&
@@ -2451,17 +2447,10 @@ function startsResponse(feed: ReadonlyArray<ThreadFeedEntry>, index: number): bo
 function zenAnswerMessageIds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   start: number,
-  answering: boolean,
-  answeringRunId: RunId | null,
-  foldRetainedAssistantIds: ReadonlySet<string>,
 ): ReadonlySet<MessageId> {
-  const replies: Array<{ readonly message: ThreadFeedMessage; readonly index: number }> = [];
-  const lastReplyByResponse = new Map<string, MessageId>();
   const keptAnswers = new Set(finalAnswerIds(feed));
-  let userMessages = 0;
   let awaitingReply = false;
   let candidate: MessageId | null = null;
-  let answeringFrom = answering ? start : feed.length;
   for (let index = start; index < feed.length; index += 1) {
     const entry = feed[index]!;
     if (
@@ -2474,33 +2463,14 @@ function zenAnswerMessageIds(
       entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
     if (candidate !== null && reply !== null) keptAnswers.add(candidate);
     candidate = null;
-    if (answering && startsResponse(feed, index)) answeringFrom = index + 1;
     if (entry.type === "message" && entry.message.role === "user") {
-      userMessages += 1;
       awaitingReply = isSteerMessage(entry.message);
-    } else if (reply !== null) {
-      replies.push({ message: reply, index });
-      if (!isAsyncFeedMessage(reply)) {
-        lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
-        if (awaitingReply) {
-          candidate = reply.id;
-          awaitingReply = false;
-        }
-      }
+    } else if (reply !== null && !isAsyncFeedMessage(reply) && awaitingReply) {
+      candidate = reply.id;
+      awaitingReply = false;
     }
   }
-  const terminal = new Set(lastReplyByResponse.values());
-  return new Set(
-    replies
-      .filter(
-        ({ message, index }) =>
-          keptAnswers.has(message.id) ||
-          ((terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)) &&
-            index < answeringFrom &&
-            (answeringRunId === null || message.runId !== answeringRunId)),
-      )
-      .map(({ message }) => message.id),
-  );
+  return keptAnswers;
 }
 
 function liveAnswerPreview(
@@ -2560,7 +2530,11 @@ function liveAnswerPreview(
         ) {
           const label = workEntryRowLabel(activity.workEntry, false, resolve).trim();
           if (label !== "") {
-            if (activity.lifecycleStatus === "inProgress") return { line: label };
+            if (activity.lifecycleStatus === "inProgress") {
+              return pendingStreamingSource === undefined
+                ? { line: label }
+                : { line: label, streamingSource: pendingStreamingSource };
+            }
             latestCompletedToolLabel ??= label;
           }
         }
@@ -2765,10 +2739,7 @@ export function deriveThreadFeedPresentation(
       }
     }
   }
-  const zenAnswerIds =
-    zen && answering
-      ? zenAnswerMessageIds(feed, start, answering, activeRunId, foldRetainedAssistantIds)
-      : null;
+  const zenAnswerIds = zen && answering ? zenAnswerMessageIds(feed, start) : null;
   const trailingActivityGroupIds = new Set<string>();
   for (const [runId, group] of groupsByRunId) {
     if (
@@ -2871,7 +2842,6 @@ export function deriveThreadFeedPresentation(
     display.cutOffRun,
     foldBackgroundUpdates,
     zen,
-    revealedMessageId,
   );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
@@ -2920,7 +2890,7 @@ export function deriveThreadFeedPresentation(
         runId,
         mobileAgentRows(
           agents,
-          !zen && (!foldIds.has(runId) || expandedRunIds.has(runId)),
+          foldIds.has(runId) ? expandedRunIds.has(runId) : !zen,
           display,
           `agents:${runId}`,
           expandedWorkGroupIds,

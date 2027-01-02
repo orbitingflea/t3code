@@ -274,6 +274,14 @@ describe("runFoldExpansion", () => {
     );
     // Only the fold the timeline opened closes; the one the reader opened stays.
     expect([...controller.getState().expandedRuns]).toEqual([readerRunId]);
+
+    const zenStoppedRunId = RunId.make("run-stopped-zen");
+    controller.latestRunChanged(
+      { runId: zenStoppedRunId, status: "running" },
+      { runId: zenStoppedRunId, status: "interrupted" },
+      false,
+    );
+    expect([...controller.getState().expandedRuns]).toEqual([readerRunId]);
     controller.dispose();
   });
 });

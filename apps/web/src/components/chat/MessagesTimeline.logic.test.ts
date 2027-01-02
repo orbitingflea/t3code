@@ -1728,6 +1728,48 @@ describe("v2 run and attempt history", () => {
     expect(liveAnswerPreview([user, step, passed])).toBe("step");
     expect(liveAnswerPreview([user, passed])).toBe("Ran command");
     expect(liveAnswerPreview([user, step, runningCmd, spoken])).toBe("Running git");
+    const queuedPending: TimelineEntry = {
+      id: "queued",
+      kind: "message",
+      createdAt: at(12),
+      message: {
+        id: MessageId.make("queued"),
+        role: "user",
+        text: "queued",
+        runId: null,
+        createdAt: at(12),
+        updatedAt: at(12),
+        streaming: false,
+        inputIntent: "queued_turn",
+      },
+      projectedItem: {
+        item: {
+          id: TurnItemId.make("queued"),
+          threadId: ThreadId.make("thread-1"),
+          runId: null,
+          ordinal: 12,
+          type: "user_message",
+          messageId: MessageId.make("queued"),
+          text: "queued",
+          inputIntent: "queued_turn",
+          status: "pending",
+          createdAt: DateTime.makeUnsafe(at(12)),
+          updatedAt: DateTime.makeUnsafe(at(12)),
+          completedAt: null,
+        },
+      } as never,
+    };
+    expect(liveAnswerPreview([user, runningCmd, queuedPending])).toBe("Running git");
+    expect(
+      deriveMessagesTimelineRows({
+        timelineEntries: turn,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility: "zen",
+        revealedMessageId: MessageId.make("step"),
+      }).map((row) => row.id),
+    ).toEqual(["user", "turn-fold:turn-1", "final"]);
     const liveZenRows = deriveMessagesTimelineRows({
       timelineEntries: [user, runningCmd, spoken],
       isWorking: true,
