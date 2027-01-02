@@ -647,6 +647,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
 
+  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
   const [observedLatestRun, setObservedLatestRun] = useState({
     identity: listIdentityKey,
     runId: latestRun?.runId,
@@ -664,11 +665,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
     const { runId, status } = observedLatestRun;
     if (observedLatestRun.identity === listIdentityKey && latestRun && runId && status) {
-      setRunFolds((folds) => runFoldsAfterLatestRunChange(folds, { runId, status }, latestRun));
+      setRunFolds((folds) =>
+        runFoldsAfterLatestRunChange(
+          folds,
+          { runId, status },
+          latestRun,
+          preferredToolCallVisibility !== "zen",
+        ),
+      );
     }
   }
 
-  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
   // Find shows Zen as `hideAll`, but Zen ignores this toggle either way.
   const foldBackgroundUpdates = useClientSettings(
     (settings) => settings.foldBackgroundUpdates && settings.toolCallVisibility !== "zen",
@@ -1631,7 +1638,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     providerStarting,
     latestRunId: latestRun?.runId ?? null,
     liveAnswerPreview:
-      isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
+      isWorking && toolCallVisibility === "zen"
+        ? liveAnswerPreview(timelineEntries, workspaceRoot, m, windowsHost)
+        : null,
   };
   // Mounted in both the empty and filled timeline so a thread's first turn
   // starts from a baseline instead of a fresh, silent region.

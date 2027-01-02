@@ -42,6 +42,7 @@ export function runFoldsAfterLatestRunChange(
   folds: RunFolds,
   previous: LatestRun,
   latest: LatestRun,
+  autoExpandInterrupted = true,
 ): RunFolds {
   if (latest.runId !== previous.runId) {
     return folds.autoExpandedRunId === previous.runId
@@ -49,6 +50,7 @@ export function runFoldsAfterLatestRunChange(
       : folds;
   }
   if (
+    !autoExpandInterrupted ||
     previous.status !== "running" ||
     latest.status !== "interrupted" ||
     folds.expandedRunIds.has(latest.runId)

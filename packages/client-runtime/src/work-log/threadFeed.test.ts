@@ -2272,11 +2272,12 @@ describe("buildThreadFeed", () => {
       items: ReadonlyArray<OrchestrationV2TurnItem>,
       toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
       latestRun: ThreadFeedLatestRun | null = null,
+      expandedRunIds: ReadonlySet<RunId> = new Set([runId]),
     ) =>
       deriveThreadFeedPresentation(
         buildThreadFeed(items.map((item, index) => projected(item, index))),
         latestRun,
-        new Set([runId]),
+        expandedRunIds,
         new Set(),
         latestRun ? at(1) : null,
         false,
@@ -2295,11 +2296,28 @@ describe("buildThreadFeed", () => {
     const turn = [user, step, passed, failed, final];
     expect(rows(turn, "hideSuccessful")).toEqual(["user", "fold", "step", "failed", "final"]);
     expect(rows(turn, "hideAll")).toEqual(["user", "fold", "step", "final"]);
-    expect(rows(turn, "zen")).toEqual(["user", "final"]);
+    expect(rows(turn, "zen", null, new Set())).toEqual(["user", "fold", "final"]);
+    expect(rows(turn, "zen")).toEqual([
+      "user",
+      "fold",
+      "step",
+      "work-toggle:work-group:local:thread-1:passed",
+      "final",
+    ]);
     const [steer, answer] = [say("steer", 2, true, true), say("answer", 3)];
-    expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
+    expect(rows([user, steer, answer, final], "zen", null, new Set())).toEqual([
+      "user",
+      "steer",
+      "answer",
+      "final",
+    ]);
     const commentary = { ...step, phase: "commentary" as const };
-    expect(rows([user, commentary, steer, final], "zen")).toEqual(["user", "steer", "final"]);
+    expect(rows([user, commentary, steer, final], "zen", null, new Set())).toEqual([
+      "user",
+      "fold",
+      "steer",
+      "final",
+    ]);
     for (const phase of ["commentary", "partial_answer", "final_answer", undefined] as const) {
       const partial = { ...answer, ...(phase === undefined ? {} : { phase }) };
       const interrupted = buildThreadFeed(
@@ -2310,7 +2328,7 @@ describe("buildThreadFeed", () => {
           (row) => row.type === "message" && row.message.id === answer.messageId,
         ),
       ).toBe(phase === "final_answer");
-      expect(rows([user, partial, steer, final], "zen").includes("answer")).toBe(
+      expect(rows([user, partial, steer, final], "zen", null, new Set()).includes("answer")).toBe(
         phase === "final_answer",
       );
     }
@@ -2323,8 +2341,18 @@ describe("buildThreadFeed", () => {
         (row) => row.type === "message" && row.message.id === answer.messageId,
       ),
     ).toBe(true);
-    expect(rows([user, confirmed, passed, final], "zen")).toEqual(["user", "answer", "final"]);
-    expect(rows([user, steer, step, passed, final], "zen")).toEqual(["user", "steer", "final"]);
+    expect(rows([user, confirmed, passed, final], "zen", null, new Set())).toEqual([
+      "user",
+      "answer",
+      "fold",
+      "final",
+    ]);
+    expect(rows([user, steer, step, passed, final], "zen", null, new Set())).toEqual([
+      "user",
+      "steer",
+      "fold",
+      "final",
+    ]);
     expect(rows([user, steer, answer, step], "zen", running)).toEqual([
       "user",
       "steer",
@@ -2332,6 +2360,84 @@ describe("buildThreadFeed", () => {
       "thinking:step",
     ]);
     expect(rows([user, step, passed], "zen", running)).toEqual(["user", "thinking:step"]);
+    const runningCmd: OrchestrationV2TurnItem = {
+      ...command(at(4)),
+      id: TurnItemId.make("running-cmd"),
+      status: "running",
+      input: "git status",
+    };
+    expect(rows([user, step, runningCmd], "zen", running)).toEqual(["user", "thinking:git status"]);
+    const emptyStreamingReply: OrchestrationV2TurnItem = {
+      ...assistantMessage(at(5)),
+      id: TurnItemId.make("empty-stream"),
+      messageId: MessageId.make("empty-stream"),
+      status: "running",
+      completedAt: null,
+      text: "```",
+      streaming: true,
+    };
+    const thinkingWithPendingStream = deriveThreadFeedPresentation(
+      buildThreadFeed([user, runningCmd, emptyStreamingReply].map((item, i) => projected(item, i))),
+      running,
+      new Set(),
+      new Set(),
+      at(1),
+      false,
+      undefined,
+      { toolCallVisibility: "zen", revealedMessageId: null },
+    ).find((row) => row.type === "thinking");
+    expect(thinkingWithPendingStream?.type === "thinking" && thinkingWithPendingStream.label).toBe(
+      "git status",
+    );
+    expect(
+      thinkingWithPendingStream?.type === "thinking"
+        ? thinkingWithPendingStream.streamingSource
+        : undefined,
+    ).toEqual({ type: "assistant_message", itemId: TurnItemId.make("empty-stream") });
+    const doneSubagent: OrchestrationV2TurnItem = {
+      ...base("sub-1", at(2), 2),
+      type: "subagent",
+      subagentId: NodeId.make("sub-1"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: sourceThreadId,
+      prompt: "Check files",
+      result: "Done",
+    };
+    const zenSubagentFeed = buildThreadFeed(
+      [user, doneSubagent, final].map((item, i) => projected(item, i)),
+    );
+    const zenSubagentDisplay = {
+      hasSubagents: true,
+      toolCallVisibility: "zen" as const,
+      revealedMessageId: null,
+    };
+    expect(
+      deriveThreadFeedPresentation(
+        zenSubagentFeed,
+        null,
+        new Set(),
+        new Set(),
+        null,
+        false,
+        undefined,
+        zenSubagentDisplay,
+      ).map((row) => row.type),
+    ).toEqual(["message", "run-fold", "message"]);
+    expect(
+      deriveThreadFeedPresentation(
+        zenSubagentFeed,
+        null,
+        new Set([runId]),
+        new Set(),
+        null,
+        false,
+        undefined,
+        zenSubagentDisplay,
+      ).map((row) => row.type),
+    ).toEqual(["message", "run-fold", "activity-group", "message"]);
+    expect(rows([user, passed], "zen", running)).toEqual(["user", "thinking:vp check"]);
     const commandNotice: OrchestrationV2TurnItem = {
       ...base("command-notice", at(4), 4),
       type: "notification",
@@ -2344,11 +2450,16 @@ describe("buildThreadFeed", () => {
       "command-notice",
       "thinking:step",
     ]);
-    expect(rows(turn, "zen", { ...running, turnEnded: true })).toEqual(["user", "final"]);
+    expect(rows(turn, "zen", { ...running, turnEnded: true }, new Set())).toEqual([
+      "user",
+      "fold",
+      "final",
+    ]);
     const nextRun = { ...running, runId: RunId.make("run-2") };
     const followUp = { ...say("follow-up", 6, true), runId: nextRun.runId };
-    expect(rows([...turn, followUp], "zen", nextRun)).toEqual([
+    expect(rows([...turn, followUp], "zen", nextRun, new Set())).toEqual([
       "user",
+      "fold",
       "final",
       "follow-up",
       "thinking:",

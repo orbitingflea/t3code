@@ -12,6 +12,7 @@ import {
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  DEFAULT_TOOL_CALL_VISIBILITY,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -39,6 +40,11 @@ const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 describe("storage cleanup settings", () => {
+  it("defaults toolCallVisibility to zen for clean logical chat", () => {
+    expect(DEFAULT_TOOL_CALL_VISIBILITY).toBe("zen");
+    expect(decodeClientSettings({}).toolCallVisibility).toBe("zen");
+  });
+
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
     expect(decodeServerSettings({}).storageCleanup).toEqual({

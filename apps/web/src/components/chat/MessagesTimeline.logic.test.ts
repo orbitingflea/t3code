@@ -1574,7 +1574,12 @@ describe("v2 run and attempt history", () => {
         "assistant-summary",
         "assistant-final",
       ]);
-      expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
+      expect(rowIds(entries, "zen")).toEqual([
+        "user-1",
+        "turn-fold:turn-1",
+        "assistant-summary",
+        "assistant-final",
+      ]);
     });
   });
 
@@ -1632,10 +1637,13 @@ describe("v2 run and attempt history", () => {
       timelineEntries: ReadonlyArray<TimelineEntry>,
       toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
       latestRun?: typeof ended | typeof running,
+      expandedRunIds: ReadonlySet<RunId> = new Set([runId]),
+      expandedWorkGroupIds?: ReadonlySet<string>,
     ) =>
       deriveMessagesTimelineRows({
         timelineEntries,
-        expandedRunIds: new Set([runId]),
+        expandedRunIds,
+        ...(expandedWorkGroupIds ? { expandedWorkGroupIds } : {}),
         isWorking: latestRun !== undefined,
         ...(latestRun ? { latestRun } : {}),
         turnDiffSummaries: [],
@@ -1652,13 +1660,30 @@ describe("v2 run and attempt history", () => {
       "final",
     ]);
     expect(rows([user, failed, final], "hideAll")).toEqual(["user", "final"]);
-    expect(rows(turn, "zen")).toEqual(["user", "final"]);
+    expect(rows(turn, "zen", undefined, new Set())).toEqual(["user", "turn-fold:turn-1", "final"]);
+    expect(rows(turn, "zen")).toEqual([
+      "user",
+      "turn-fold:turn-1",
+      "step",
+      "work-toggle:passed",
+      "final",
+    ]);
     const [steer, answer] = [
       message("steer", "user", 4, "steer"),
       message("answer", "assistant", 7),
     ];
-    expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
-    expect(rows([user, steer, step, passed, final], "zen")).toEqual(["user", "steer", "final"]);
+    expect(rows([user, steer, answer, final], "zen", undefined, new Set())).toEqual([
+      "user",
+      "steer",
+      "answer",
+      "final",
+    ]);
+    expect(rows([user, steer, step, passed, final], "zen", undefined, new Set())).toEqual([
+      "user",
+      "turn-fold:turn-1",
+      "steer",
+      "final",
+    ]);
     expect(rows([user, steer, answer, step], "zen", running)).toEqual([
       "user",
       "working-indicator-row",
@@ -1671,11 +1696,117 @@ describe("v2 run and attempt history", () => {
       "working-indicator-row",
       "live-activity-row",
     ]);
+    const runningCmd: TimelineEntry = {
+      id: "running-cmd",
+      kind: "work",
+      createdAt: at(10),
+      entry: {
+        id: "running-cmd",
+        createdAt: at(10),
+        runId,
+        label: "Command",
+        command: "git status",
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: "inProgress",
+      },
+    };
+    const spoken: TimelineEntry = {
+      id: "spoken-1",
+      kind: "spoken-message",
+      createdAt: at(11),
+      runId,
+      answersItemId: null,
+      spokenMessage: {
+        status: "completed",
+        text: "Checking status now.",
+        heardCount: 1,
+        totalSentences: 1,
+        cutoffCharIndex: 20,
+      },
+    };
     expect(liveAnswerPreview([user, step, passed])).toBe("step");
-    expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
-    const followUp = message("follow-up", "user", 30);
-    expect(rows([...turn, followUp], "zen", ended)).toEqual([
+    expect(liveAnswerPreview([user, passed])).toBe("Ran command");
+    expect(liveAnswerPreview([user, step, runningCmd, spoken])).toBe("Running git");
+    const queuedPending: TimelineEntry = {
+      id: "queued",
+      kind: "message",
+      createdAt: at(12),
+      message: {
+        id: MessageId.make("queued"),
+        role: "user",
+        text: "queued",
+        runId: null,
+        createdAt: at(12),
+        updatedAt: at(12),
+        streaming: false,
+        inputIntent: "queued_turn",
+      },
+      projectedItem: {
+        item: {
+          id: TurnItemId.make("queued"),
+          threadId: ThreadId.make("thread-1"),
+          runId: null,
+          ordinal: 12,
+          type: "user_message",
+          messageId: MessageId.make("queued"),
+          text: "queued",
+          inputIntent: "queued_turn",
+          status: "pending",
+          createdAt: DateTime.makeUnsafe(at(12)),
+          updatedAt: DateTime.makeUnsafe(at(12)),
+          completedAt: null,
+        },
+      } as never,
+    };
+    expect(liveAnswerPreview([user, runningCmd, queuedPending])).toBe("Running git");
+    expect(
+      deriveMessagesTimelineRows({
+        timelineEntries: turn,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility: "zen",
+        revealedMessageId: MessageId.make("step"),
+      }).map((row) => row.id),
+    ).toEqual(["user", "turn-fold:turn-1", "final"]);
+    const liveZenRows = deriveMessagesTimelineRows({
+      timelineEntries: [user, runningCmd, spoken],
+      isWorking: true,
+      latestRun: running,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    const liveRow = liveZenRows.find((row) => row.id === "live-activity-row");
+    expect(liveRow?.kind).toBe("thinking");
+    const liveGroupId = liveRow?.kind === "thinking" ? liveRow.groupId : undefined;
+    expect(liveGroupId).toBe("work-group:running-cmd");
+    expect(
+      rows(
+        [user, runningCmd, spoken],
+        "zen",
+        running,
+        new Set(),
+        liveGroupId ? new Set([liveGroupId]) : undefined,
+      ),
+    ).toEqual([
       "user",
+      "working-indicator-row",
+      "spoken-1",
+      "live-activity-row",
+      `${liveGroupId}:details`,
+    ]);
+    expect(rows([user, passed, spoken], "zen", undefined, new Set())).toEqual([
+      "user",
+      "turn-fold:turn-1",
+      "spoken-1",
+    ]);
+    expect(rows(turn, "zen", ended, new Set())).toEqual(["user", "turn-fold:turn-1", "final"]);
+    const followUp = message("follow-up", "user", 30);
+    expect(rows([...turn, followUp], "zen", ended, new Set())).toEqual([
+      "user",
+      "turn-fold:turn-1",
       "final",
       "follow-up",
       "working-indicator-row",

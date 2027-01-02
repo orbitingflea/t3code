@@ -1652,7 +1652,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   if (previousLatestRun !== latestRun) {
     setPreviousLatestRun(latestRun);
     if (latestRun && previousLatestRun) {
-      foldExpansion.latestRunChanged(previousLatestRun, latestRun);
+      foldExpansion.latestRunChanged(previousLatestRun, latestRun, toolCallVisibility !== "zen");
     }
   }
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;

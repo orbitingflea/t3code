@@ -1,3 +1,4 @@
+import { DEFAULT_TOOL_CALL_VISIBILITY } from "@t3tools/contracts/settings";
 import { SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
@@ -687,8 +688,8 @@ function ThreadDetailBody(
   );
   const preferences = useAtomValue(mobilePreferencesAtom);
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.toolCallVisibility ?? "showAll")
-    : "showAll";
+    ? (preferences.value.toolCallVisibility ?? DEFAULT_TOOL_CALL_VISIBILITY)
+    : DEFAULT_TOOL_CALL_VISIBILITY;
   const foldBackgroundUpdates =
     AsyncResult.isSuccess(preferences) && preferences.value.foldBackgroundUpdates === true;
   const openAtLastUserMessage = AsyncResult.isSuccess(preferences)

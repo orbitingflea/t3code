@@ -39,7 +39,11 @@ export interface RunFoldExpansionController {
   readonly getState: () => RunFoldExpansionState;
   readonly toggle: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   /** Opens the fold of a run that was just stopped, and closes it again when the next run starts. */
-  readonly latestRunChanged: (previous: LatestRun, latest: LatestRun) => void;
+  readonly latestRunChanged: (
+    previous: LatestRun,
+    latest: LatestRun,
+    autoExpandInterrupted?: boolean,
+  ) => void;
   readonly syncPresentedFolds: (presented: ReadonlyArray<ThreadFeedEntry>) => void;
   readonly activate: () => void;
   readonly dispose: () => void;
@@ -127,10 +131,10 @@ export function createRunFoldExpansionController(input: {
         loadAnchors(runId, anchors, true);
       }
     },
-    latestRunChanged: (previous, latest) => {
+    latestRunChanged: (previous, latest, autoExpandInterrupted = true) => {
       if (disposed) return;
       const folds = { expandedRunIds: state.expandedRuns, autoExpandedRunId };
-      const next = runFoldsAfterLatestRunChange(folds, previous, latest);
+      const next = runFoldsAfterLatestRunChange(folds, previous, latest, autoExpandInterrupted);
       if (next === folds) return;
       if (!next.expandedRunIds.has(previous.runId) && state.expandedRuns.has(previous.runId)) {
         collapse(previous.runId);
