@@ -5243,6 +5243,70 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "readSteers preserves configured transcript confirmations when the saved host-config lookup stalls",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const defaultHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-default-" });
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-state-" });
+        const hookEnv = yield* savedClaudeHome(NATIVE_SESSION);
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: defaultHome },
+          stateDir,
+          fileSystem: {
+            ...fs,
+            open: (path, options) =>
+              path.startsWith(hookEnv.CLAUDE_CONFIG_DIR) && path.endsWith(`${NATIVE_SESSION}.jsonl`)
+                ? Deferred.succeed(entered, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.uninterruptible,
+                    Effect.andThen(fs.open(path, options)),
+                  )
+                : fs.open(path, options),
+          },
+        });
+        yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+        const turn = yield* h.startTurn("Review the change");
+        const recorded = MessageId.make("recorded-configured");
+        yield* h.steerTurn(turn, "Include the tests", { messageId: recorded });
+
+        const configuredReceipt = encodeJsonString({
+          type: "queue-operation",
+          operation: "remove",
+          commandUuid: h.claude.promptUuid(1),
+          deliveryId: "delivery-configured-1",
+          reason: "absorbed_mid_turn",
+        });
+        yield* fs.makeDirectory(NodePath.join(defaultHome, "projects", "-workspace"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          NodePath.join(defaultHome, "projects", "-workspace", `${NATIVE_SESSION}.jsonl`),
+          `${configuredReceipt}\n`,
+        );
+        yield* persistLaunchHookHostConfigDir({
+          stateDir,
+          provider: "claude",
+          providerSessionId: String(h.providerThread.providerSessionId),
+          hostConfigDir: hookEnv.CLAUDE_CONFIG_DIR,
+          nativeSessionId: NATIVE_SESSION,
+        });
+
+        const providerTurnId = h.lastProviderTurn().id;
+        const readFiber = yield* h.adapter.readSteers!({
+          cwd: null,
+          providerThread: h.providerThread,
+          steers: [{ providerTurnId, messageId: recorded }],
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(yield* Fiber.join(readFiber), [recorded]);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("a stalled transcript open cannot block Stop or the next turn", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -7598,8 +7598,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       encodeClaudeJson([program, options.cwd, name, options.mcpServers?.[name]]),
     );
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
-  const stateDir = adapterOptions.stateDir ?? Option.getOrUndefined(serverConfig)?.stateDir;
+  const { stateDir } = adapterOptions;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
@@ -8024,56 +8023,76 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     return recorded;
   });
 
-  const recordedSteers = Effect.fnUntraced(
-    function* (
-      cwd: string | null,
-      nativeThreadId: string,
-      environment?: NodeJS.ProcessEnv,
-      resolveSavedHostConfigDir?: Effect.Effect<string | undefined>,
-    ) {
-      const configuredPath = yield* locateClaudeTranscriptFor(
-        cwd,
-        nativeThreadId,
-        environment === undefined ? undefined : { environment },
-      ).pipe(Effect.orElseSucceed(() => undefined));
-      const recorded =
-        configuredPath === undefined
-          ? []
-          : yield* readRecordedSteersFromPath(configuredPath).pipe(
-              Effect.orElseSucceed((): Array<string> => []),
-            );
-      if (resolveSavedHostConfigDir !== undefined) {
+  const CLAUDE_RECORDED_STEERS_TIMEOUT_MS = 500;
+
+  const boundedTranscriptLookup = <A>(lookup: Effect.Effect<A>, timeoutMs: number, fallback: A) =>
+    timeoutMs <= 0
+      ? Effect.succeed(fallback)
+      : // Opening a file can be uninterruptible. Bound the join, not the I/O cleanup,
+        // so a stalled mount cannot hold Stop or the next turn open.
+        lookup.pipe(
+          Effect.forkDetach,
+          Effect.flatMap((read) =>
+            Fiber.join(read).pipe(
+              Effect.onInterrupt(() => Effect.asVoid(Effect.forkDetach(Fiber.interrupt(read)))),
+              Effect.timeout(Duration.millis(timeoutMs)),
+            ),
+          ),
+          Effect.orElseSucceed(() => fallback),
+        );
+
+  const recordedSteers = Effect.fnUntraced(function* (
+    cwd: string | null,
+    nativeThreadId: string,
+    environment?: NodeJS.ProcessEnv,
+    resolveSavedHostConfigDir?: Effect.Effect<string | undefined>,
+  ) {
+    const startedAt = yield* Clock.currentTimeMillis;
+    const configured = yield* boundedTranscriptLookup(
+      Effect.gen(function* () {
+        const configuredPath = yield* locateClaudeTranscriptFor(
+          cwd,
+          nativeThreadId,
+          environment === undefined ? undefined : { environment },
+        ).pipe(Effect.orElseSucceed(() => undefined));
+        const recorded =
+          configuredPath === undefined
+            ? []
+            : yield* readRecordedSteersFromPath(configuredPath).pipe(
+                Effect.orElseSucceed((): Array<string> => []),
+              );
+        return { configuredPath, recorded };
+      }),
+      CLAUDE_RECORDED_STEERS_TIMEOUT_MS,
+      { configuredPath: undefined as string | undefined, recorded: [] as Array<string> },
+    );
+    if (resolveSavedHostConfigDir === undefined) {
+      return configured.recorded;
+    }
+    const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
+    const savedRecorded = yield* boundedTranscriptLookup(
+      Effect.gen(function* () {
         const hostConfigDir = yield* resolveSavedHostConfigDir.pipe(
           Effect.orElseSucceed(() => undefined),
         );
-        if (hostConfigDir !== undefined && hostConfigDir !== environment?.CLAUDE_CONFIG_DIR) {
-          const savedPath = yield* locateClaudeTranscriptFor(cwd, nativeThreadId, {
-            environment: { ...environment, CLAUDE_CONFIG_DIR: hostConfigDir },
-          }).pipe(Effect.orElseSucceed(() => undefined));
-          if (savedPath !== undefined && savedPath !== configuredPath) {
-            const savedRecorded = yield* readRecordedSteersFromPath(savedPath).pipe(
-              Effect.orElseSucceed((): Array<string> => []),
-            );
-            recorded.push(...savedRecorded);
-          }
+        if (hostConfigDir === undefined || hostConfigDir === environment?.CLAUDE_CONFIG_DIR) {
+          return [];
         }
-      }
-      return recorded;
-    },
-    // Opening a file can be uninterruptible. Bound the join, not the I/O cleanup,
-    // so a stalled mount cannot hold Stop or the next turn open.
-    (lookup) =>
-      lookup.pipe(
-        Effect.forkDetach,
-        Effect.flatMap((read) =>
-          Fiber.join(read).pipe(
-            Effect.onInterrupt(() => Effect.asVoid(Effect.forkDetach(Fiber.interrupt(read)))),
-            Effect.timeout("500 millis"),
-          ),
-        ),
-        Effect.orElseSucceed(() => []),
-      ),
-  );
+        const savedPath = yield* locateClaudeTranscriptFor(cwd, nativeThreadId, {
+          environment: { ...environment, CLAUDE_CONFIG_DIR: hostConfigDir },
+        }).pipe(Effect.orElseSucceed(() => undefined));
+        if (savedPath === undefined || savedPath === configured.configuredPath) {
+          return [];
+        }
+        return yield* readRecordedSteersFromPath(savedPath).pipe(
+          Effect.orElseSucceed((): Array<string> => []),
+        );
+      }),
+      CLAUDE_RECORDED_STEERS_TIMEOUT_MS - elapsedMs,
+      [] as Array<string>,
+    );
+    return [...configured.recorded, ...savedRecorded];
+  });
 
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
