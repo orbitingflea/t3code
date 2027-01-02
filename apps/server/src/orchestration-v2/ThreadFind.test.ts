@@ -582,6 +582,13 @@ describe("V2 thread find", () => {
           spokenTool("spoken-error", 9, {
             output: { isError: true, spokenMessage: spokenResult("Errored beacon.") },
           }),
+          spokenTool("spoken-widget-collision", 10, {
+            toolName: "execute",
+            output: {
+              widget: { id: "home-widget:1", title: "Status" },
+              spokenMessage: spokenResult("Hidden widget beacon."),
+            },
+          }),
         ]);
 
         const beacon = yield* projection.searchThread({ threadId, query: "beacon" });

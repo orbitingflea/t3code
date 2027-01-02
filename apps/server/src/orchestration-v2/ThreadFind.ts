@@ -14,6 +14,7 @@ import { completedVoiceMessageText } from "@t3tools/shared/fork/voiceTranscripti
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import {
+  homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
@@ -753,10 +754,17 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               visual.hidden || visual.status !== "completed"
                 ? undefined
                 : htmlRenderFromToolItem(tool);
+            const homeWidget =
+              page || visual.hidden || visual.status !== "completed"
+                ? undefined
+                : homeWidgetIdFromToolItem(tool);
             const spoken =
-              page || visual.hidden ? undefined : turnItemReplyText(tool, { mode: "displayed" });
+              page || homeWidget !== undefined || visual.hidden
+                ? undefined
+                : turnItemReplyText(tool, { mode: "displayed" });
             const sent =
               page ||
+              homeWidget !== undefined ||
               spoken !== undefined ||
               visual.status !== "completed" ||
               !input.findSentMessages

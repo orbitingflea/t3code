@@ -79,6 +79,7 @@ export function useThreadFindPositionReader({
                 entry &&
                 (entry.kind === "message" ||
                   entry.kind === "sent-message" ||
+                  entry.kind === "spoken-message" ||
                   entry.kind === "proposed-plan")
               )
                 return earlier(folded, entry).id;
