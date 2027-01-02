@@ -38,6 +38,12 @@ export const Resolver = Context.Reference<PeerNameResolver | undefined>(
   { defaultValue: () => undefined },
 );
 
+/** Overrides outbound proxy detection for peer fetches; `null` connects directly. */
+export const Proxy = Context.Reference<Undici.EnvHttpProxyAgent.Options | null | undefined>(
+  "t3/peer/PeerNameLookup/Proxy",
+  { defaultValue: () => undefined },
+);
+
 // libuv runs name lookups on half of its threads. On Windows, libuv eagerly creates every
 // threadpool thread with an 8 MiB committed stack on the first lookup (~2 GiB for 256
 // threads), so keep the Windows pool smaller while preserving headroom for slow peers.
@@ -346,7 +352,7 @@ export const make = (resolver: PeerNameResolver, now: () => number) => {
  */
 export const makeFetch = (
   lookup: NodeNet.LookupFunction,
-  proxy?: Undici.EnvHttpProxyAgent.Options,
+  proxy?: Undici.EnvHttpProxyAgent.Options | null,
 ) => {
   const undici = loadUndici();
   const dispatcher = makeOutboundDispatcher(undici, { lookup }, proxy);

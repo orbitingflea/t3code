@@ -3,6 +3,7 @@ import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environm
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type * as Undici from "undici";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -398,6 +399,29 @@ it.effect("resolves MCP call hostnames through PeerNameLookup", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
+      const undici = loadUndici();
+      const globals = globalThis as Record<symbol, unknown>;
+      const legacyDispatcherKey = Symbol.for("undici.globalDispatcher.1");
+      const previousLegacyDispatcher = globals[legacyDispatcherKey];
+      const previousDispatcher = undici.getGlobalDispatcher();
+      let envProxy: Undici.EnvHttpProxyAgent | undefined;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          undici.setGlobalDispatcher(previousDispatcher);
+          globals[legacyDispatcherKey] = previousLegacyDispatcher;
+          vi.unstubAllEnvs();
+        }).pipe(
+          Effect.andThen(
+            envProxy === undefined ? Effect.void : Effect.promise(() => envProxy!.destroy()),
+          ),
+        ),
+      );
+      vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:1");
+      vi.stubEnv("http_proxy", "http://127.0.0.1:1");
+      vi.stubEnv("NO_PROXY", "127.0.0.1");
+      vi.stubEnv("no_proxy", "127.0.0.1");
+      envProxy = new undici.EnvHttpProxyAgent();
+      undici.setGlobalDispatcher(envProxy);
       const lookedUp: Array<string> = [];
       const a = yield* makeA(laptop).pipe(
         Effect.provideService(PeerNameLookup.Resolver, {
@@ -421,6 +445,67 @@ it.effect("resolves MCP call hostnames through PeerNameLookup", () =>
     Effect.provideService(FetchHttpClient.Fetch, createOutboundFetch()),
     Effect.provide(NodeHttpServer.layerTest),
   ),
+);
+
+it.effect(
+  "preserves a custom fetch provided directly to FetchHttpClient.layer, including behind HttpClient.timeout",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const undici = loadUndici();
+        const dispatcher = yield* Effect.acquireRelease(
+          Effect.sync(() => new undici.Agent({ allowH2: false })),
+          (agent) => Effect.promise(() => agent.destroy()),
+        );
+        const seen: Array<{
+          readonly redirect: globalThis.RequestInit["redirect"];
+          readonly credentials: globalThis.RequestInit["credentials"];
+        }> = [];
+        const customFetch = ((input, init) => {
+          seen.push({ redirect: init?.redirect, credentials: init?.credentials });
+          return undici.fetch(
+            input as Undici.RequestInfo,
+            { ...init, dispatcher } as Undici.RequestInit,
+          );
+        }) as typeof globalThis.fetch;
+        const customHttpClient = FetchHttpClient.layer.pipe(
+          Layer.provide(
+            Layer.merge(
+              Layer.succeed(FetchHttpClient.Fetch, customFetch),
+              Layer.succeed(FetchHttpClient.RequestInit, { credentials: "omit" }),
+            ),
+          ),
+        );
+        const a = yield* makeA(laptop, undefined, customHttpClient);
+        const pairing = yield* b.auth.issuePairingCredential();
+        yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+        expect((yield* probe(a)).caller).toContain("Laptop");
+        expect(seen.length).toBeGreaterThan(0);
+        expect(
+          seen.every((entry) => entry.redirect === "manual" && entry.credentials === "omit"),
+        ).toBe(true);
+
+        seen.length = 0;
+        const timedHttpClient = Layer.effect(
+          HttpClient.HttpClient,
+          Effect.map(HttpClient.HttpClient, HttpClient.timeout(Duration.seconds(5))),
+        ).pipe(Layer.provide(customHttpClient));
+        const timed = yield* makeA(laptop, undefined, timedHttpClient);
+        const secondPairing = yield* b.auth.issuePairingCredential();
+        yield* timed.links.link({
+          url: b.url,
+          pairingCode: secondPairing.credential,
+          access: "auto",
+        });
+        expect((yield* probe(timed)).caller).toContain("Laptop");
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen.every((entry) => entry.redirect === "manual")).toBe(true);
+      }),
+    ).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, createOutboundFetch()),
+      Effect.provide(NodeHttpServer.layerTest),
+    ),
 );
 
 /** One more link, listed under `label`, to an environment whose only address is `url`. */

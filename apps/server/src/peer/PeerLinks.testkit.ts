@@ -37,6 +37,7 @@ import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import * as PeerNameLookup from "./PeerNameLookup.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 class PeerTestApi extends HttpApi.make("environment")
@@ -199,6 +200,8 @@ export const layerLinkingEnvironment = <E = never>(
     Layer.provide(httpClient),
     // Peers here are served on 127.0.0.1, so only `localhost` stands for this machine.
     Layer.provide(Layer.succeed(PeerLinks.LoopbackHost, (host) => host === "localhost")),
+    // Reach in-process test peers directly even when the host has an environment proxy enabled.
+    Layer.provide(Layer.succeed(PeerNameLookup.Proxy, null)),
     // Services that act for this environment, such as delegation, name it too.
     Layer.provideMerge(
       Layer.succeed(ServerEnvironment.ServerEnvironment, {
