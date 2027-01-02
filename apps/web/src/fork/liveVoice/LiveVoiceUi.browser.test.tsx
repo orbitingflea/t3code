@@ -1326,7 +1326,9 @@ describe("Live voice UI", () => {
     await expect.element(screen.getByText("All done.")).toBeVisible();
     const [completed, interrupted, unheard, threadLink, fencedCode, table, speakingRow] =
       document.querySelectorAll('[data-testid="spoken-call-message"]');
-    expect(completed?.querySelector("strong")?.textContent).toBe("All done.");
+    expect(completed?.querySelector('[data-thread-find-text="true"] strong')?.textContent).toBe(
+      "All done.",
+    );
     expect(completed?.textContent).not.toContain("[Stopped here]");
     expect(completed?.querySelector('[data-assistant-citation-source="spoken-1"]')).not.toBeNull();
     expect(completed?.querySelector('button[aria-label="Copy message"]')).not.toBeNull();

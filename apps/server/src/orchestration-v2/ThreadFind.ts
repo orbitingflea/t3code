@@ -14,6 +14,7 @@ import { completedVoiceMessageText } from "@t3tools/shared/fork/voiceTranscripti
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import {
+  homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
@@ -36,6 +37,7 @@ import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
+import { turnItemReplyText } from "../fork/turnItemReplyText.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
   ProjectionStoreReadError,
@@ -96,7 +98,7 @@ class TextKey extends Data.Class<{
   theme: OrchestrationV2SearchThreadInput["theme"];
 }> {}
 
-interface SentRow extends Omit<FindDocument, "count"> {
+interface InlineTextRow extends Omit<FindDocument, "count"> {
   readonly key: TextKey;
 }
 
@@ -112,9 +114,7 @@ function textKey(
         ? item.markdown
         : item.type === "user_message"
           ? completedVoiceMessageText(item)
-          : item.type === "assistant_message"
-            ? item.text
-            : "",
+          : (turnItemReplyText(item, { mode: "displayed" }) ?? ""),
     role:
       item.type === "proposed_plan" ? "plan" : item.type === "user_message" ? "user" : "assistant",
     streaming: item.type === "assistant_message" && item.streaming,
@@ -185,7 +185,7 @@ const RENDERED_SNAPSHOT_MAX_ROWS = 8192;
 const RENDERED_SNAPSHOT_MAX_CHARS = 2_097_152;
 
 function cacheRenderedRows(
-  rows: readonly (FindPayload | RenderedDocument | SentRow)[],
+  rows: readonly (FindPayload | RenderedDocument | InlineTextRow)[],
   rendered: readonly RenderedDocument[],
 ): readonly CachedFindRow[] | undefined {
   if (rows.length > RENDERED_SNAPSHOT_MAX_ROWS) return undefined;
@@ -544,26 +544,38 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }
       const index = yield* readIndex(threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
-      // Only fetch output for likely visuals and sent messages. The full payload can include the
-      // entire HTML source.
+      // Only fetch output for likely visuals, spoken replies and sent messages. The full payload
+      // can include the entire HTML source; input is fetched only while voice_speak is running.
       const renders = yield* sql<{
         thread_id: ThreadId;
         turn_item_id: TurnItemId;
         run_id: FindDocument["runId"];
+        status: OrchestrationV2TurnItem["status"];
         toolName: string;
+        input: string | null;
         output: string | null;
         startedAt: string;
       }>`
-        SELECT thread_id, turn_item_id, run_id,
+        SELECT thread_id, turn_item_id, run_id, status,
           json_extract(payload_json, '$.toolName') AS toolName,
+          CASE WHEN status = 'running' THEN payload_json -> '$.input' ELSE NULL END AS input,
           payload_json -> '$.output' AS output,
           COALESCE(json_extract(payload_json, '$.startedAt'), json_extract(payload_json, '$.updatedAt')) AS startedAt
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
-          AND type = 'dynamic_tool' AND status = 'completed'
-          AND inline_work_output = 1
-          AND (instr(toolName, 'html_render') > 0 OR instr(toolName, 'send_to_user') > 0
-            OR instr(toolName, 'message_user') > 0 OR toolName = 'execute')
+          AND type = 'dynamic_tool'
+          AND inline_work_output >= 0 AND inline_work_output = 1
+          AND (
+            (status = 'completed' AND (
+              instr(toolName, 'html_render') > 0
+              OR instr(toolName, 'send_to_user') > 0
+              OR instr(toolName, 'message_user') > 0
+              OR instr(toolName, 'voice_speak') > 0
+              OR instr(toolName, 'voice_release_draft') > 0
+              OR toolName = 'execute'
+            ))
+            OR (status = 'running' AND instr(toolName, 'voice_speak') > 0)
+          )
       `;
       const byId = new Map(renders.map((render) => [render.turn_item_id, render]));
       const visuals = renders.length
@@ -710,7 +722,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           )
             embeddedResultRunIds.add(item.runId);
         }
-        const uncached: Array<FindPayload | RenderedDocument | SentRow> = payloads.filter(
+        const uncached: Array<FindPayload | RenderedDocument | InlineTextRow> = payloads.filter(
           (row) =>
             (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
             !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
@@ -718,8 +730,17 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         if (data.visuals?.length) {
           for (const visual of data.visuals) {
             const tool = {
+              type: "dynamic_tool" as const,
+              status: visual.status,
               toolName: visual.toolName,
-              output: Option.getOrUndefined(decodeOutput(visual.output)),
+              input:
+                visual.input === null
+                  ? undefined
+                  : Option.getOrUndefined(decodeOutput(visual.input)),
+              output:
+                visual.output === null
+                  ? undefined
+                  : Option.getOrUndefined(decodeOutput(visual.output)),
             };
             const entry = {
               position: visual.position,
@@ -729,12 +750,30 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               entryId: visual.turn_item_id,
               runId: visual.run_id,
             };
-            const page = visual.hidden ? undefined : htmlRenderFromToolItem(tool);
+            const page =
+              visual.hidden || visual.status !== "completed"
+                ? undefined
+                : htmlRenderFromToolItem(tool);
+            const homeWidget =
+              page || visual.hidden || visual.status !== "completed"
+                ? undefined
+                : homeWidgetIdFromToolItem(tool);
+            const spoken =
+              page || homeWidget !== undefined || visual.hidden
+                ? undefined
+                : turnItemReplyText(tool, { mode: "displayed" });
             const sent =
-              page || !input.findSentMessages ? undefined : sentMessageFromToolItem(tool);
-            if (sent !== undefined) {
+              page ||
+              homeWidget !== undefined ||
+              spoken !== undefined ||
+              visual.status !== "completed" ||
+              !input.findSentMessages
+                ? undefined
+                : sentMessageFromToolItem(tool);
+            const inlineText = spoken ?? sent;
+            if (inlineText !== undefined) {
               const key = new TextKey({
-                text: sent,
+                text: inlineText,
                 role: "sent",
                 streaming: false,
                 hasContext: false,
@@ -812,7 +851,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           return { ...entry, segments, sourceLength };
         });
         let scannedLength = 0;
-        const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument | SentRow) {
+        const count = Effect.fnUntraced(function* (
+          row: FindPayload | RenderedDocument | InlineTextRow,
+        ) {
           const cached = documents.get(row.position);
           if (cached) return cached;
           let rendered: RenderedDocument;
