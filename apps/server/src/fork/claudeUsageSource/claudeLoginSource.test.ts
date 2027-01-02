@@ -251,10 +251,20 @@ const redeemClaudeReset = (claim: {
         idleCompaction: "default",
       } satisfies ClaudeSettings,
     };
+    const cleanHostEnv = Object.fromEntries(
+      Object.entries(yield* HostProcess.Environment).filter(
+        ([key]) =>
+          key !== "CLAUDE_CODE_OAUTH_TOKEN" &&
+          key !== "ANTHROPIC_API_KEY" &&
+          key !== "ANTHROPIC_AUTH_TOKEN" &&
+          key !== "ANTHROPIC_BASE_URL",
+      ),
+    );
     const { registry, mutator } = yield* makeProviderInstanceRegistry({
       drivers: [ClaudeDriver],
       configMap: { [instanceId]: entry },
     }).pipe(
+      Effect.provideService(HostProcess.Environment, cleanHostEnv),
       Effect.provideService(FileSystem.FileSystem, trackedFs),
       Effect.provideService(HttpClient.HttpClient, client),
       Effect.provide(
@@ -482,6 +492,20 @@ describe("Claude logins held by a usage source", () => {
           message: "No usage source holds this Claude login.",
         });
         expect(customEndpoint.viaHub).toEqual([]);
+
+        for (const envName of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const) {
+          const withEnvCredential = yield* redeemClaudeReset({
+            usageSourceOnly: true,
+            launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } })}'`,
+            extraEnv: [{ name: envName, value: "env-credential", sensitive: false }],
+            hub: { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] },
+          });
+          expect(withEnvCredential.before.usageLimits?.unavailable).toMatchObject({
+            reason: "probeFailed",
+            message: "No usage source holds this Claude login.",
+          });
+          expect(withEnvCredential.viaHub).toEqual([]);
+        }
       }),
   );
 

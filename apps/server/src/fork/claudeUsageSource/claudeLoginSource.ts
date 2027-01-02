@@ -121,16 +121,18 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
       environment,
       resolvedLaunch.authEnv,
     );
-    const settingsToken = settingsEnv.CLAUDE_CODE_OAUTH_TOKEN;
-    const oauthToken = (
-      typeof settingsToken === "string" ? settingsToken : environment.CLAUDE_CODE_OAUTH_TOKEN
-    )?.trim();
+    const effectiveAuthValue = (
+      key: "CLAUDE_CODE_OAUTH_TOKEN" | "ANTHROPIC_API_KEY" | "ANTHROPIC_AUTH_TOKEN",
+    ) => {
+      const settingsValue = settingsEnv[key];
+      return (typeof settingsValue === "string" ? settingsValue : environment[key])?.trim();
+    };
     const baseUrl = settingsEnv.ANTHROPIC_BASE_URL ?? environment.ANTHROPIC_BASE_URL;
     const hasAuthOverride =
-      Boolean(oauthToken) ||
-      customClaudeApiEndpointHost(baseUrl) !== undefined ||
-      Boolean(resolvedLaunch.authEnv.ANTHROPIC_API_KEY?.trim()) ||
-      Boolean(resolvedLaunch.authEnv.ANTHROPIC_AUTH_TOKEN?.trim());
+      Boolean(effectiveAuthValue("CLAUDE_CODE_OAUTH_TOKEN")) ||
+      Boolean(effectiveAuthValue("ANTHROPIC_API_KEY")) ||
+      Boolean(effectiveAuthValue("ANTHROPIC_AUTH_TOKEN")) ||
+      customClaudeApiEndpointHost(baseUrl) !== undefined;
     const viaSource = hasAuthOverride
       ? sourceOnly
         ? Result.fail(
