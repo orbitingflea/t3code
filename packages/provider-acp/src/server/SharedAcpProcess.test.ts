@@ -488,9 +488,14 @@ describe("makeSharedAcpProcesses", () => {
         );
 
         const scopeB = yield* Scope.make();
-        yield* processes
+        const connB = yield* processes
           .connect({ key: "agent", start, onSession: () => Effect.void })
           .pipe(Effect.provideService(Scope.Scope, scopeB));
+
+        const scopeC = yield* Scope.make();
+        yield* processes
+          .connect({ key: "agent", start, onSession: () => Effect.void })
+          .pipe(Effect.provideService(Scope.Scope, scopeC));
 
         yield* runtimeA.start();
 
@@ -500,22 +505,35 @@ describe("makeSharedAcpProcesses", () => {
         const { id } = yield* agent.next("session/close");
         yield* agent.say({ id, error: { code: -32603, message: "busy" } });
         yield* Fiber.join(closingA);
+        yield* Scope.close(scopeB, Exit.void);
 
-        const exitStatusSettled = yield* Deferred.make<ChildProcessSpawner.ExitStatus>();
-        const exitStatusFiber = yield* connA.agent.child.exitStatus.pipe(
-          Effect.tap((status) => Deferred.succeed(exitStatusSettled, status)),
+        const exitStatusSettledA = yield* Deferred.make<ChildProcessSpawner.ExitStatus>();
+        const exitStatusFiberA = yield* connA.agent.child.exitStatus.pipe(
+          Effect.tap((status) => Deferred.succeed(exitStatusSettledA, status)),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const exitStatusSettledB = yield* Deferred.make<ChildProcessSpawner.ExitStatus>();
+        const exitStatusFiberB = yield* connB.agent.child.exitStatus.pipe(
+          Effect.tap((status) => Deferred.succeed(exitStatusSettledB, status)),
           Effect.forkChild({ startImmediately: true }),
         );
         yield* Effect.yieldNow;
-        expect(yield* Deferred.isDone(exitStatusSettled)).toBe(false);
+        expect(yield* Deferred.isDone(exitStatusSettledA)).toBe(false);
+        expect(yield* Deferred.isDone(exitStatusSettledB)).toBe(false);
         expect(yield* connA.agent.child.isRunning).toBe(true);
+        expect(yield* connB.agent.child.isRunning).toBe(true);
 
         yield* agent.end(143);
-        expect(yield* Fiber.join(exitStatusFiber)).toEqual({
+        expect(yield* Fiber.join(exitStatusFiberA)).toEqual({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(143),
+        });
+        expect(yield* Fiber.join(exitStatusFiberB)).toEqual({
           _tag: "Exited",
           code: ChildProcessSpawner.ExitCode(143),
         });
         expect(yield* connA.agent.child.isRunning).toBe(false);
+        expect(yield* connB.agent.child.isRunning).toBe(false);
       }),
   );
 });

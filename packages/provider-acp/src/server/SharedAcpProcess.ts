@@ -118,19 +118,18 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
   let unclaimed: Array<{ sessionId: string; id: unknown; line: string }> = [];
   let nextId = 1;
   let closed = false;
-  let processExited = false;
+  let stopping = false;
 
-  yield* Effect.raceFirst(Effect.exit(child.exitStatus), Effect.exit(child.exitCode)).pipe(
-    Effect.andThen(
-      Effect.sync(() => {
-        processExited = true;
-      }),
-    ),
-    Effect.forkIn(processScope),
+  yield* Scope.addFinalizer(
+    processScope,
+    Effect.sync(() => {
+      stopping = true;
+    }),
   );
 
   const stop = Effect.suspend(() => {
     closed = true;
+    stopping = true;
     agent.beginTeardown();
     return Scope.close(processScope, Exit.void);
   });
@@ -368,6 +367,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
     // Clients quote the last error output, which can arrive just after the agent stops.
     const stopAfterErrorOutput = Effect.suspend(() => {
       closed = true;
+      stopping = true;
       return Fiber.await(errorOutput).pipe(
         Effect.timeoutOption("250 millis"),
         Effect.andThen(stop),
@@ -398,6 +398,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         Effect.suspend(() => {
           // First, so nobody can join after the last client is told.
           closed = true;
+          stopping = true;
           return Effect.forEach([...connections], ({ stdout }) => Queue.end(stdout), {
             discard: true,
           });
@@ -410,7 +411,10 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
   const disconnect = Effect.fn("SharedAcpProcess.disconnect")(function* (connection: Connection) {
     if (!connections.delete(connection)) return yield* Deferred.await(connection.ended);
     // In the same step as the delete, so nobody connects to a process that is about to end.
-    if (connections.size === 0) closed = true;
+    if (connections.size === 0) {
+      closed = true;
+      stopping = true;
+    }
     const opening: Array<Deferred.Deferred<void>> = [];
     for (const [id, request] of pending) {
       if (request._tag === "Handshake") {
@@ -422,12 +426,8 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         else pending.delete(id);
       }
     }
-    let stoppedProcess = false;
     yield* Effect.gen(function* () {
-      if (connections.size === 0) {
-        stoppedProcess = true;
-        return yield* stop;
-      }
+      if (connections.size === 0) return yield* stop;
       const exited = Effect.exit(child.exitCode).pipe(Effect.as(true));
       // It owns its sessions until the agent has closed them. No answer can open one after that.
       const closing = Effect.gen(function* () {
@@ -451,7 +451,6 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         if (!Option.getOrElse(confirmed, () => false)) {
           // Stopped work must not go on, so an agent that refuses or ignores this loses its process.
           yield* Effect.logWarning("ACP agent did not close a session; ending its shared process");
-          stoppedProcess = true;
           yield* stop;
         }
         for (const sessionId of sessions) release(connection, sessionId);
@@ -461,8 +460,9 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
     }).pipe(
       Effect.ensuring(
         Effect.gen(function* () {
-          if (stoppedProcess || processExited) return;
-          if (!(yield* child.isRunning.pipe(Effect.orElseSucceed(() => false)))) return;
+          if (stopping) return;
+          const running = yield* child.isRunning.pipe(Effect.orElseSucceed(() => false));
+          if (stopping || !running) return;
           yield* Deferred.succeed(connection.detached, undefined);
         }),
       ),
