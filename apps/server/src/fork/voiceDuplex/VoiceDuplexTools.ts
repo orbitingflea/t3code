@@ -1,4 +1,5 @@
 import { MessageId, type ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { LogicalSpeakingPolicy } from "@t3tools/contracts/fork/logicalSession";
 import { SpokenCallMessageResult, VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
 import {
   isVoiceFastThreadId,
@@ -105,8 +106,19 @@ const FAST_VOICE_TOOLS: ReadonlySet<string> = new Set([
   VOICE_RELEASE_DRAFT_TOOL_NAME,
 ]);
 
-/** The fast voice agent can only talk. Nothing else on this server is listed for it or answers it. */
-export const voiceToolVisible = (tool: string, threadId: ThreadId | undefined): boolean =>
-  threadId !== undefined && isVoiceFastThreadId(threadId)
-    ? FAST_VOICE_TOOLS.has(tool)
-    : tool !== VOICE_RELEASE_DRAFT_TOOL_NAME;
+/**
+ * Gates voice tool visibility by runner track and speaking policy.
+ * `prefix_speak_silent` runners receive no speech tools; fast `tool_only` runners receive only
+ * speech/draft tools, and non-fast runners never receive the draft tool.
+ */
+export const voiceToolVisible = (
+  tool: string,
+  threadId: ThreadId | undefined,
+  speakingPolicy?: LogicalSpeakingPolicy | undefined,
+): boolean => {
+  const isFast = threadId !== undefined && isVoiceFastThreadId(threadId);
+  if (speakingPolicy === "prefix_speak_silent") {
+    return isFast ? false : !FAST_VOICE_TOOLS.has(tool);
+  }
+  return isFast ? FAST_VOICE_TOOLS.has(tool) : tool !== VOICE_RELEASE_DRAFT_TOOL_NAME;
+};

@@ -75,6 +75,7 @@ const toolsFor = ({ duplex }: TurnTools) =>
     voiceToolVisible(
       name,
       duplex?.track === "fast" ? voiceFastThreadIdOf(EVAL_THREAD_ID) : EVAL_THREAD_ID,
+      duplex?.speakingPolicy,
     ),
   );
 

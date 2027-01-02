@@ -5,7 +5,9 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  extractLiveVoiceContext,
   isSilentSpokenCallReply,
+  speakingPolicyOfLiveVoice,
   SPOKEN_CALL_SILENT_REPLY,
 } from "@t3tools/shared/fork/liveVoicePrompt";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -25,12 +27,30 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
   );
 }
 
+/** Runs whose primary runner speaks only through `voice_speak`, so plain assistant text is hidden. */
+export function toolOnlySpeakingRunIds(
+  rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
+): ReadonlySet<OrchestrationV2Run["id"]> {
+  const ids = new Set<OrchestrationV2Run["id"]>();
+  for (const { item } of rows) {
+    if (item.type !== "user_message" || item.runId === null) continue;
+    if (speakingPolicyOfLiveVoice(extractLiveVoiceContext(item.context)) === "tool_only") {
+      ids.add(item.runId);
+    }
+  }
+  return ids;
+}
+
 /** Nothing for the user: a reply withdrawn after a retry, a voice agent's silence, or its notes to the other one. */
-export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean {
+export function turnItemIsWithdrawnReply(
+  item: OrchestrationV2TurnItem,
+  toolOnlyRuns?: ReadonlySet<OrchestrationV2Run["id"]>,
+): boolean {
   if (item.type === "dynamic_tool") {
     return resolveT3McpToolId(item.toolName) === VOICE_SHARE_NOTES_TOOL_NAME;
   }
   if (item.type !== "assistant_message" || item.attachments?.length) return false;
+  if (item.runId !== null && toolOnlyRuns?.has(item.runId)) return true;
   if (item.text.length === 0) return item.status === "cancelled";
   return (
     isSilentSpokenCallReply(item.text) ||

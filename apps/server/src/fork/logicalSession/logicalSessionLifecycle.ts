@@ -1,5 +1,9 @@
 import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { voiceParentThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -25,6 +29,7 @@ export interface LogicalSessionLifecycleDeps {
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly onSessionInterrupted: (threadId: ThreadId) => Effect.Effect<void>;
   readonly onRunnerReset: (physicalThreadId: ThreadId) => void;
+  readonly onRunCompleted?: (run: OrchestrationV2Run) => Effect.Effect<void>;
 }
 
 /**
@@ -33,7 +38,8 @@ export interface LogicalSessionLifecycleDeps {
 export const startLogicalSessionLifecycle: (
   deps: LogicalSessionLifecycleDeps,
 ) => Effect.Effect<void, never, Scope.Scope> = Effect.fn("LogicalSessionLifecycle.start")(
-  function* ({ store, threads, random, onSessionInterrupted, onRunnerReset }) {
+  function* ({ store, threads, random, onSessionInterrupted, onRunnerReset, onRunCompleted }) {
+    const scope = yield* Effect.scope;
     /** Maps each runId already handled to whether force-stop was already applied. */
     const handledStopRuns = new Map<RunId, boolean>();
     const lastRollbackAtByThread = new Map<ThreadId, number>();
@@ -127,6 +133,12 @@ export const startLogicalSessionLifecycle: (
           if (event.payload.status === "interrupted") {
             if (!shouldHandleStop(event.payload.id, false)) return;
             return yield* stopSession(event.threadId, false);
+          }
+          if (event.payload.status === "completed" && onRunCompleted !== undefined) {
+            const sessionThreadId = voiceParentThreadIdOf(event.threadId) ?? event.threadId;
+            if (yield* store.hasSession(sessionThreadId).pipe(Effect.orElseSucceed(() => false))) {
+              yield* onRunCompleted(event.payload).pipe(Effect.ignoreCause, Effect.forkIn(scope));
+            }
           }
           return;
         case "turn-item.updated":

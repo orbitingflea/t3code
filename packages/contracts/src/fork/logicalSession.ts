@@ -13,6 +13,13 @@ export type LogicalRunnerRole = typeof LogicalRunnerRole.Type;
 export const LogicalRunnerStatus = Schema.Literals(["active", "stopped", "retired"]);
 export type LogicalRunnerStatus = typeof LogicalRunnerStatus.Type;
 
+export const LogicalSpeakingPolicy = Schema.Literals([
+  "direct",
+  "prefix_speak_silent",
+  "tool_only",
+]);
+export type LogicalSpeakingPolicy = typeof LogicalSpeakingPolicy.Type;
+
 export const LogicalSessionRunner = Schema.Struct({
   threadId: ThreadId,
   runnerId: LogicalRunnerId,

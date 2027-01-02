@@ -47,11 +47,13 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { makeLogicalSessionStore } from "../logicalSession/LogicalSessionStore.ts";
 import { startLogicalSessionLifecycle } from "../logicalSession/logicalSessionLifecycle.ts";
+import { makeLogicalSessionSpeakingPolicyHandler } from "../logicalSession/logicalSessionSpeakingPolicy.ts";
 import * as SpokenCallService from "../spokenCall/SpokenCallService.ts";
 import {
   draftVoiceContext,
@@ -142,6 +144,7 @@ const logFailure = <E>(threadId: ThreadId, effect: Effect.Effect<void, E>) =>
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const spokenCall = yield* SpokenCallService.SpokenCallService;
@@ -177,16 +180,6 @@ const make = Effect.gen(function* () {
       { discard: true },
     );
   };
-
-  yield* startLogicalSessionLifecycle({
-    store,
-    threads,
-    random,
-    onSessionInterrupted: cancelActivePlayback,
-    onRunnerReset: (physicalThreadId) => {
-      compaction.clear(physicalThreadId);
-    },
-  });
 
   const fastModelFor = Effect.fn("VoiceDuplexService.fastModelFor")(function* (
     voice: LiveVoiceContextPayload,
@@ -540,7 +533,7 @@ const make = Effect.gen(function* () {
           message: [
             "Speech blocked: something was said that you had not read. Nothing reached the user.",
             formatVoiceDuplexUpdates(unread.map(({ update }) => update)),
-            "Call the tool again only if you still have something to add.",
+            "Reply again only if you still have something to add.",
           ].join("\n"),
         });
       }
@@ -751,6 +744,25 @@ const make = Effect.gen(function* () {
         text,
       })
       .pipe(Effect.mapError(unavailable), Effect.asVoid);
+  });
+
+  const onRunCompleted = makeLogicalSessionSpeakingPolicyHandler({
+    store,
+    projections,
+    threads,
+    random,
+    speak,
+  });
+
+  yield* startLogicalSessionLifecycle({
+    store,
+    threads,
+    random,
+    onSessionInterrupted: cancelActivePlayback,
+    onRunnerReset: (physicalThreadId) => {
+      compaction.clear(physicalThreadId);
+    },
+    onRunCompleted,
   });
 
   return VoiceDuplexService.of({ prepare, speak, releaseDraft, shareNotes });

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { MessageId, ThreadId } from "../baseSchemas.ts";
+import { LogicalSpeakingPolicy } from "./logicalSession.ts";
 
 export const VOICE_RELEASE_DRAFT_TOOL_NAME = "voice_release_draft" as const;
 export const VOICE_SHARE_NOTES_TOOL_NAME = "voice_share_notes" as const;
@@ -40,6 +41,8 @@ export const VoiceDuplexUpdateKind = Schema.Literals([
   "summary",
   /** What the user said between that summary and now. */
   "user",
+  /** System notice attached on the runner's next wakeup. */
+  "fyi",
 ]);
 export type VoiceDuplexUpdateKind = typeof VoiceDuplexUpdateKind.Type;
 
@@ -56,6 +59,8 @@ export type VoiceDuplexUpdate = typeof VoiceDuplexUpdate.Type;
 /** Filled in by the server; a value a client sends is replaced. */
 export const VoiceDuplexContext = Schema.Struct({
   track: VoiceDuplexTrack,
+  /** How this runner addresses the user for this turn. */
+  speakingPolicy: Schema.optionalKey(LogicalSpeakingPolicy),
   /** On the fast track, the user message this one copies. Absent when it copies none. */
   latestUserMessageId: Schema.optionalKey(MessageId),
   updates: Schema.optionalKey(Schema.Array(VoiceDuplexUpdate)),

@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import {
   createLiveVoiceContextRecord,
+  defaultVoiceDuplexSpeakingPolicy,
   extractLiveVoiceContext,
 } from "@t3tools/shared/fork/liveVoicePrompt";
 
@@ -89,7 +90,11 @@ export function slowVoiceContext(
 ): OrchestrationMessageContext {
   return withPayload(context, {
     ...voice,
-    duplex: { track: "slow", ...withUpdates(updates) },
+    duplex: {
+      track: "slow",
+      speakingPolicy: defaultVoiceDuplexSpeakingPolicy("slow", voice.replyMode),
+      ...withUpdates(updates),
+    },
   });
 }
 
@@ -106,11 +111,16 @@ export function fastVoiceContext(
     ...(voice.precedingMessageIds === undefined
       ? {}
       : { precedingMessageIds: voice.precedingMessageIds.map(voiceFastMessageIdOf) }),
-    duplex: { track: "fast", ...latest, ...withUpdates(updates) },
+    duplex: {
+      track: "fast",
+      speakingPolicy: defaultVoiceDuplexSpeakingPolicy("fast", voice.replyMode),
+      ...latest,
+      ...withUpdates(updates),
+    },
   });
 }
 
-const newVoiceContext = (payload: LiveVoiceContextPayload): OrchestrationMessageContext => ({
+export const newVoiceContext = (payload: LiveVoiceContextPayload): OrchestrationMessageContext => ({
   version: 1,
   records: [{ ...createLiveVoiceContextRecord(), payload }],
 });
@@ -134,5 +144,9 @@ export const draftVoiceContext = (
   newVoiceContext({
     ...(voice?.replyMode === undefined ? {} : { replyMode: voice.replyMode }),
     ...(voice?.surface === undefined ? {} : { surface: voice.surface }),
-    duplex: { track: "fast", updates: [draft] },
+    duplex: {
+      track: "fast",
+      speakingPolicy: defaultVoiceDuplexSpeakingPolicy("fast", voice?.replyMode),
+      updates: [draft],
+    },
   });

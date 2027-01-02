@@ -1,5 +1,6 @@
 import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { LogicalSpeakingPolicy } from "@t3tools/contracts/fork/logicalSession";
 import type {
   OrchestrationV2LinkedSender,
   OrchestrationV2ThreadReference,
@@ -191,6 +192,8 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /** Speaking policy stamped on the calling fast runner's current turn, if any. */
+  readonly speakingPolicy?: LogicalSpeakingPolicy | undefined;
 }
 
 /** The thread whose agent is calling: one here, or a linked environment's calling through its link. */
