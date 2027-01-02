@@ -144,6 +144,13 @@ it("excludes text behind edge-anchored and between-grid floating overlays", () =
     expect(shown).toContain("RIGHTWORD");
     expect(shown).not.toContain("COVERED");
     expect(shown).toContain("after");
+
+    // Partly clip the first line vertically while keeping its character centers inside the band.
+    scroll.scrollTop = 4;
+    const clipped = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
+    expect(clipped).not.toContain("FRONT");
+    expect(clipped).toContain("MIDDLEWORD");
+    expect(clipped).not.toContain("COVERED");
   } finally {
     unregister();
     leftPanel.remove();

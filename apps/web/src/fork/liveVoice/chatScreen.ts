@@ -48,7 +48,7 @@ interface DisplayedRegion {
 }
 
 const PROBE_X = [0.2, 0.5, 0.8] as const;
-const PROBE_Y = [0.15, 0.35, 0.5, 0.65, 0.85] as const;
+const PROBE_Y = [0.1, 0.3, 0.5, 0.7, 0.9] as const;
 const LINE_PROBE_STEP_PX = 16;
 
 function sampleAxis(start: number, end: number, fractions: ReadonlyArray<number>): number[] {
@@ -326,11 +326,9 @@ function textInBand(
   const end = rect.bottom > band.bottom ? firstBelow(band.bottom, start) : text.length;
   if (start >= end) return null;
 
-  if (start !== 0 || end !== text.length) {
-    range.setStart(node, start);
-    range.setEnd(node, end);
-  }
-  const clippedRect = start === 0 && end === text.length ? rect : range.getBoundingClientRect();
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  const clippedRect = range.getBoundingClientRect();
   if (clippedRect.width === 0 || !overlaps(clippedRect, band)) return null;
 
   region.probeClientRects(range.getClientRects(), band);
