@@ -362,17 +362,23 @@ it.effect("skips silent M4A recordings and sends audible or undecodable ones", (
 
 it.effect("places selections by phrase times, and asks plainly when the reply has none", () => {
   const prompts: Array<string> = [];
-  const replies = [
-    '```json\n[[0, "把这个函数"], [1.0, "改成那个 name"], [1.5, "please"]]\n```',
-    "No times here",
-    "one two three four",
-    "one two three four",
+  let wanted = true;
+  const replies: ReadonlyArray<() => string> = [
+    () => '```json\n[[0, "把这个函数"], [1.0, "改成那个 name"], [1.5, "please"]]\n```',
+    () => "No times here",
+    () => "one two three four",
+    () => "one two three four",
+    () => {
+      wanted = false;
+      return "Still no times here";
+    },
+    () => "Should not be requested",
   ];
   const account = {
     instanceId: antigravityInstanceId,
     transcribeVoice: ({ prompt }: VoiceTranscriptionInput) => {
       prompts.push(prompt);
-      return Effect.succeed(replies[prompts.length - 1]!);
+      return Effect.succeed(replies[prompts.length - 1]!());
     },
   };
   const selected = {
@@ -400,6 +406,19 @@ it.effect("places selections by phrase times, and asks plainly when the reply ha
       }),
       { status: "completed", transcript: "one two three four", selectionOffsets: [0, 18] },
     );
-    assert.deepStrictEqual(prompts, ["With times.", "With times.", "Transcribe.", "Transcribe."]);
+    assert.strictEqual(
+      (yield* transcribeAudio({
+        ...selected,
+        isWanted: Effect.sync(() => wanted),
+      })).status,
+      "failed",
+    );
+    assert.deepStrictEqual(prompts, [
+      "With times.",
+      "With times.",
+      "Transcribe.",
+      "Transcribe.",
+      "With times.",
+    ]);
   }).pipe(Effect.provide(Layer.mergeAll(layerConfig, voiceProvidersLayer([account]))));
 });

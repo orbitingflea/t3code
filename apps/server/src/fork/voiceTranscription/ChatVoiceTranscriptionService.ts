@@ -10,6 +10,8 @@ import {
   VoiceTranscriptionRpcError,
 } from "@t3tools/contracts/fork/voiceTranscription";
 import {
+  isVoiceFastThreadId,
+  voiceFastMessageIdOf,
   voiceFastThreadIdOf,
   voiceParentMessageIdOf,
   voiceParentThreadIdOf,
@@ -124,7 +126,21 @@ const make = Effect.gen(function* () {
     const messages = yield* threads
       .getMessagesById(parentThreadId, [parentMessageId])
       .pipe(Effect.retry(STORE_RETRY), Effect.option);
-    return Option.getOrUndefined(messages)?.get(parentMessageId)?.voiceTranscripts?.[attachmentId];
+    const parentMessage = Option.getOrUndefined(messages)?.get(parentMessageId);
+    const entry = parentMessage?.voiceTranscripts?.[attachmentId];
+    if (parentMessage === undefined || entry === undefined || entry.status === "completed") {
+      return entry;
+    }
+    if (!(yield* isWanted(parentThreadId, parentMessage))) return undefined;
+    if (entry.status !== "pending") return entry;
+    if (parentMessage.role !== "user") return undefined;
+    const parentShell = yield* projections
+      .getThreadShell(parentThreadId)
+      .pipe(Effect.retry(STORE_RETRY), Effect.option);
+    return Option.isSome(parentShell) &&
+      (parentShell.value === null || parentShell.value.deletedAt !== null)
+      ? undefined
+      : entry;
   });
 
   const transcribeNextPending = Effect.fn("ChatVoiceTranscriptionService.transcribeNextPending")(
@@ -395,15 +411,53 @@ const make = Effect.gen(function* () {
     return { retried: result.storedEvents.length > 0 };
   });
 
-  const onDomainEvent = (event: OrchestrationV2DomainEvent) => {
-    if (event.type !== "message.updated" || event.payload.role !== "user") return Effect.void;
-    const { context, voiceTranscripts } = event.payload;
-    if (hasPendingVoiceTranscripts(voiceTranscripts)) return transcribePending(event.threadId);
-    return voiceTranscripts !== undefined &&
-      extractLiveVoiceContext(context)?.duplex?.track === "slow"
-      ? transcribePending(voiceFastThreadIdOf(event.threadId))
-      : Effect.void;
+  const wakeFastThread = (threadId: ThreadId, userMessageId?: MessageId) => {
+    if (isVoiceFastThreadId(threadId)) return Effect.void;
+    const fastThreadId = voiceFastThreadIdOf(threadId);
+    const shouldWake =
+      userMessageId === undefined
+        ? projections
+            .getThreadShell(fastThreadId)
+            .pipe(Effect.map((shell) => shell !== null && shell.deletedAt === null))
+        : projections
+            .getMessagesById(fastThreadId, [voiceFastMessageIdOf(userMessageId)])
+            .pipe(
+              Effect.map((messages) =>
+                hasPendingVoiceTranscripts(
+                  messages.get(voiceFastMessageIdOf(userMessageId))?.voiceTranscripts,
+                ),
+              ),
+            );
+    return shouldWake.pipe(
+      Effect.orElseSucceed(() => false),
+      Effect.flatMap((wake) => (wake ? transcribePending(fastThreadId) : Effect.void)),
+    );
   };
+
+  const onDomainEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+    if (event.type === "run.updated") {
+      if (cancelledBeforeStart(event.payload)) {
+        yield* wakeFastThread(event.threadId, event.payload.userMessageId);
+      }
+      return;
+    }
+    if (event.type === "thread.deleted") {
+      yield* wakeFastThread(event.threadId);
+      return;
+    }
+    if (event.type !== "message.updated" || event.payload.role !== "user") return;
+    const { context, voiceTranscripts } = event.payload;
+    if (hasPendingVoiceTranscripts(voiceTranscripts)) {
+      yield* transcribePending(event.threadId);
+      return;
+    }
+    if (
+      voiceTranscripts !== undefined &&
+      extractLiveVoiceContext(context)?.duplex?.track === "slow"
+    ) {
+      yield* transcribePending(voiceFastThreadIdOf(event.threadId));
+    }
+  });
 
   const transcribeDictation: ChatVoiceTranscriptionService["Service"]["transcribeDictation"] = (
     payload,
