@@ -51,6 +51,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { makeLogicalSessionStore } from "../logicalSession/LogicalSessionStore.ts";
+import { startLogicalSessionLifecycle } from "../logicalSession/logicalSessionLifecycle.ts";
 import * as SpokenCallService from "../spokenCall/SpokenCallService.ts";
 import {
   draftVoiceContext,
@@ -152,6 +153,40 @@ const make = Effect.gen(function* () {
   /** Everything said to the user in one thread passes here one at a time. */
   const gate = yield* KeyedLock.make<ThreadId>();
   const relays = yield* KeyedLock.makeRunner<ThreadId>();
+  const activeCancelsByThread = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
+
+  const registerCancel = (threadId: ThreadId, cancelled: Deferred.Deferred<void>) => {
+    const set = activeCancelsByThread.get(threadId) ?? new Set();
+    set.add(cancelled);
+    activeCancelsByThread.set(threadId, set);
+  };
+
+  const unregisterCancel = (threadId: ThreadId, cancelled: Deferred.Deferred<void>) => {
+    const set = activeCancelsByThread.get(threadId);
+    if (set === undefined) return;
+    set.delete(cancelled);
+    if (set.size === 0) activeCancelsByThread.delete(threadId);
+  };
+
+  const cancelActivePlayback = (threadId: ThreadId) => {
+    const set = activeCancelsByThread.get(threadId);
+    if (set === undefined) return Effect.void;
+    return Effect.forEach(
+      [...set],
+      (deferred) => Deferred.succeed(deferred, undefined).pipe(Effect.ignore),
+      { discard: true },
+    );
+  };
+
+  yield* startLogicalSessionLifecycle({
+    store,
+    threads,
+    random,
+    onSessionInterrupted: cancelActivePlayback,
+    onRunnerReset: (physicalThreadId) => {
+      compaction.clear(physicalThreadId);
+    },
+  });
 
   const fastModelFor = Effect.fn("VoiceDuplexService.fastModelFor")(function* (
     voice: LiveVoiceContextPayload,
@@ -230,13 +265,11 @@ const make = Effect.gen(function* () {
     const threadId = voiceFastThreadIdOf(message.threadId);
     yield* ensureFastThread(message.threadId);
     if ((yield* store.ensureGeneration(message.threadId)) !== expectedGeneration) return false;
-    yield* store.activateRunner({
-      threadId: message.threadId,
-      runnerId: FAST_VOICE_RUNNER_ID,
-      role: "fast",
-      physicalThreadId: threadId,
-    });
-    const replaced = yield* compaction.replacedSession({ projectId, threadId });
+    const existingFast = yield* store.getRunner(message.threadId, FAST_VOICE_RUNNER_ID);
+    const resetAfterRollback = existingFast?.status === "retired";
+    const replaced = resetAfterRollback
+      ? undefined
+      : yield* compaction.replacedSession({ projectId, threadId });
     const pending = yield* store.undelivered(message.threadId, FAST_VOICE_RUNNER_ID);
     const unread = updatesThatFit(pending.updates, replaced?.updates);
     const activity = yield* store.activitySince({
@@ -244,7 +277,9 @@ const make = Effect.gen(function* () {
       physicalThreadId: threadId,
       messageId: message.messageId,
       heardMessageIdPrefix: VOICE_FAST_ID_PREFIX,
+      fromStart: resetAfterRollback,
     });
+    if ((yield* store.ensureGeneration(message.threadId)) !== expectedGeneration) return false;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`voice-fast:${yield* random.uuidV4()}`),
@@ -252,7 +287,7 @@ const make = Effect.gen(function* () {
       messageId: voiceFastMessageIdOf(message.messageId),
       text: message.text,
       attachments: [...(replaced?.attachments ?? []), ...message.attachments],
-      ...(replaced === undefined ? {} : { freshContext: true }),
+      ...(replaced === undefined && !resetAfterRollback ? {} : { freshContext: true }),
       context: fastVoiceContext(context, voice, {
         latestUserMessageId: message.messageId,
         updates: [
@@ -266,6 +301,12 @@ const make = Effect.gen(function* () {
       dispatchMode: { type: "start_immediately" },
       createdBy: message.createdBy,
       creationSource: message.creationSource,
+    });
+    yield* store.activateRunner({
+      threadId: message.threadId,
+      runnerId: FAST_VOICE_RUNNER_ID,
+      role: "fast",
+      physicalThreadId: threadId,
     });
     yield* store.recordMessageDelivery({
       threadId: message.threadId,
@@ -414,6 +455,7 @@ const make = Effect.gen(function* () {
     readonly role: LogicalRunnerRole;
     readonly physicalThreadId: ThreadId;
     readonly expectedGeneration: number;
+    readonly expectedResetGeneration: number;
     readonly text: string;
     readonly afterMessageId: MessageId;
     readonly voice: LiveVoiceContextPayload | null;
@@ -425,6 +467,7 @@ const make = Effect.gen(function* () {
       role,
       physicalThreadId,
       expectedGeneration,
+      expectedResetGeneration,
       afterMessageId,
       voice,
       cancelled,
@@ -432,147 +475,174 @@ const make = Effect.gen(function* () {
     const text = input.text.trim();
     if (yield* Deferred.isDone(cancelled)) return yield* Effect.interrupt;
 
-    const currentGeneration = yield* store
-      .ensureGeneration(threadId)
-      .pipe(Effect.mapError(unavailable));
-    const runner = yield* store.getRunner(threadId, runnerId).pipe(Effect.mapError(unavailable));
-    if (
-      currentGeneration !== expectedGeneration ||
-      (runner !== undefined &&
-        (runner.status !== "active" || runner.generation < currentGeneration))
-    ) {
-      return yield* new SpokenCallError({
-        code: "stale_generation",
-        message:
-          "Speech blocked: this session was stopped or rolled back. Nothing reached the user.",
-      });
-    }
-    if (runner === undefined) {
-      yield* store
-        .activateRunner({ threadId, runnerId, role, physicalThreadId })
+    registerCancel(threadId, cancelled);
+    return yield* Effect.gen(function* () {
+      const currentGeneration = yield* store
+        .ensureGeneration(threadId)
         .pipe(Effect.mapError(unavailable));
-    }
-
-    const gateOnUserSpeech =
-      voice === null || voice.surface === "typed" || isSpokenVoiceCall(voice);
-
-    const blockedByUser = (error: SpokenCallError) =>
-      role !== "primary"
-        ? Effect.fail(error)
-        : handToFast(threadId, text, voice).pipe(
-            Effect.mapError(unavailable),
-            Effect.andThen(
-              new SpokenCallError({
-                code: error.code,
-                message:
-                  "Speech blocked: the user spoke. Nothing reached them. The other agent now has your text and decides whether to deliver it, so do not send it again. Read the user's message, or end your turn and wait for it.",
-              }),
-            ),
-          );
-
-    if (gateOnUserSpeech) {
-      const latest = yield* spokenCall.latestUserMessageId(threadId);
-      if (latest === undefined || latest !== afterMessageId) {
-        return yield* blockedByUser(
-          new SpokenCallError({
-            code: "unread_user_message",
-            message:
-              "Speech blocked: a newer user message arrived. Nothing reached the user. Read it, or end your turn and wait for it.",
-          }),
-        );
-      }
-    }
-
-    const unread = yield* store
-      .unreadSpeech(threadId, runnerId, afterMessageId)
-      .pipe(Effect.mapError(unavailable));
-    if (unread.length > 0) {
-      yield* store.acknowledgeSpeech(threadId, runnerId, unread).pipe(Effect.mapError(unavailable));
-      return yield* new SpokenCallError({
-        code: "unread_agent_speech",
-        message: [
-          "Speech blocked: something was said that you had not read. Nothing reached the user.",
-          formatVoiceDuplexUpdates(unread.map(({ update }) => update)),
-          "Call the tool again only if you still have something to add.",
-        ].join("\n"),
-      });
-    }
-
-    const item =
-      role !== "primary"
-        ? yield* speechItem({
-            threadId,
-            answers: afterMessageId,
-            speechId: yield* random.uuidV4(),
-            text,
-          })
-        : undefined;
-    const isSpoken = voice?.replyMode === "spoken";
-    const result = isSpoken
-      ? yield* spokenCall
-          .speak({
-            threadId,
-            text,
-            afterMessageId,
-            gateOnUserSpeech,
-            started: item?.write({ status: "running" }),
-            cancelled: Deferred.await(cancelled),
-          })
-          .pipe(
-            Effect.tapError((error) =>
-              error.code === "playback_error" && item !== undefined
-                ? item.write({ status: "failed" })
-                : Effect.void,
-            ),
-            Effect.catchIf(
-              ({ code }) => code === "user_speaking" || code === "unread_user_message",
-              blockedByUser,
-            ),
-          )
-      : shownInFull(text);
-
-    const postGeneration = yield* store
-      .ensureGeneration(threadId)
-      .pipe(Effect.mapError(unavailable));
-    if (
-      postGeneration !== expectedGeneration &&
-      (!isSpoken || result.spokenMessage.heardCount === 0)
-    ) {
-      yield* item?.write({ status: "failed" }) ?? Effect.void;
-      return yield* new SpokenCallError({
-        code: "stale_generation",
-        message: "Speech cancelled: this session was stopped or rolled back.",
-      });
-    }
-    yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
-
-    const wasCancelled = yield* Deferred.isDone(cancelled);
-    const heard = heardOf(result.spokenMessage);
-    if (result.spokenMessage.heardCount > 0) {
-      yield* store.recordSpeech({
-        threadId,
-        authorRunnerId: runnerId,
-        text,
-        heard,
-        selfUnseen: wasCancelled,
-      });
-    } else {
-      if (role === "primary" && result.spokenMessage.interruptReason === "barge_in") {
-        yield* handToFast(threadId, text, voice);
-      }
-      if (wasCancelled) {
-        // A call that ended with its agent's turn returned nothing, so the next message tells the agent.
-        yield* store.addHandoff({
-          threadId,
-          authorRunnerId: runnerId,
-          targetRunnerId: runnerId,
-          kind: "speech",
-          text,
-          heard,
+      const runner = yield* store.getRunner(threadId, runnerId).pipe(Effect.mapError(unavailable));
+      if (
+        currentGeneration !== expectedGeneration ||
+        (runner !== undefined &&
+          (runner.status !== "active" || runner.generation < currentGeneration))
+      ) {
+        return yield* new SpokenCallError({
+          code: "stale_generation",
+          message:
+            "Speech blocked: this session was stopped or rolled back. Nothing reached the user.",
         });
       }
-    }
-    return result;
+      if (runner === undefined) {
+        yield* store
+          .activateRunner({ threadId, runnerId, role, physicalThreadId })
+          .pipe(Effect.mapError(unavailable));
+      }
+
+      const gateOnUserSpeech =
+        voice === null || voice.surface === "typed" || isSpokenVoiceCall(voice);
+
+      const blockedByUser = (error: SpokenCallError) =>
+        role !== "primary"
+          ? Effect.fail(error)
+          : handToFast(threadId, text, voice).pipe(
+              Effect.mapError(unavailable),
+              Effect.andThen(
+                new SpokenCallError({
+                  code: error.code,
+                  message:
+                    "Speech blocked: the user spoke. Nothing reached them. The other agent now has your text and decides whether to deliver it, so do not send it again. Read the user's message, or end your turn and wait for it.",
+                }),
+              ),
+            );
+
+      if (gateOnUserSpeech) {
+        const latest = yield* spokenCall.latestUserMessageId(threadId);
+        if (latest === undefined || latest !== afterMessageId) {
+          return yield* blockedByUser(
+            new SpokenCallError({
+              code: "unread_user_message",
+              message:
+                "Speech blocked: a newer user message arrived. Nothing reached the user. Read it, or end your turn and wait for it.",
+            }),
+          );
+        }
+      }
+
+      const unread = yield* store
+        .unreadSpeech(threadId, runnerId, afterMessageId)
+        .pipe(Effect.mapError(unavailable));
+      if (unread.length > 0) {
+        yield* store
+          .acknowledgeSpeech(threadId, runnerId, unread)
+          .pipe(Effect.mapError(unavailable));
+        return yield* new SpokenCallError({
+          code: "unread_agent_speech",
+          message: [
+            "Speech blocked: something was said that you had not read. Nothing reached the user.",
+            formatVoiceDuplexUpdates(unread.map(({ update }) => update)),
+            "Call the tool again only if you still have something to add.",
+          ].join("\n"),
+        });
+      }
+
+      if (
+        (yield* Deferred.isDone(cancelled)) ||
+        (yield* store.ensureGeneration(threadId).pipe(Effect.mapError(unavailable))) !==
+          expectedGeneration
+      ) {
+        return yield* new SpokenCallError({
+          code: "stale_generation",
+          message:
+            "Speech blocked: this session was stopped or rolled back. Nothing reached the user.",
+        });
+      }
+
+      const item =
+        role !== "primary"
+          ? yield* speechItem({
+              threadId,
+              answers: afterMessageId,
+              speechId: yield* random.uuidV4(),
+              text,
+            })
+          : undefined;
+      const isSpoken = voice?.replyMode === "spoken";
+      const result = isSpoken
+        ? yield* spokenCall
+            .speak({
+              threadId,
+              text,
+              afterMessageId,
+              gateOnUserSpeech,
+              started: item?.write({ status: "running" }),
+              cancelled: Deferred.await(cancelled),
+            })
+            .pipe(
+              Effect.tapError((error) =>
+                error.code === "playback_error" && item !== undefined
+                  ? item.write({ status: "failed" })
+                  : Effect.void,
+              ),
+              Effect.catchIf(
+                ({ code }) => code === "user_speaking" || code === "unread_user_message",
+                blockedByUser,
+              ),
+            )
+        : shownInFull(text);
+
+      const post = yield* store.ensureVersions(threadId).pipe(Effect.mapError(unavailable));
+      const keepHeardAfterStop =
+        isSpoken &&
+        result.spokenMessage.heardCount > 0 &&
+        post.resetGeneration === expectedResetGeneration;
+      if (post.generation !== expectedGeneration && !keepHeardAfterStop) {
+        yield* item?.write({ status: "failed" }) ?? Effect.void;
+        return yield* new SpokenCallError({
+          code: "stale_generation",
+          message: "Speech cancelled: this session was stopped or rolled back.",
+        });
+      }
+
+      const wasCancelled = yield* Deferred.isDone(cancelled);
+      const heard = heardOf(result.spokenMessage);
+      if (result.spokenMessage.heardCount > 0) {
+        const recorded = yield* store
+          .recordSpeech({
+            threadId,
+            authorRunnerId: runnerId,
+            text,
+            heard,
+            selfUnseen: wasCancelled,
+            expectedResetGeneration,
+          })
+          .pipe(Effect.mapError(unavailable));
+        if (recorded === null) {
+          yield* item?.write({ status: "failed" }) ?? Effect.void;
+          return yield* new SpokenCallError({
+            code: "stale_generation",
+            message: "Speech cancelled: this session was stopped or rolled back.",
+          });
+        }
+        yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
+      } else {
+        yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
+        if (role === "primary" && result.spokenMessage.interruptReason === "barge_in") {
+          yield* handToFast(threadId, text, voice);
+        }
+        if (wasCancelled) {
+          // A call that ended with its agent's turn returned nothing, so the next message tells the agent.
+          yield* store.addHandoff({
+            threadId,
+            authorRunnerId: runnerId,
+            targetRunnerId: runnerId,
+            kind: "speech",
+            text,
+            heard,
+          });
+        }
+      }
+      return result;
+    }).pipe(Effect.ensuring(Effect.sync(() => unregisterCancel(threadId, cancelled))));
   });
 
   const resolveCaller = Effect.fn("VoiceDuplexService.resolveCaller")(function* (
@@ -618,9 +688,8 @@ const make = Effect.gen(function* () {
           ...(voice?.surface === "meeting" ? { gateOnUserSpeech: false } : {}),
         });
       }
-      const expectedGeneration = yield* store
-        .ensureGeneration(threadId)
-        .pipe(Effect.mapError(unavailable));
+      const { generation: expectedGeneration, resetGeneration: expectedResetGeneration } =
+        yield* store.ensureVersions(threadId).pipe(Effect.mapError(unavailable));
       const cancelled = yield* Deferred.make<void>();
       const playback = yield* gate
         .withLock(
@@ -631,6 +700,7 @@ const make = Effect.gen(function* () {
             role: resolved.role,
             physicalThreadId: callerThreadId,
             expectedGeneration,
+            expectedResetGeneration,
             text,
             afterMessageId,
             voice,
