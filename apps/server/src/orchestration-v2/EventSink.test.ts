@@ -3258,10 +3258,10 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
                 runId: run1Id,
                 nodeId: node1Id,
                 parentItemId: messageItemId,
-                status: "completed",
+                status: "running",
                 messageId: MessageId.make("msg:requeue-reply:reply"),
                 text: "Quick answer before main agent reads it",
-                streaming: false,
+                streaming: true,
               }),
             ),
           ],
@@ -3300,6 +3300,31 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
         assert.equal(afterRequeueReply?.runId, run2Id);
         assert.equal(afterRequeueReply?.nodeId, node2Id);
         assert.equal(afterRequeueReply?.ordinal, beforeReply!.ordinal);
+
+        yield* sink.write({
+          events: [
+            turnItemUpdatedEvent(
+              "ev:rr:reply-complete",
+              makeTurnItem(threadId, replyItemId, DateTime.add(now, { seconds: 2.5 }), {
+                type: "assistant_message",
+                runId: run2Id,
+                nodeId: node2Id,
+                parentItemId: messageItemId,
+                status: "completed",
+                messageId: MessageId.make("msg:requeue-reply:reply"),
+                text: "Quick answer before main agent reads it",
+                streaming: false,
+              }),
+            ),
+          ],
+        });
+
+        const afterReplyComplete = yield* projections.getTurnItem({
+          threadId,
+          itemId: replyItemId,
+        });
+        assert.equal(afterReplyComplete?.runId, run2Id);
+        assert.equal(afterReplyComplete?.ordinal, beforeReply!.ordinal);
 
         yield* sink.write({
           events: [
