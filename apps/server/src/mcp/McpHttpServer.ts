@@ -674,10 +674,19 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           }).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
-    const secretDelivery = yield* canDeliverSecret(limited);
+    const uncappedThread =
+      limited.thread !== undefined &&
+      (limited.runtimeModeCeiling === undefined || limited.runtimeModeCeiling === "full-access");
+    const threadShell =
+      Option.isSome(projections) && uncappedThread
+        ? yield* projections.value
+            .getThreadShell(limited.thread!.threadId)
+            .pipe(Effect.orElseSucceed(() => null))
+        : undefined;
+    const secretDelivery = yield* canDeliverSecret(limited, threadShell);
     return {
       ...limited,
-      capabilities: yield* limitBashAccess(limited),
+      capabilities: yield* limitBashAccess(limited, threadShell),
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]

@@ -2982,10 +2982,15 @@ const assertDeliverSecretVisibility = (
             "application/json",
           ),
         });
+        expect(initialize.status).toBe(200);
+        expect(response.status).toBe(200);
         const body = (yield* response.json) as {
+          error?: unknown;
           result?: { tools?: ReadonlyArray<{ name: string }> };
         };
-        const listed = (body.result?.tools ?? []).map((tool) => tool.name);
+        expect(body.error).toBeUndefined();
+        expect(Array.isArray(body.result?.tools)).toBe(true);
+        const listed = body.result!.tools!.map((tool) => tool.name);
         expect(listed.includes("deliver_secret")).toBe(entry.expected);
       }
     }),
@@ -3028,7 +3033,105 @@ it.effect("offers deliver_secret only to unfenced full-access default threads", 
       },
       expected: true,
     },
+    {
+      id: ThreadId.make("thread-sd-archived"),
+      overrides: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        archivedAt: DateTime.makeUnsafe("2026-04-01T12:05:00.000Z"),
+      },
+      expected: false,
+    },
+    {
+      id: ThreadId.make("thread-sd-other-provider"),
+      overrides: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      },
+      expected: false,
+    },
   ]),
+);
+
+it.effect("reads the thread shell once per request when checking bash and secret delivery", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread-sd-single-read");
+    const shell = {
+      ...McpToolAccessTestkit.liveThreadShell(threadId, {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      }),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    };
+    let shellReads = 0;
+    const projectionsLayer = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+      getThreadShell: (id: ThreadId) =>
+        Effect.sync(() => {
+          shellReads += 1;
+          return id === threadId ? shell : null;
+        }),
+    } as unknown as ProjectionStore.ProjectionStoreV2["Service"]);
+    const registryContext = yield* Layer.build(layerSessionRegistry);
+    const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+    const serverLayer = McpHttpServer.layerMcpTransport(
+      McpHttpServer.toolkitRegistration(
+        SecretDeliveryTools.SecretDeliveryToolkit,
+        SecretDeliveryTools.layerHandlers,
+      ),
+    ).pipe(
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+      Layer.provide(projectionsLayer),
+      Layer.provide(Layer.succeedContext(registryContext)),
+    );
+    yield* HttpRouter.serve(serverLayer, {
+      disableListenLog: true,
+      disableLogger: true,
+    }).pipe(Layer.build);
+    const httpClient = yield* HttpClient.HttpClient;
+
+    const issued = yield* registry.issue({
+      threadId,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      capabilities: new Set(["orchestration", "bash"]),
+    });
+    const token = issued.config.authorizationHeader.slice("Bearer ".length);
+    const headers = {
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${token}`,
+    };
+    const initialize = yield* httpClient.post("/mcp", {
+      headers,
+      body: HttpBody.text(
+        `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+        "application/json",
+      ),
+    });
+    expect(initialize.status).toBe(200);
+    shellReads = 0;
+    const response = yield* httpClient.post("/mcp", {
+      headers: {
+        ...headers,
+        "mcp-session-id": initialize.headers["mcp-session-id"]!,
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: HttpBody.text(
+        `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+        "application/json",
+      ),
+    });
+    expect(response.status).toBe(200);
+    const body = (yield* response.json) as {
+      error?: unknown;
+      result?: { tools?: ReadonlyArray<{ name: string }> };
+    };
+    expect(body.error).toBeUndefined();
+    expect(body.result?.tools?.map((tool) => tool.name)).toContain("deliver_secret");
+    expect(shellReads).toBe(1);
+  }).pipe(
+    Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer, NodeCrypto.layer)),
+  ),
 );
 
 it.effect("hides deliver_secret when managed policy caps runtime mode below full-access", () =>
