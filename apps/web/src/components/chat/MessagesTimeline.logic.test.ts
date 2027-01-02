@@ -1814,12 +1814,104 @@ describe("v2 run and attempt history", () => {
       status: "working",
     });
     expect(whileSpeaking.messages).toEqual([]);
-    const afterSpoken = nextTurnDetailAnnouncement(whileSpeaking.memory, {
+    const closingSpoken = nextTurnDetailAnnouncement(whileSpeaking.memory, {
       ...turnDetail([user, spoken], undefined, whileSpeaking.memory.tailId),
       level: "messages",
       status: "working",
     });
-    expect(afterSpoken.messages).toEqual(["T3 Code: Checking status now."]);
+    expect(closingSpoken.messages).toEqual([]);
+    const afterWorkContinues = nextTurnDetailAnnouncement(closingSpoken.memory, {
+      ...turnDetail([user, spoken, runningCmd], undefined, closingSpoken.memory.tailId),
+      level: "messages",
+      status: "working",
+    });
+    expect(afterWorkContinues.messages).toEqual(["T3 Code: Checking status now."]);
+
+    const otherRunCmd: TimelineEntry = {
+      ...runningCmd,
+      id: "other-run-cmd",
+      entry: { ...runningCmd.entry, id: "other-run-cmd", runId: RunId.make("run-other") },
+    };
+    expect(turnDetail([user, spoken, otherRunCmd], undefined, null).messages).toEqual([
+      expect.objectContaining({ id: "spoken-1", finished: false }),
+    ]);
+
+    const steerUser = message("steer-user", "user", 12, "steer");
+    const supersededAttempt = {
+      id: RunAttemptId.make("attempt-1"),
+      runId,
+      attemptOrdinal: 0,
+      rootNodeId: NodeId.make("node-attempt-1"),
+      status: "superseded" as const,
+      completedAt: DateTime.makeUnsafe(at(12)),
+    };
+    const activeAttempt = {
+      id: RunAttemptId.make("attempt-2"),
+      runId,
+      attemptOrdinal: 1,
+      rootNodeId: NodeId.make("node-attempt-2"),
+      status: "running" as const,
+      completedAt: null,
+    };
+    const spokenWithCompletedAt = (
+      completedSecond: number,
+      status: "completed" | "interrupted" = "completed",
+    ): TimelineEntry => ({
+      ...spoken,
+      attempt: supersededAttempt,
+      spokenMessage: { ...spoken.spokenMessage, status },
+      projectedItem: {
+        item: {
+          type: "dynamic_tool",
+          status: "completed",
+          completedAt: DateTime.makeUnsafe(at(completedSecond)),
+        },
+      } as never,
+    });
+    expect(
+      turnDetail(
+        [user, spokenWithCompletedAt(12), steerUser, { ...runningCmd, attempt: activeAttempt }],
+        undefined,
+        null,
+      ).messages,
+    ).toEqual([expect.objectContaining({ id: "spoken-1", finished: false })]);
+    expect(
+      turnDetail(
+        [
+          user,
+          spokenWithCompletedAt(11, "interrupted"),
+          steerUser,
+          { ...runningCmd, attempt: activeAttempt },
+        ],
+        undefined,
+        null,
+      ).messages,
+    ).toEqual([expect.objectContaining({ id: "spoken-1", finished: false })]);
+    expect(
+      turnDetail(
+        [
+          user,
+          spokenWithCompletedAt(11, "completed"),
+          steerUser,
+          { ...runningCmd, attempt: activeAttempt },
+        ],
+        undefined,
+        null,
+      ).messages,
+    ).toEqual([expect.objectContaining({ id: "spoken-1", finished: true })]);
+    expect(
+      turnDetail(
+        [
+          user,
+          spokenWithCompletedAt(12, "interrupted"),
+          { ...passed, attempt: supersededAttempt },
+          steerUser,
+          { ...runningCmd, attempt: activeAttempt },
+        ],
+        undefined,
+        null,
+      ).messages,
+    ).toEqual([expect.objectContaining({ id: "spoken-1", finished: true })]);
     const queuedPendingItem: OrchestrationV2ProjectedTurnItem = {
       position: 12,
       visibility: "local",
