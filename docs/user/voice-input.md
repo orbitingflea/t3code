@@ -25,7 +25,7 @@ On web and desktop, text you select while you talk, or just before, goes along w
 
 The agent also learns which part of the chat was on your screen while you spoke, so you can scroll to something and ask about it, and it can tell which of its replies you have not seen yet.
 
-On web and desktop, both keep sound from your speakers out of the microphone. In Chrome, Edge or the desktop app on Windows 11 this covers every app; elsewhere it covers only T3 Code or its browser.
+On web and desktop, both keep sound from your speakers out of the microphone. In Chrome 141+, Edge 141+, or the desktop app on Windows 11, T3 Code requests cancellation for every app and falls back to ordinary cancellation (only T3 Code or its browser) if unsupported; elsewhere it covers only T3 Code or its browser.
 
 ## Troubleshooting
 
