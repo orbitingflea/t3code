@@ -957,10 +957,17 @@ function useFileLineReveal(
       }
     }
 
+    const deferredContent = { contents, complete };
     if (
       scrollContainer &&
       (state.scrollContainer !== scrollContainer ||
-        consumeDeferredCodeRestore(state, scrollContainer, revealLine, revealRequestId))
+        consumeDeferredCodeRestore(
+          state,
+          scrollContainer,
+          revealLine,
+          revealRequestId,
+          deferredContent,
+        ))
     ) {
       state.scrollContainer = scrollContainer;
       const { position } = state;
@@ -1026,13 +1033,13 @@ function useFileLineReveal(
               ) {
                 scrollContainer.scrollTop = maxScrollTop;
                 finishRestore();
-                deferCodeRestore(state, position, scrollContainer.scrollTop);
+                deferCodeRestore(state, position, scrollContainer.scrollTop, deferredContent);
                 return;
               }
               scrollContainer.scrollTop += targetDelta;
             } else if (complete === false) {
               finishRestore();
-              deferCodeRestore(state, position, scrollContainer.scrollTop);
+              deferCodeRestore(state, position, scrollContainer.scrollTop, deferredContent);
               return;
             }
             finishRestore();
@@ -1063,7 +1070,7 @@ function useFileLineReveal(
               restoreScroll(attempt + 1);
             } else if (!fits && complete === false) {
               finishRestore();
-              deferCodeRestore(state, position, scrollContainer.scrollTop);
+              deferCodeRestore(state, position, scrollContainer.scrollTop, deferredContent);
             } else if (line === null) {
               scrollContainer.scrollTop = offset;
               finishRestore();

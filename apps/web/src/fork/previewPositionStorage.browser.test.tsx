@@ -572,14 +572,17 @@ describe("code preview persisted line-link reveal behavior", () => {
       expect(scroller()?.style.opacity).toBe("");
       expect(revealedRow(savedLine)).not.toBeNull();
     });
-    const clampedTop = scroller()!.scrollTop;
-
-    await screen.rerender(renderPanel(relativePath, null, undefined, 600));
-    await vi.waitFor(() => {
-      expect(scroller()!.scrollTop).toBeLessThan(clampedTop);
-    });
-    flushAllPersistedPreviewPositions();
-    expect(readSavedCodeEntry(relativePath).position).toEqual({ line: savedLine, offset: 4 });
+    let previousTop = scroller()!.scrollTop;
+    for (const height of [480, 540, 600]) {
+      await screen.rerender(renderPanel(relativePath, null, undefined, height));
+      await vi.waitFor(() => {
+        expect(scroller()!.scrollTop).toBeLessThan(previousTop);
+      });
+      previousTop = scroller()!.scrollTop;
+      expect(scroller()!.style.opacity).toBe("");
+      flushAllPersistedPreviewPositions();
+      expect(readSavedCodeEntry(relativePath).position).toEqual({ line: savedLine, offset: 4 });
+    }
 
     controller!.enqueue(encoder.encode(lines.slice(partialLineCount).join("\n")));
     controller!.close();

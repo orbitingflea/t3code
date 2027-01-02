@@ -439,9 +439,15 @@ export function saveCodeScrollBeforeClose(
   });
 }
 
+export interface DeferredCodeRestoreContent {
+  readonly contents: string | undefined;
+  readonly complete: boolean | undefined;
+}
+
 interface PendingCodeRestore {
   readonly position: CodeReadingPosition;
   scrollTop: number;
+  readonly content?: DeferredCodeRestoreContent;
 }
 
 const pendingCodeRestores = new WeakMap<CodeScrollState, PendingCodeRestore>();
@@ -469,8 +475,9 @@ export function deferCodeRestore(
   state: CodeScrollState,
   position: CodeReadingPosition,
   scrollTop = 0,
+  content?: DeferredCodeRestoreContent,
 ): void {
-  pendingCodeRestores.set(state, { position, scrollTop });
+  pendingCodeRestores.set(state, { position, scrollTop, ...(content ? { content } : {}) });
 }
 
 /** Returns the deferred saved position while the container has not scrolled away from it. */
@@ -485,18 +492,30 @@ export function pendingCodeRestore(
     : null;
 }
 
-/** Claims a deferred streamed restore once the viewer renders again without user scrolling. */
+/** Claims a deferred streamed restore once new content renders without user scrolling. */
 export function consumeDeferredCodeRestore(
   state: CodeScrollState,
   scrollContainer: HTMLElement,
   revealLine: number | null,
   revealRequestId: number,
+  content?: DeferredCodeRestoreContent,
 ): boolean {
   const pending = pendingCodeRestores.get(state);
   if (pending === undefined) return false;
-  pendingCodeRestores.delete(state);
   const revealPending = revealLine !== null && state.handledRequestId !== revealRequestId;
-  if (revealPending || !isPendingCodeRestoreUnmoved(pending, scrollContainer)) return false;
+  if (revealPending || !isPendingCodeRestoreUnmoved(pending, scrollContainer)) {
+    pendingCodeRestores.delete(state);
+    return false;
+  }
+  if (
+    pending.content !== undefined &&
+    content !== undefined &&
+    pending.content.contents === content.contents &&
+    pending.content.complete === content.complete
+  ) {
+    return false;
+  }
+  pendingCodeRestores.delete(state);
   state.position = pending.position;
   return true;
 }

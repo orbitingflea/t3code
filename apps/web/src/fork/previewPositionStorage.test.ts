@@ -601,15 +601,25 @@ describe("previewPositionStorage", () => {
       position: { line: 180, offset: 0 } as { line: number | null; offset: number } | null,
     };
     const saved = { line: 210, offset: 4 };
+    const partial = { contents: "partial", complete: false };
     saveCodeScrollBeforeClose("file-height-grow", saved, null, 1);
-    deferCodeRestore(state, saved, 3800);
+    deferCodeRestore(state, saved, 3800, partial);
     trackCodeScroll("file-height-grow", state, null, 1, () => ({ line: 165, offset: 0 }));
 
-    // Increasing preview height lowers maxScrollTop from 3800 to 3600; browser clamps scrollTop.
-    container.clientHeight = 600;
-    container.scrollTop = 3600;
-    container.onscroll?.(new Event("scroll"));
-    expect(pendingCodeRestore(state, 3600)).toEqual(saved);
+    // Multi-frame height increases clamp scrollTop repeatedly; resize post-renders with unchanged
+    // content must leave the deferred restore pending instead of consuming and cancelling it.
+    for (const [height, clamped] of [
+      [500, 3700],
+      [600, 3600],
+    ] as const) {
+      container.clientHeight = height;
+      container.scrollTop = clamped;
+      container.onscroll?.(new Event("scroll"));
+      expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, partial)).toBe(
+        false,
+      );
+      expect(pendingCodeRestore(state, clamped)).toEqual(saved);
+    }
     expect(state.position).toEqual({ line: 180, offset: 0 });
     expect(restoreCodeScroll("file-height-grow", null, 1).position).toEqual(saved);
 
@@ -623,9 +633,14 @@ describe("previewPositionStorage", () => {
       position: saved,
     });
 
-    // Remaining content arrives and grows scrollHeight; deferred restore still consumes.
+    // Remaining content arrives and grows scrollHeight; deferred restore now consumes.
     container.scrollHeight = 9000;
-    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1)).toBe(true);
+    expect(
+      consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, {
+        contents: "partial+rest",
+        complete: true,
+      }),
+    ).toBe(true);
     expect(state.position).toEqual(saved);
 
     // Genuine user scroll above the clamped bottom still cancels the deferred restore.
