@@ -903,6 +903,90 @@ describe("buildThreadFeed", () => {
     expect(textsAfter(notification("tool_only"))).not.toContain("Nobody should see this.");
   });
 
+  it("keeps [SILENT] visible in ordinary typed runs while hiding it in spoken calls and duplex voice modes", () => {
+    const textsFor = (
+      userContext: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>["context"],
+      replyText: string,
+      streaming = false,
+    ) => {
+      const targetRun = RunId.make("run-silent-filter");
+      const prompt: OrchestrationV2TurnItem = {
+        ...userMessage("2026-06-20T00:00:01.000Z"),
+        runId: targetRun,
+        ...(userContext === undefined ? {} : { context: userContext }),
+      };
+      const reply: OrchestrationV2TurnItem = {
+        ...assistantMessage(),
+        ...base("item-silent-reply", "2026-06-20T00:00:02.000Z", 1),
+        runId: targetRun,
+        text: replyText,
+        streaming,
+        status: streaming ? "running" : "completed",
+      };
+      return buildThreadFeed([projected(prompt, 0), projected(reply, 1)]).flatMap((entry) =>
+        entry.type === "message" && entry.message.role === "assistant" ? [entry.message.text] : [],
+      );
+    };
+    const voiceContext = (payload: Record<string, unknown>) => ({
+      version: 1 as const,
+      records: [
+        {
+          version: 1 as const,
+          contextId: ComposerContextId.make("fork_live_voice"),
+          kind: LIVE_VOICE_CONTEXT_KIND,
+          label: "Live voice",
+          payload,
+        },
+      ],
+    });
+
+    expect(textsFor(undefined, "[SILENT]")).toEqual(["[SILENT]"]);
+    expect(textsFor(undefined, "[SIL", true)).toEqual(["[SIL"]);
+    expect(textsFor(voiceContext({ replyMode: "text" }), "[SILENT]")).toEqual(["[SILENT]"]);
+    expect(textsFor(voiceContext({ replyMode: "spoken" }), "[SILENT]")).toEqual([]);
+    expect(textsFor(voiceContext({ replyMode: "spoken" }), "[SIL", true)).toEqual([]);
+    expect(textsFor(voiceContext({ replyMode: "spoken" }), "Spoken fallback")).toEqual([
+      "Spoken fallback",
+    ]);
+    expect(
+      textsFor(voiceContext({ replyMode: "text", duplex: { track: "fast" } }), "[SILENT]"),
+    ).toEqual([]);
+    expect(
+      textsFor(voiceContext({ replyMode: "text", duplex: { track: "fast" } }), "[SIL", true),
+    ).toEqual([]);
+    expect(
+      textsFor(voiceContext({ replyMode: "text", duplex: { track: "fast" } }), "Quick update"),
+    ).toEqual(["Quick update"]);
+
+    const runnerRun = RunId.make("run-runner-create");
+    const typedPrompt: OrchestrationV2TurnItem = {
+      ...userMessage("2026-06-20T00:00:01.000Z"),
+      runId: runnerRun,
+    };
+    const runnerCreate: OrchestrationV2TurnItem = {
+      ...base("item-runner-create", "2026-06-20T00:00:02.000Z", 1),
+      runId: runnerRun,
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__runner_create",
+      input: { name: "docs" },
+      output: { message: "End the turn with only `[SILENT]`." },
+    };
+    const silentEnd: OrchestrationV2TurnItem = {
+      ...assistantMessage(),
+      ...base("item-runner-silent", "2026-06-20T00:00:03.000Z", 2),
+      runId: runnerRun,
+      text: "[SILENT]",
+    };
+    const afterCreate = buildThreadFeed([
+      projected(typedPrompt, 0),
+      projected(runnerCreate, 1),
+      projected(silentEnd, 2),
+    ]).flatMap((entry) =>
+      entry.type === "message" && entry.message.role === "assistant" ? [entry.message.text] : [],
+    );
+    expect(afterCreate).toEqual([]);
+  });
+
   it("hides plain assistant replies on tool-only voice duplex segments while keeping typed steers in the same run visible", () => {
     const sharedRun = RunId.make("run-duplex");
     const duplexUser: OrchestrationV2TurnItem = {
