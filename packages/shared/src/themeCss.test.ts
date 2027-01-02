@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   getMobileThemeVariables,
-  themeAccentWithContrast,
   themeColorContrastRatio,
   usageLimitBarColors,
 } from "./mobileTheme.ts";
@@ -68,7 +67,7 @@ describe("themeCssWithoutDeclarations", () => {
     ).toBe("a {; mask-size: auto } b { cursor: url(x) }");
   });
 
-  it("ensures usage limit bar tracks, fills, and reset rules maintain visible contrast across themes", () => {
+  it("ensures usage limit bar tracks and fills maintain visible contrast across themes", () => {
     const themes = [
       ["t3-code", "light"],
       ["t3-code", "dark"],
@@ -101,8 +100,6 @@ describe("themeCssWithoutDeclarations", () => {
           4.5,
         );
       }
-      const resetRule = themeAccentWithContrast("#a855f7", [card], 3);
-      expect(themeColorContrastRatio(resetRule, card)).toBeGreaterThanOrEqual(3);
     }
   });
 });

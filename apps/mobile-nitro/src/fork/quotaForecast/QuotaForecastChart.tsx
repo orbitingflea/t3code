@@ -17,11 +17,14 @@ import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { rasterizeSvg } from "../../ui/uikit.ts";
 import { UsageChartView } from "../../ui/UsageChartView.tsx";
+import {
+  buildQuotaForecastChartSvg,
+  FORECAST_CHART_HEIGHT as HEIGHT,
+  FORECAST_PLOT_BOTTOM as PLOT_BOTTOM,
+  FORECAST_PLOT_TOP as PLOT_TOP,
+  GLOBAL_RESET_COLOR,
+} from "./quotaForecastChartSvg.ts";
 
-const GLOBAL_RESET_COLOR = "#a855f7";
-const HEIGHT = 192;
-const PLOT_TOP = 8;
-const PLOT_BOTTOM = HEIGHT - 26;
 const MIN_PLOT_LEFT = 40;
 const Y_LABEL_CHAR_WIDTH = 7.2;
 const PAD_RIGHT = 8;
@@ -33,34 +36,6 @@ const SCRUB_STEPS = 60;
 const SCRUB_DATA = JSON.stringify(
   Array.from({ length: SCRUB_STEPS }, (_, step) => ({ day: String(step), total: 1, segments: [] })),
 );
-
-/**
- * Each dash is its own stroke, so dashes do not depend on the platform's SVG renderer.
- * A gap comes first, so the solid history line visibly ends at its last sample.
- */
-function dashedPath(points: readonly { readonly x: number; readonly y: number }[]): string {
-  const gap = 4;
-  const period = 10;
-  let path = "";
-  let from = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    const a = points[index - 1]!;
-    const b = points[index]!;
-    const length = Math.hypot(b.x - a.x, b.y - a.y);
-    const to = from + length;
-    const at = (distance: number) => {
-      const ratio = (distance - from) / length;
-      return `${(a.x + (b.x - a.x) * ratio).toFixed(1)},${(a.y + (b.y - a.y) * ratio).toFixed(1)}`;
-    };
-    for (let start = Math.floor(from / period) * period; start < to; start += period) {
-      const drawFrom = Math.max(from, start + gap);
-      const drawTo = Math.min(to, start + period);
-      if (drawTo > drawFrom) path += `M${at(drawFrom)} L${at(drawTo)} `;
-    }
-    from = to;
-  }
-  return path;
-}
 
 function LegendKey(props: { readonly color: string; readonly dashed?: boolean }) {
   return (
@@ -114,76 +89,41 @@ export function QuotaForecastChart(props: {
     [globalReset, plotLeft, plotWidth, series, yTicks],
   );
 
-  const svg = useMemo(() => {
-    const { nowX, toX, toY, depletion, globalResetMarker } = chart;
-    const right = plotLeft + plotWidth;
-    const dashes = dashedPath(
-      series.forecastPoints.map((point) => ({ x: toX(point.tsMs), y: toY(point.remaining) })),
-    );
-    const resetRule =
-      globalResetMarker === null
-        ? ""
-        : dashedPath([
-            { x: globalResetMarker.x, y: PLOT_TOP },
-            { x: globalResetMarker.x, y: PLOT_BOTTOM },
-          ]);
-    const resetDashes =
-      globalResetMarker === null || globalResetMarker.overlay.postResetPoints.length === 0
-        ? ""
-        : dashedPath(
-            globalResetMarker.overlay.postResetPoints.map((point) => ({
-              x: toX(point.tsMs),
-              y: toY(point.remaining),
-            })),
-          );
-    return [
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${HEIGHT}" viewBox="0 0 ${width} ${HEIGHT}">`,
-      ...yTicks.map(
-        ({ value }) =>
-          `<path d="M${plotLeft},${toY(value)} L${right},${toY(value)}" stroke="${grid}" stroke-width="1" fill="none"/>`,
-      ),
-      `<path d="M${nowX},${PLOT_TOP} L${nowX},${PLOT_BOTTOM}" stroke="${nowRule}" stroke-width="1" fill="none"/>`,
-      `<path d="${chart.historyArea}" fill="${color}" fill-opacity="0.2"/>`,
-      `<path d="${chart.forecastArea}" fill="${color}" fill-opacity="0.08"/>`,
-      reserve === null
-        ? ""
-        : `<path d="M${plotLeft},${toY(reserve.value)} L${right},${toY(reserve.value)}" stroke="${warning}" stroke-width="1.5" fill="none"/>`,
-      resetRule === ""
-        ? ""
-        : `<path d="${resetRule}" stroke="${globalResetColor}" stroke-width="1.2" fill="none"/>`,
-      `<path d="${chart.historyLine}" stroke="${color}" stroke-width="2" stroke-linejoin="round" fill="none"/>`,
-      `<path d="${dashes}" stroke="${color}" stroke-width="2" fill="none"/>`,
-      resetDashes === ""
-        ? ""
-        : `<path d="${resetDashes}" stroke="${globalResetColor}" stroke-width="2" fill="none"/>`,
-      ...chart.resetMarkers.map(
-        ({ x, y }) =>
-          `<circle cx="${x}" cy="${y}" r="3.2" fill="${surface}" stroke="${color}" stroke-width="1.8"/>`,
-      ),
-      globalResetMarker === null
-        ? ""
-        : `<circle cx="${globalResetMarker.x}" cy="${globalResetMarker.yAfterReset}" r="3.2" fill="${surface}" stroke="${globalResetColor}" stroke-width="1.8"/>`,
-      depletion === null
-        ? ""
-        : `<circle cx="${depletion.x}" cy="${depletion.y}" r="4" fill="${surface}" stroke="${danger}" stroke-width="2"/>`,
-      "</svg>",
-    ].join("");
-  }, [
-    chart,
-    color,
-    danger,
-    globalResetColor,
-    grid,
-    nowRule,
-    plotLeft,
-    plotWidth,
-    reserve,
-    series,
-    surface,
-    warning,
-    width,
-    yTicks,
-  ]);
+  const svg = useMemo(
+    () =>
+      buildQuotaForecastChartSvg({
+        width,
+        plotLeft,
+        plotWidth,
+        yTicks,
+        series,
+        reserve,
+        chart,
+        color,
+        surface,
+        grid,
+        nowRule,
+        warning,
+        danger,
+        globalResetColor,
+      }),
+    [
+      chart,
+      color,
+      danger,
+      globalResetColor,
+      grid,
+      nowRule,
+      plotLeft,
+      plotWidth,
+      reserve,
+      series,
+      surface,
+      warning,
+      width,
+      yTicks,
+    ],
+  );
 
   // An ImageLoader blanks the view while it loads, so each redraw is decoded before it is shown.
   const [rendered, setRendered] = useState<{

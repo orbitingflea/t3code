@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
+import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -121,7 +122,10 @@ export function useRefreshLimits(
     .map(([, presentation]) => presentation.entry.target.label);
 
   const retryableIds = selected
-    .filter(([, presentation]) => presentation.entry.enabled !== false)
+    .filter(
+      ([, presentation]) =>
+        presentation.entry.enabled !== false && presentation.connection.awaitingApproval !== true,
+    )
     .map(([environmentId]) => environmentId);
   const refresh = async () => {
     if (refreshingRef.current) return;
@@ -720,25 +724,52 @@ export function useUsageLimitBlocks(props: {
       extra.length === 0
     ) {
       const emptyState = usageLimitsEmptyState(selected);
-      const emptyText =
+      const detailText =
+        emptyState.kind === "unavailable"
+          ? emptyState.awaitingApprovalIds
+              .flatMap((id) => {
+                const presentation = selected.get(id);
+                const detail = presentation
+                  ? connectionErrorText(presentation.connection, m)
+                  : null;
+                return detail ? [detail] : [];
+              })
+              .join("\n")
+          : "";
+      const emptyLines =
         emptyState.kind === "no-selection"
-          ? m(msg("Select an environment to see limits."))
+          ? [m(msg("Select an environment to see limits."))]
           : emptyState.kind === "no-limits"
-            ? m(msg("No provider on the selected environments reports subscription limits."))
-            : emptyState.kind === "reconnecting"
-              ? emptyState.labels.length === 1
-                ? m(msg`Reconnecting to ${{ environment: emptyState.labels[0]! }}...`)
-                : m(msg("Reconnecting to selected environments..."))
-              : emptyState.labels.length === 1
-                ? m(msg`${{ environment: emptyState.labels[0]! }} is disconnected.`)
-                : m(msg("Selected environments are disconnected."));
+            ? [m(msg("No provider on the selected environments reports subscription limits."))]
+            : emptyState.allSelected &&
+                emptyState.disconnectedLabels.length === 0 &&
+                emptyState.awaitingApprovalLabels.length === 0 &&
+                emptyState.reconnectingLabels.length > 1
+              ? [m(msg("Reconnecting to selected environments..."))]
+              : emptyState.allSelected &&
+                  emptyState.reconnectingLabels.length === 0 &&
+                  emptyState.awaitingApprovalLabels.length === 0 &&
+                  emptyState.disconnectedLabels.length > 1
+                ? [m(msg("Selected environments are disconnected."))]
+                : [
+                    ...emptyState.disconnectedLabels.map((environment) =>
+                      m(msg`${{ environment }} is disconnected.`),
+                    ),
+                    ...emptyState.reconnectingLabels.map((environment) =>
+                      m(msg`Reconnecting to ${{ environment }}...`),
+                    ),
+                    ...emptyState.awaitingApprovalLabels.map((environment) =>
+                      m(msg`Waiting for ${{ environment }} to approve this device`),
+                    ),
+                  ];
+      const emptyText = emptyLines.join("\n");
       const retryIds =
-        emptyState.kind === "reconnecting" || emptyState.kind === "disconnected"
-          ? emptyState.environmentIds
+        emptyState.kind === "unavailable" && emptyState.retryIds.length > 0
+          ? emptyState.retryIds
           : null;
       blocks.push({
         key: "limits:empty",
-        signature: `empty:${emptyState.kind}:${emptyText}:${retryIds?.join(",") ?? ""}:${theme.secondary}`,
+        signature: `empty:${emptyState.kind}:${emptyText}:${detailText}:${retryIds?.join(",") ?? ""}:${theme.secondary}`,
         node: (
           <View
             layout={{
@@ -752,6 +783,11 @@ export function useUsageLimitBlocks(props: {
             <Text fontSize={16} color={theme.secondary} textAlign="center" numberOfLines={0}>
               {emptyText}
             </Text>
+            {detailText ? (
+              <Text fontSize={14} color={theme.secondary} textAlign="center" numberOfLines={0}>
+                {detailText}
+              </Text>
+            ) : null}
             {retryIds ? (
               <View>
                 <Button
