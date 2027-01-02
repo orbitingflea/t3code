@@ -29,6 +29,7 @@ interface Connection {
   readonly stdout: Queue.Queue<Uint8Array, Cause.Done>;
   readonly stderr: Queue.Queue<Uint8Array, Cause.Done>;
   readonly ended: Deferred.Deferred<void>;
+  readonly detached: Deferred.Deferred<void>;
   readonly onSession: (sessionId: string) => Effect.Effect<void>;
 }
 
@@ -117,9 +118,18 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
   let unclaimed: Array<{ sessionId: string; id: unknown; line: string }> = [];
   let nextId = 1;
   let closed = false;
+  let stopping = false;
+
+  yield* Scope.addFinalizer(
+    processScope,
+    Effect.sync(() => {
+      stopping = true;
+    }),
+  );
 
   const stop = Effect.suspend(() => {
     closed = true;
+    stopping = true;
     agent.beginTeardown();
     return Scope.close(processScope, Exit.void);
   });
@@ -357,6 +367,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
     // Clients quote the last error output, which can arrive just after the agent stops.
     const stopAfterErrorOutput = Effect.suspend(() => {
       closed = true;
+      stopping = true;
       return Fiber.await(errorOutput).pipe(
         Effect.timeoutOption("250 millis"),
         Effect.andThen(stop),
@@ -387,6 +398,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         Effect.suspend(() => {
           // First, so nobody can join after the last client is told.
           closed = true;
+          stopping = true;
           return Effect.forEach([...connections], ({ stdout }) => Queue.end(stdout), {
             discard: true,
           });
@@ -399,7 +411,10 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
   const disconnect = Effect.fn("SharedAcpProcess.disconnect")(function* (connection: Connection) {
     if (!connections.delete(connection)) return yield* Deferred.await(connection.ended);
     // In the same step as the delete, so nobody connects to a process that is about to end.
-    if (connections.size === 0) closed = true;
+    if (connections.size === 0) {
+      closed = true;
+      stopping = true;
+    }
     const opening: Array<Deferred.Deferred<void>> = [];
     for (const [id, request] of pending) {
       if (request._tag === "Handshake") {
@@ -443,6 +458,14 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
       // A session that is still opening runs nothing yet, so Stop need not wait for it.
       yield* opening.length === 0 ? closing : Effect.forkDetach(closing);
     }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          if (stopping) return;
+          const running = yield* child.isRunning.pipe(Effect.orElseSucceed(() => false));
+          if (stopping || !running) return;
+          yield* Deferred.succeed(connection.detached, undefined);
+        }),
+      ),
       Effect.ensuring(Queue.end(connection.stdout)),
       Effect.ensuring(Queue.end(connection.stderr)),
       Effect.ensuring(Deferred.succeed(connection.ended, undefined)),
@@ -456,6 +479,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         stdout: yield* Queue.unbounded<Uint8Array, Cause.Done>(),
         stderr: yield* Queue.unbounded<Uint8Array, Cause.Done>(),
         ended: yield* Deferred.make<void>(),
+        detached: yield* Deferred.make<void>(),
         onSession,
       };
       if (closed) return undefined;
@@ -464,7 +488,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
       const splitInput = makeLineSplitter();
       const stdout = Stream.fromQueue(connection.stdout);
       const stderr = Stream.fromQueue(connection.stderr);
-      const ended = Deferred.await(connection.ended);
+      const detached = Deferred.await(connection.detached);
       return {
         disconnect: disconnect(connection),
         child: ChildProcessSpawner.makeHandle({
@@ -477,9 +501,36 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
           stdout,
           stderr,
           all: Stream.merge(stdout, stderr),
-          exitCode: Effect.raceFirst(
-            child.exitCode,
-            ended.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+          exitCode: Deferred.isDone(connection.detached).pipe(
+            Effect.flatMap((done) =>
+              done
+                ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
+                : Effect.raceFirst(
+                    child.exitCode,
+                    detached.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+                  ),
+            ),
+          ),
+          exitStatus: Deferred.isDone(connection.detached).pipe(
+            Effect.flatMap((done) =>
+              done
+                ? Effect.succeed<ChildProcessSpawner.ExitStatus>({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(0),
+                  })
+                : Effect.raceFirst(
+                    child.exitStatus,
+                    detached.pipe(
+                      Effect.as<ChildProcessSpawner.ExitStatus>({
+                        _tag: "Exited",
+                        code: ChildProcessSpawner.ExitCode(0),
+                      }),
+                    ),
+                  ),
+            ),
+          ),
+          isRunning: Deferred.isDone(connection.detached).pipe(
+            Effect.flatMap((done) => (done ? Effect.succeed(false) : child.isRunning)),
           ),
           kill: () => disconnect(connection),
         }),
