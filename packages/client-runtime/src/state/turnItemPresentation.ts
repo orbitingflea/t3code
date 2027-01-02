@@ -74,10 +74,11 @@ export function toolOnlyHiddenItemIds(
         allowsSilent: policy !== "direct" || previous?.allowsSilent === true,
       });
     } else if (
-      item.type === "dynamic_tool" &&
-      item.status === "completed" &&
-      resolveT3McpToolId(item.toolName) === RUNNER_CREATE_TOOL_NAME &&
-      !compactDynamicToolOutput(item.output)?.isError
+      item.deferredWork !== undefined ||
+      (item.type === "dynamic_tool" &&
+        item.status === "completed" &&
+        resolveT3McpToolId(item.toolName) === RUNNER_CREATE_TOOL_NAME &&
+        !compactDynamicToolOutput(item.output)?.isError)
     ) {
       const previous = visibilityByRun.get(item.runId);
       visibilityByRun.set(item.runId, {
@@ -88,7 +89,7 @@ export function toolOnlyHiddenItemIds(
       const visibility = visibilityByRun.get(item.runId);
       if (
         visibility?.policy === "tool_only" ||
-        (visibility?.allowsSilent === true && isSilentAssistantReply(item))
+        (visibility?.allowsSilent !== false && isSilentAssistantReply(item))
       ) {
         hiddenIds.add(item.id);
       }

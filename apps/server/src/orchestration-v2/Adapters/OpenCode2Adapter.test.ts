@@ -6515,7 +6515,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const server = t3McpServerName(threadId);
+        const server = yield* t3McpServerName(threadId);
         const okInput = { name: "docs", task: "Maintain docs" };
         const failedInput = { name: "bad", task: "Invalid" };
         yield* mcp.recordToolResult(threadId, "runner_create", okInput, {
