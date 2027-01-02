@@ -8013,20 +8013,50 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       Effect.orElseSucceed((): Array<string> => []),
     );
 
+  const readRecordedSteersFromPath = Effect.fnUntraced(function* (transcriptPath: string) {
+    const { lines } = yield* readTail(transcriptPath, CLAUDE_TRANSCRIPT_TAIL_BYTES);
+    const recorded: string[] = [];
+    for (const line of lines) {
+      if (!line.includes("absorbed_mid_turn")) continue;
+      const entry = decodeClaudeAbsorbedSteer(line);
+      if (Option.isSome(entry)) recorded.push(entry.value.commandUuid);
+    }
+    return recorded;
+  });
+
   const recordedSteers = Effect.fnUntraced(
-    function* (cwd: string | null, nativeThreadId: string, environment?: NodeJS.ProcessEnv) {
-      const transcriptPath = yield* locateClaudeTranscriptFor(
+    function* (
+      cwd: string | null,
+      nativeThreadId: string,
+      environment?: NodeJS.ProcessEnv,
+      resolveSavedHostConfigDir?: Effect.Effect<string | undefined>,
+    ) {
+      const configuredPath = yield* locateClaudeTranscriptFor(
         cwd,
         nativeThreadId,
         environment === undefined ? undefined : { environment },
-      );
-      if (transcriptPath === undefined) return [];
-      const { lines } = yield* readTail(transcriptPath, CLAUDE_TRANSCRIPT_TAIL_BYTES);
-      const recorded: string[] = [];
-      for (const line of lines) {
-        if (!line.includes("absorbed_mid_turn")) continue;
-        const entry = decodeClaudeAbsorbedSteer(line);
-        if (Option.isSome(entry)) recorded.push(entry.value.commandUuid);
+      ).pipe(Effect.orElseSucceed(() => undefined));
+      const recorded =
+        configuredPath === undefined
+          ? []
+          : yield* readRecordedSteersFromPath(configuredPath).pipe(
+              Effect.orElseSucceed((): Array<string> => []),
+            );
+      if (resolveSavedHostConfigDir !== undefined) {
+        const hostConfigDir = yield* resolveSavedHostConfigDir.pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (hostConfigDir !== undefined && hostConfigDir !== environment?.CLAUDE_CONFIG_DIR) {
+          const savedPath = yield* locateClaudeTranscriptFor(cwd, nativeThreadId, {
+            environment: { ...environment, CLAUDE_CONFIG_DIR: hostConfigDir },
+          }).pipe(Effect.orElseSucceed(() => undefined));
+          if (savedPath !== undefined && savedPath !== configuredPath) {
+            const savedRecorded = yield* readRecordedSteersFromPath(savedPath).pipe(
+              Effect.orElseSucceed((): Array<string> => []),
+            );
+            recorded.push(...savedRecorded);
+          }
+        }
       }
       return recorded;
     },
@@ -8071,26 +8101,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
       if (nativeThreadId == null) return [];
       const launchHookSession = yield* LaunchHookSessionContext;
-      let environment = claudeHostEnvironment(adapterOptions.environment, launchHookSession);
-      if (launchHookSession === undefined && stateDir !== undefined) {
-        const hostConfigDir =
-          (providerThread.providerSessionId != null
-            ? yield* readLaunchHookHostConfigDir({
-                stateDir,
-                provider: "claude",
-                providerSessionId: String(providerThread.providerSessionId),
-              }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
-            : undefined) ??
-          (yield* readLaunchHookHostConfigDirByNativeId({
-            stateDir,
-            provider: "claude",
-            nativeSessionId: nativeThreadId,
-          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)));
-        if (hostConfigDir !== undefined) {
-          environment = { ...environment, CLAUDE_CONFIG_DIR: hostConfigDir };
-        }
-      }
-      const recorded = new Set(yield* recordedSteers(cwd, nativeThreadId, environment));
+      const environment = claudeHostEnvironment(adapterOptions.environment, launchHookSession);
+      const resolveSavedHostConfigDir =
+        launchHookSession === undefined && stateDir !== undefined
+          ? Effect.gen(function* () {
+              return (
+                (providerThread.providerSessionId != null
+                  ? yield* readLaunchHookHostConfigDir({
+                      stateDir,
+                      provider: "claude",
+                      providerSessionId: String(providerThread.providerSessionId),
+                    }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
+                  : undefined) ??
+                (yield* readLaunchHookHostConfigDirByNativeId({
+                  stateDir,
+                  provider: "claude",
+                  nativeSessionId: nativeThreadId,
+                }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)))
+              );
+            })
+          : undefined;
+      const recorded = new Set(
+        yield* recordedSteers(cwd, nativeThreadId, environment, resolveSavedHostConfigDir),
+      );
       return steers.flatMap((steer) =>
         recorded.has(claudeSteerUuid(steer)) ? [steer.messageId] : [],
       );

@@ -5214,6 +5214,30 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           }),
           [recorded],
         );
+
+        // Stale launch-hook dir still falls back to receipts written in configured CLAUDE_CONFIG_DIR
+        const configuredReceipt = encodeJsonString({
+          type: "queue-operation",
+          operation: "remove",
+          commandUuid: h.claude.promptUuid(2),
+          deliveryId: "delivery-default-2",
+          reason: "absorbed_mid_turn",
+        });
+        yield* fs.makeDirectory(NodePath.join(defaultHome, "projects", "-workspace"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          NodePath.join(defaultHome, "projects", "-workspace", `${NATIVE_SESSION}.jsonl`),
+          `${configuredReceipt}\n`,
+        );
+        assert.deepEqual(
+          yield* h.adapter.readSteers!({
+            cwd: null,
+            providerThread: h.providerThread,
+            steers: [recorded, queued].map((messageId) => ({ providerTurnId, messageId })),
+          }),
+          [recorded, queued],
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
