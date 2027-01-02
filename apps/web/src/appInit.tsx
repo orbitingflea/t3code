@@ -1,4 +1,3 @@
-import { registerScreenUse, screenUseChanged } from "@t3tools/client-runtime/rpc";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -17,10 +16,9 @@ import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
-import { isUserIdle, watchInteraction } from "./hooks/useLiveRefresh";
 import { startClientErrorReporting } from "./lib/clientErrorReporting";
-import { isWindowInView, subscribeWindowInView } from "./lib/documentActivity";
 import { startFollowingWorkspaceDefaults } from "./lib/followWorkspaceDefaults";
+import { startScreenUse } from "./lib/screenUse";
 import { startTelemetry } from "./lib/telemetryFleet";
 import {
   dismissChatOverlays,
@@ -73,7 +71,7 @@ import {
 import { isLocalEnvironmentDisabled } from "./localEnvironment";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
-import { isThreadPoppedOut, useThreadPopoutStore, workingThreadPopout } from "./threadPopoutStore";
+import { isThreadPoppedOut, useThreadPopoutStore } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryServerConfigAtom } from "./state/server";
@@ -362,36 +360,21 @@ export function startAppServices(): AppRouter {
   startBrowserProfileReporting();
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
-  const readViewedEnvironmentId = () => {
-    const popout = workingThreadPopout();
-    if (popout !== undefined) return popout.threadRef.environmentId;
-    const params: { readonly viaEnvironmentId?: string } =
-      router.state.matches.at(-1)?.params ?? {};
-    return params.viaEnvironmentId ?? readThreadOnScreen(router)?.environmentId;
-  };
-  const isAppInView = () => {
-    const popout = workingThreadPopout();
-    return isWindowInView(window) || (popout !== undefined && isWindowInView(popout.window));
-  };
-  let lastViewedEnvironmentId = readViewedEnvironmentId();
-  let wasAppInView = isAppInView();
-  const notifyScreenUse = () => {
-    const viewedEnvironmentId = readViewedEnvironmentId();
-    const inView = isAppInView();
-    if (viewedEnvironmentId === lastViewedEnvironmentId && inView === wasAppInView) return;
-    lastViewedEnvironmentId = viewedEnvironmentId;
-    wasAppInView = inView;
-    screenUseChanged();
-  };
-  registerScreenUse({
-    viewedEnvironmentId: readViewedEnvironmentId,
-    isUserAway: () => isUserIdle() || !isAppInView(),
+  startScreenUse({
+    readMainViewedEnvironmentId: () => {
+      const params: { readonly viaEnvironmentId?: string } =
+        router.state.matches.at(-1)?.params ?? {};
+      return params.viaEnvironmentId ?? readThreadOnScreen(router)?.environmentId;
+    },
+    subscribeMainViewedEnvironment: (listener) => {
+      const stopRouter = router.subscribe("onResolved", listener);
+      const stopDrafts = useComposerDraftStore.subscribe(listener);
+      return () => {
+        stopRouter();
+        stopDrafts();
+      };
+    },
   });
-  router.subscribe("onResolved", notifyScreenUse);
-  useThreadPopoutStore.subscribe(notifyScreenUse);
-  useComposerDraftStore.subscribe(notifyScreenUse);
-  subscribeWindowInView(notifyScreenUse, window);
-  watchInteraction(screenUseChanged);
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({
     registry: appAtomRegistry,

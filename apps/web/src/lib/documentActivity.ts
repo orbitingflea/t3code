@@ -119,10 +119,11 @@ const subscribeVisibility =
   (listeners: Set<() => void>) =>
   (listener: () => void, view: Window): (() => void) => {
     view.document.addEventListener("visibilitychange", listener);
-    listeners.add(listener);
+    const main = isMainWindow(view);
+    if (main) listeners.add(listener);
     return () => {
       view.document.removeEventListener("visibilitychange", listener);
-      listeners.delete(listener);
+      if (main) listeners.delete(listener);
     };
   };
 

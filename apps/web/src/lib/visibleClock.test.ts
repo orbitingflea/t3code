@@ -1,6 +1,12 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ClockStore } from "@t3tools/client-runtime/clock";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { ThreadPopout } from "../threadPopoutStore";
 import { visibleClock } from "./visibleClock";
 
 function fakeWindow(visibilityState: DocumentVisibilityState) {
@@ -115,5 +121,189 @@ describe("visibleClock", () => {
     setVisibility("visible");
     view.dispatchEvent(new Event("focus"));
     expect(onReturn).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps pop-out visibility listeners separate from the main window's desktop hidden state", async () => {
+    const { view, setHidden, subscribeWindowInView } = await desktopWindow("visible");
+    const popout = fakeWindow("visible");
+    const shared = vi.fn();
+    const popoutOnly = vi.fn();
+
+    const stopMain = subscribeWindowInView(shared, view);
+    const stopPopoutShared = subscribeWindowInView(shared, popout.view);
+    const stopPopoutOnly = subscribeWindowInView(popoutOnly, popout.view);
+
+    setHidden(true);
+    expect(shared).toHaveBeenCalledTimes(1);
+    expect(popoutOnly).not.toHaveBeenCalled();
+
+    stopPopoutShared();
+    stopPopoutOnly();
+
+    setHidden(false);
+    expect(shared).toHaveBeenCalledTimes(2);
+    stopMain();
+  });
+});
+
+function fakePopout(environmentId: EnvironmentId, threadId: ThreadId, view: Window): ThreadPopout {
+  const threadRef = scopeThreadRef(environmentId, threadId);
+  return {
+    key: scopedThreadKey(threadRef),
+    name: `popout:${threadId}`,
+    threadRef,
+    window: view,
+    chat: {} as HTMLElement,
+    popups: {} as HTMLElement,
+    ChatView: (() => null) as unknown as ThreadPopout["ChatView"],
+    stopMirroringStyles: () => {},
+  };
+}
+
+function idleShellRow(
+  environmentId: EnvironmentId,
+  id: string,
+  status: "running" | "completed",
+  completedAt: string | null,
+): EnvironmentThreadShell {
+  return {
+    environmentId,
+    id: ThreadId.make(id),
+    settledOverride: null,
+    latestRun: { runId: `run-${id}`, status, completedAt },
+    runtime: { status: status === "running" ? "running" : "ready" },
+  } as unknown as EnvironmentThreadShell;
+}
+
+describe("startScreenUse", () => {
+  async function bootScreenUse() {
+    const { view, setHidden } = await desktopWindow("visible");
+    const [screenUseModule, popoutStoreModule, rpcModule, threadsModule] = await Promise.all([
+      import("./screenUse"),
+      import("../threadPopoutStore"),
+      import("@t3tools/client-runtime/rpc"),
+      import("@t3tools/client-runtime/state/threads"),
+    ]);
+    const registry = AtomRegistry.make();
+    const threadsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]).pipe(Atom.keepAlive);
+    const saved: Array<string> = [];
+    const stopSaver = threadsModule.startIdleThreadPageSaver({
+      registry,
+      threadsAtom,
+      save: (ref) => saved.push(ref.threadId),
+    });
+    const finishThread = (environmentId: EnvironmentId, id: string) => {
+      const current = registry.get(threadsAtom);
+      registry.set(threadsAtom, [...current, idleShellRow(environmentId, id, "running", null)]);
+      registry.set(threadsAtom, [
+        ...current,
+        idleShellRow(environmentId, id, "completed", "2026-06-20T01:00:00.000Z"),
+      ]);
+    };
+    const dispose = () => {
+      stopSaver();
+      registry.dispose();
+      popoutStoreModule.useThreadPopoutStore.setState({
+        popouts: [],
+        citations: {},
+        workingKey: null,
+      });
+      rpcModule.registerScreenUse({ viewedEnvironmentId: () => undefined });
+    };
+    return {
+      view,
+      setHidden,
+      screenUseModule,
+      popoutStoreModule,
+      saved,
+      finishThread,
+      dispose,
+    };
+  }
+
+  it("wakes waiting requests when a minimized working pop-out is restored while the main window is hidden", async () => {
+    const { setHidden, screenUseModule, popoutStoreModule, saved, finishThread, dispose } =
+      await bootScreenUse();
+    const mainEnv = EnvironmentId.make("env-main");
+    const popoutEnv = EnvironmentId.make("env-popout");
+    const popoutWindow = fakeWindow("visible");
+    const popout = fakePopout(popoutEnv, ThreadId.make("thread-1"), popoutWindow.view);
+
+    popoutStoreModule.useThreadPopoutStore.setState({
+      popouts: [popout],
+      citations: {},
+      workingKey: popout.key,
+    });
+
+    const stop = screenUseModule.startScreenUse({
+      readMainViewedEnvironmentId: () => mainEnv,
+      subscribeMainViewedEnvironment: () => () => {},
+    });
+    try {
+      setHidden(true);
+      popoutWindow.setVisibility("hidden");
+
+      finishThread(popoutEnv, "waiting-popout");
+      expect(saved).toEqual([]);
+
+      popoutWindow.setVisibility("visible");
+      expect(saved).toEqual(["waiting-popout"]);
+    } finally {
+      stop();
+      dispose();
+    }
+  });
+
+  it("tracks visibility across pop-out switches and keeps main-window wakeups after pop-out close", async () => {
+    const { setHidden, screenUseModule, popoutStoreModule, saved, finishThread, dispose } =
+      await bootScreenUse();
+    const mainEnv = EnvironmentId.make("env-main");
+    const popoutAEnv = EnvironmentId.make("env-popout-a");
+    const popoutBEnv = EnvironmentId.make("env-popout-b");
+    const popoutAWindow = fakeWindow("visible");
+    const popoutBWindow = fakeWindow("visible");
+    const popoutA = fakePopout(popoutAEnv, ThreadId.make("thread-a"), popoutAWindow.view);
+    const popoutB = fakePopout(popoutBEnv, ThreadId.make("thread-b"), popoutBWindow.view);
+
+    const stop = screenUseModule.startScreenUse({
+      readMainViewedEnvironmentId: () => mainEnv,
+      subscribeMainViewedEnvironment: () => () => {},
+    });
+    try {
+      setHidden(true);
+      popoutStoreModule.useThreadPopoutStore.setState({
+        popouts: [popoutA, popoutB],
+        citations: {},
+        workingKey: popoutA.key,
+      });
+
+      popoutStoreModule.useThreadPopoutStore.setState({ workingKey: popoutB.key });
+      popoutAWindow.setVisibility("hidden");
+      popoutBWindow.setVisibility("hidden");
+
+      finishThread(popoutBEnv, "waiting-b");
+      expect(saved).toEqual([]);
+
+      popoutAWindow.setVisibility("visible");
+      expect(saved).toEqual([]);
+
+      popoutBWindow.setVisibility("visible");
+      expect(saved).toEqual(["waiting-b"]);
+
+      popoutStoreModule.useThreadPopoutStore.setState({
+        popouts: [],
+        citations: {},
+        workingKey: null,
+      });
+
+      finishThread(mainEnv, "waiting-main");
+      expect(saved).toEqual(["waiting-b"]);
+
+      setHidden(false);
+      expect(saved).toEqual(["waiting-b", "waiting-main"]);
+    } finally {
+      stop();
+      dispose();
+    }
   });
 });
