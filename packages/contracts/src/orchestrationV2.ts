@@ -2497,6 +2497,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...OrchestrationV2Notification.fields,
       detailTruncated: Schema.optional(Schema.Boolean),
       steerDropped: Schema.optional(Schema.Literal(true)),
+      /** Untold captain move notices included in this pending steer, marked told on receipt. */
+      captainMoveIds: Schema.optional(Schema.Array(TurnItemId)),
       /** How the agent must address the user from here on, when it may not do so directly. */
       speakingPolicy: Schema.optional(LogicalSpeakingPolicy),
     }),
@@ -2522,6 +2524,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       shownWhileQueued: OrchestrationV2ConversationMessage.fields.shownWhileQueued,
       modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
       steerDropped: Schema.optional(Schema.Literal(true)),
+      /** Untold captain move notices included in this pending steer, marked told on receipt. */
+      captainMoveIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
     Schema.Struct({
       ...base,
@@ -2679,6 +2683,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("compaction"),
       driver: Schema.NullOr(ProviderDriverKind),
+      /** True when triggered automatically (e.g. context threshold or background compaction), not by a user /compact command. */
+      automatic: Schema.optional(Schema.Boolean),
       summary: Schema.optional(Schema.String),
       beforeTokenCount: Schema.optional(NonNegativeInt),
       afterTokenCount: Schema.optional(NonNegativeInt),
@@ -5946,3 +5952,13 @@ export const ProviderReplayNdjsonRecord = Schema.Union([
   ProviderReplayEntry,
 ]);
 export type ProviderReplayNdjsonRecord = typeof ProviderReplayNdjsonRecord.Type;
+
+export const RESTART_CONTINUATION_MESSAGE_PREFIX = "message:restart-continuation:";
+
+/** The source run id encoded in a restart-continuation message id, if any. */
+export function restartContinuationSourceRunId(messageId: MessageId): RunId | undefined {
+  const start = messageId.indexOf(RESTART_CONTINUATION_MESSAGE_PREFIX);
+  if (start < 0) return undefined;
+  const raw = messageId.slice(start + RESTART_CONTINUATION_MESSAGE_PREFIX.length);
+  return raw.length > 0 ? RunId.make(raw) : undefined;
+}

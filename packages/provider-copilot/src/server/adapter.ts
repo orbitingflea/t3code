@@ -977,6 +977,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             turn.lane,
             turn.compaction,
             status === "completed" ? "interrupted" : status,
+            undefined,
+            !turn.compacting,
           );
         }
         if (turn.retry !== undefined && status !== "failed") {
@@ -1586,7 +1588,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             if (turn.compacting && !event.ephemeral)
               turn.nativeTurnId = `${EVENT_TURN_PREFIX}${event.id}`;
             turn.compaction = { id: event.id, startedAt: yield* DateTime.now };
-            return yield* projection.emitCompaction(turn.lane, turn.compaction, "running");
+            return yield* projection.emitCompaction(
+              turn.lane,
+              turn.compaction,
+              "running",
+              undefined,
+              !turn.compacting,
+            );
           }
           case "session.compaction_complete": {
             const { compaction } = turn;
@@ -1605,6 +1613,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                     ? "cancelled"
                     : "failed",
               event.data,
+              !turn.compacting,
             );
           }
           case "tool.execution_start":

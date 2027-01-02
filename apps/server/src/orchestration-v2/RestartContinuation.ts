@@ -10,6 +10,7 @@ import {
   idleCompactionLevelOf,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
+  RESTART_CONTINUATION_MESSAGE_PREFIX,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -231,7 +232,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return yield* skip("settings-unavailable");
     const threads = yield* ThreadManagementService.ThreadManagementService;
-    const baseMessageId = `message:restart-continuation:${input.sourceRunId}`;
+    const baseMessageId = `${RESTART_CONTINUATION_MESSAGE_PREFIX}${input.sourceRunId}`;
     const candidateMessageIds = [
       MessageId.make(baseMessageId),
       MessageId.make(`${WHILE_IDLE_COMPACTION_ID_PREFIX}${baseMessageId}`),

@@ -449,6 +449,7 @@ const runningTextNodeKey = (
 interface ActiveOpenCodeTurn {
   readonly usage: OpenCodeTurnTokenUsageAccumulator;
   readonly isRoot: boolean;
+  readonly isCompaction: boolean;
   readonly threadId: ThreadId;
   readonly runId: ProviderAdapter.ProviderAdapterTurnInput["runId"] | null;
   readonly rootNodeId: ProviderAdapter.ProviderAdapterTurnInput["rootNodeId"];
@@ -3080,6 +3081,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           };
           const turn: ActiveOpenCodeTurn = {
             isRoot: false,
+            isCompaction: false,
             threadId: state.appThread.id,
             runId: null,
             rootNodeId,
@@ -3236,6 +3238,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               ordinal: itemOrdinal(turn, nativeItemId),
               type: "compaction",
               driver: OPENCODE_PROVIDER,
+              ...(turn.isCompaction ? {} : { automatic: true }),
               status: "completed",
               title: "Context compacted",
               startedAt: turn.startedAt,
@@ -5114,6 +5117,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 : yield* makeOpenCodeMessageId(messageIdClock);
               const turn: ActiveOpenCodeTurn = {
                 isRoot: true,
+                isCompaction,
                 threadId: turnInput.threadId,
                 runId: turnInput.runId,
                 rootNodeId: turnInput.rootNodeId,

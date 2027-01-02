@@ -15494,6 +15494,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 title: "Context compacted",
                 completedAt: compaction.completedAt ?? now,
                 updatedAt: now,
+                ...(message.compact_metadata.trigger === "auto" ? { automatic: true } : {}),
                 ...(message.compact_metadata.pre_tokens === undefined
                   ? {}
                   : { beforeTokenCount: message.compact_metadata.pre_tokens }),

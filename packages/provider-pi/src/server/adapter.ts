@@ -299,6 +299,7 @@ type PiCompactionStatus = "running" | "completed" | "failed" | "cancelled";
 interface PiCompactionState {
   readonly nativeItemId: string;
   readonly startedAt: DateTime.Utc;
+  readonly automatic: boolean;
 }
 
 interface PiProviderRetryState {
@@ -1438,6 +1439,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             completedAt,
             type: "compaction",
             driver: PI_PROVIDER,
+            ...(compaction.automatic ? { automatic: true } : {}),
             ...details,
           },
         });
@@ -2898,9 +2900,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               yield* emitCompaction(turn, turn.activeCompaction, "cancelled");
             }
             const startedAt = yield* DateTime.now;
+            const reason = recordString(event, "reason");
+            const automatic =
+              reason !== undefined ? reason !== "manual" : !turn.manualCompactInFlight;
             const compaction = {
               nativeItemId: compactionNativeItemId(turn),
               startedAt,
+              automatic,
             } satisfies PiCompactionState;
             turn.activeCompaction = compaction;
             yield* emitCompaction(turn, compaction, "running");
@@ -2909,9 +2915,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           case "compaction_end": {
             if (turn === null) return;
             const observedAt = yield* DateTime.now;
+            const reason = recordString(event, "reason");
             const compaction = turn.activeCompaction ?? {
               nativeItemId: compactionNativeItemId(turn),
               startedAt: observedAt,
+              automatic: reason !== undefined ? reason !== "manual" : !turn.manualCompactInFlight,
             };
             turn.activeCompaction = null;
             turn.compactionCancelled = event["aborted"] === true;
