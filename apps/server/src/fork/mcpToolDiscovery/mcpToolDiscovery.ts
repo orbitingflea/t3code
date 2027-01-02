@@ -170,17 +170,25 @@ export const normalizeToken = (raw: string): string => {
 
 const splitWords = (text: string): ReadonlyArray<string> =>
   text
-    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([a-z0-9]{2,})([A-Z])/gu, "$1 $2")
     .replace(/([A-Z]+)([A-Z](?:[a-rt-z]|s[a-z]))/gu, "$1 $2")
     .toLowerCase()
     .split(/[^a-z0-9]+/u)
     .filter(Boolean);
 
+const descriptionTokens = (text: string): ReadonlySet<string> => {
+  const tokens = new Set(splitWords(text).map(normalizeToken));
+  for (const word of text.toLowerCase().split(/[^a-z0-9]+/u)) {
+    if (word.length > 0) tokens.add(normalizeToken(word));
+  }
+  return tokens;
+};
+
 const normalizeIdentifier = (text: string): string =>
   stripT3McpServerPrefix(text).toLowerCase().replace(/-/gu, "_").replace(/\*+$/u, "");
 
 interface ParsedQuery {
-  readonly hasWildcard: boolean;
+  readonly rawParts: ReadonlyArray<string>;
   readonly rawIdentifier: string;
   readonly rawIdentifiers: ReadonlySet<string>;
   readonly tokens: ReadonlyArray<string>;
@@ -188,13 +196,10 @@ interface ParsedQuery {
 
 const parseQuery = (query: string): ParsedQuery => {
   const trimmed = query.trim();
-  const hasWildcard = trimmed.includes("*");
+  const rawParts = trimmed.split(/\s+/u).filter(Boolean);
   const rawIdentifier = normalizeIdentifier(trimmed);
   const rawIdentifiers = new Set(
-    trimmed
-      .split(/\s+/u)
-      .map(normalizeIdentifier)
-      .filter((part) => part.length > 0),
+    rawParts.map(normalizeIdentifier).filter((part) => part.length > 0),
   );
   const deduped = Array.from(
     new Set(splitWords(stripT3McpServerPrefix(trimmed)).map(normalizeToken)),
@@ -202,7 +207,7 @@ const parseQuery = (query: string): ParsedQuery => {
   const nonStop = deduped.filter((token) => !STOPWORDS.has(token));
   const meaningful = nonStop.filter((token) => token !== "t3");
   const tokens = meaningful.length > 0 ? meaningful : nonStop.length > 0 ? nonStop : deduped;
-  return { hasWildcard, rawIdentifier, rawIdentifiers, tokens };
+  return { rawParts, rawIdentifier, rawIdentifiers, tokens };
 };
 
 const startsWithTokenSequence = (
@@ -224,7 +229,7 @@ const scoreTool = (tool: Pick<DiscoverableTool, "name" | "description">, parsed:
   const coreTokenSet = new Set(coreTokens);
   const nameTokenSet = new Set(nameTokens);
   const descriptionLower = tool.description.toLowerCase();
-  const descriptionTokenSet = new Set(splitWords(tool.description).map(normalizeToken));
+  const descriptionTokenSet = descriptionTokens(tool.description);
 
   let total = 0;
 
@@ -313,10 +318,15 @@ const scoreTool = (tool: Pick<DiscoverableTool, "name" | "description">, parsed:
   return { score: total, startsWithPrimary, coreTokenCount: coreTokens.length };
 };
 
-const matchesExactIdentifier = (name: string, identifier: string): boolean => {
+const matchesPatternIdentifier = (name: string, rawPart: string): boolean => {
   const nameLower = name.toLowerCase();
   const unprefixed = nameLower.startsWith("t3_") ? nameLower.slice(3) : nameLower;
-  return nameLower === identifier || unprefixed === identifier;
+  const normalized = normalizeIdentifier(rawPart);
+  if (normalized.length === 0) return false;
+  if (rawPart.endsWith("*")) {
+    return nameLower.startsWith(normalized) || unprefixed.startsWith(normalized);
+  }
+  return nameLower === normalized || unprefixed === normalized;
 };
 
 const rankTools = <T extends Pick<DiscoverableTool, "name" | "description">>(
@@ -325,21 +335,21 @@ const rankTools = <T extends Pick<DiscoverableTool, "name" | "description">>(
 ): ReadonlyArray<T> => {
   const parsed = parseQuery(query);
   const searchable = tools.filter((tool) => !META_TOOL_NAMES.has(tool.name));
-  if (!parsed.hasWildcard && parsed.rawIdentifiers.size > 0) {
-    const exactMatches: Array<T> = [];
-    let allIdentifiersMatched = true;
-    for (const identifier of parsed.rawIdentifiers) {
-      const matched = searchable.filter((tool) => matchesExactIdentifier(tool.name, identifier));
+  if (parsed.rawParts.length > 0) {
+    const directMatches: Array<T> = [];
+    let allPartsMatched = true;
+    for (const part of parsed.rawParts) {
+      const matched = searchable.filter((tool) => matchesPatternIdentifier(tool.name, part));
       if (matched.length === 0) {
-        allIdentifiersMatched = false;
+        allPartsMatched = false;
         break;
       }
       for (const tool of matched) {
-        if (!exactMatches.includes(tool)) exactMatches.push(tool);
+        if (!directMatches.includes(tool)) directMatches.push(tool);
       }
     }
-    if (allIdentifiersMatched && exactMatches.length > 0) {
-      return exactMatches.sort((a, b) => a.name.localeCompare(b.name));
+    if (allPartsMatched && directMatches.length > 0) {
+      return directMatches.sort((a, b) => a.name.localeCompare(b.name));
     }
   }
   return searchable

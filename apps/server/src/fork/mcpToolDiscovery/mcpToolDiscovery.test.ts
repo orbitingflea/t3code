@@ -174,11 +174,14 @@ describe("searchTools", () => {
     expect(searchTools(CATALOG, "mcp_t3-code_t3_thread_read").tools[0]?.name).toBe(
       "t3_thread_read",
     );
-    expect(
-      searchTools(CATALOG, "t3_thread_*")
-        .tools.map((t) => t.name)
-        .slice(0, 4),
-    ).toEqual(["t3_thread_list", "t3_thread_read", "t3_thread_send", "t3_thread_send_attachments"]);
+    expect(searchTools(CATALOG, "t3_thread_*").tools.map((t) => t.name)).toEqual([
+      "t3_thread_list",
+      "t3_thread_read",
+      "t3_thread_send",
+      "t3_thread_send_attachments",
+    ]);
+    expect(searchTools(CATALOG, "ios").tools.map((t) => t.name)).toEqual(["device_list"]);
+    expect(searchTools(CATALOG, "iOS").tools.map((t) => t.name)).toEqual(["device_list"]);
   });
 
   it("resolves domain synonyms without short-substring false positives", () => {
