@@ -276,6 +276,10 @@ packageExtensions:
   "react-native-image-viewing@*":
     peerDependencies:
       expo-image: "*"
+  # dependency-cruiser dynamically imports typescript to parse .ts/.tsx files.
+  "dependency-cruiser@*":
+    peerDependencies:
+      typescript: "*"
 
 patchedDependencies:
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would

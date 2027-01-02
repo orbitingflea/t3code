@@ -600,6 +600,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const runKnip = files.some(
     (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
   );
+  const runArch = files.some(
+    (file) =>
+      CODE.test(file) ||
+      path.basename(file) === "package.json" ||
+      file === ".dependency-cruiser.mjs" ||
+      file === "apps/web/tsconfig.json",
+  );
 
   // A version bump can leave a patch unused, causing pnpm to reject the install
   // with ERR_PNPM_UNUSED_PATCH. Check it here as Release Smoke does in CI.
@@ -702,6 +709,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         ]
       : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
+    ...(runArch ? [command("arch", ["run", "arch:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
