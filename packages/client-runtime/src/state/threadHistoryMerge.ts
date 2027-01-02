@@ -394,6 +394,7 @@ function messageFromHistoryTurnItem(
       ...(item.scheduledTaskId === undefined ? {} : { scheduledTaskId: item.scheduledTaskId }),
       ...(item.senderThreadId === undefined ? {} : { senderThreadId: item.senderThreadId }),
       ...(item.linkedSender === undefined ? {} : { linkedSender: item.linkedSender }),
+      ...(item.sender === undefined ? {} : { sender: item.sender }),
       ...(item.idleCompaction === undefined ? {} : { idleCompaction: item.idleCompaction }),
       ...(item.workflowScript === undefined ? {} : { workflowScript: item.workflowScript }),
       ...(item.voiceTranscripts === undefined ? {} : { voiceTranscripts: item.voiceTranscripts }),

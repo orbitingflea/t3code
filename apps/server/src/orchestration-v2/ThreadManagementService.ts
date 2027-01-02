@@ -32,6 +32,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2MessageSender,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2Run,
   type OrchestrationV2TerminalRunStatus,
@@ -239,6 +240,7 @@ export interface ThreadManagementSendInput {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly sender?: OrchestrationV2MessageSender;
   readonly text: string;
   readonly context?: OrchestrationMessageContext | undefined;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -1221,6 +1223,7 @@ const make = Effect.gen(function* () {
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
+      ...(input.sender === undefined ? {} : { sender: input.sender }),
       text: input.text,
       ...(input.context === undefined ? {} : { context: input.context }),
       attachments: input.attachments,
