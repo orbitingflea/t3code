@@ -115,7 +115,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { DEFAULT_TOOL_CALL_VISIBILITY, type ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { hasThreadLinks, hostedThreadLink, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH, sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
@@ -3670,7 +3670,7 @@ function useThreadFeedPresentation(
         workflowAgents: props.workflowAgents,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
-        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        toolCallVisibility: props.toolCallVisibility ?? DEFAULT_TOOL_CALL_VISIBILITY,
         foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
@@ -4771,7 +4771,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const presentedFeed = useMemo(
     () =>
       appendGuestPendingMessages(
-        appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
+        appendPendingTurn(
+          basePresentedFeed,
+          { zen: (props.toolCallVisibility ?? DEFAULT_TOOL_CALL_VISIBILITY) === "zen" },
+          m,
+        ),
         guestShare,
         m,
       ),
@@ -4783,7 +4787,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     jumpReady &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
       ? messageFoldRunId(props.feed, jumpToMessageId, presentedFeed, props.latestRun, {
-          toolCallVisibility: props.toolCallVisibility ?? "showAll",
+          toolCallVisibility: props.toolCallVisibility ?? DEFAULT_TOOL_CALL_VISIBILITY,
           foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
           hasSubagents: props.onOpenAgents !== undefined,
         })

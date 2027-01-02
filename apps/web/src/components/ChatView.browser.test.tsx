@@ -1893,6 +1893,10 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   };
   using _environment = installFakeEnvironment([thread]);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" });
+  using _restoreSettings = {
+    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+  };
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
   await expect.element(page.getByText(/Watching pull request #1/)).toBeVisible();
   const command = (id: string, ordinal: number, status: "running" | "completed") =>

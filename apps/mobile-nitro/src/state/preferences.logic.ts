@@ -18,6 +18,7 @@ import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_READ_ALOUD_SETTINGS, ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
+  DEFAULT_TOOL_CALL_VISIBILITY,
   DiffColorScheme,
   SidebarProjectGroupingMode,
   ToolCallVisibility,
@@ -357,7 +358,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lightThemeId: "t3-code",
   darkThemeId: "t3-code",
   customThemes: [],
-  toolCallVisibility: "showAll",
+  toolCallVisibility: DEFAULT_TOOL_CALL_VISIBILITY,
   fontId: null,
   monoFontId: "system",
   baseFontSize: DEFAULT_BASE_FONT_SIZE,

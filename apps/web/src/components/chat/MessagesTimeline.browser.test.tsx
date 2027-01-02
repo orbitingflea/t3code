@@ -286,6 +286,11 @@ function openThreadsAtLastUserMessage(): Disposable {
   return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
 }
 
+function useShowAllToolCalls(): Disposable {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" });
+  return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+}
+
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
@@ -352,6 +357,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
 describe("MessagesTimeline work rows", () => {
   it("stays at the end when a shorter question reveals an unmeasured earlier reply", async () => {
     setup();
+    using _showAll = useShowAllToolCalls();
     const props = baseProps();
     const runId = RunId.make("active");
     const entries = [
@@ -413,6 +419,7 @@ describe("MessagesTimeline work rows", () => {
 
   it("stays at the end when a bottom row shrinks and reveals unmeasured earlier replies while streaming", async () => {
     setup();
+    using _showAll = useShowAllToolCalls();
     const props = baseProps();
     const runId = RunId.make("active");
     const longReply = Array.from(
@@ -601,6 +608,7 @@ describe("MessagesTimeline work rows", () => {
   );
 
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
+    using _showAll = useShowAllToolCalls();
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
     const container = document.createElement("div");
@@ -679,6 +687,7 @@ describe("MessagesTimeline work rows", () => {
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
+    using _showAll = useShowAllToolCalls();
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
     const container = document.createElement("div");
@@ -872,6 +881,7 @@ describe("MessagesTimeline work rows", () => {
 
   it("keeps the work disclosure per thread when a fork shares its agents", async () => {
     setup();
+    using _showAll = useShowAllToolCalls();
     using _threadOutlineAtom = vi
       .spyOn(environmentThreadDetails, "threadOutlineAtom")
       .mockReturnValue(Atom.make({ projection: { subagents: [] } }) as never);
@@ -2882,6 +2892,7 @@ describe("MessagesTimeline thread find", () => {
 
   it("offers Scroll to end while Find pauses a streaming reply, and follows again once Find closes", async () => {
     setup();
+    using _showAll = useShowAllToolCalls();
     const routeThreadKey = `environment-local:thread-find-follow-${Math.random().toString(36).slice(2)}`;
     const timeline = (streamedParagraphs: number, findOpen: boolean) => (
       <FindFollowTimeline
@@ -2930,6 +2941,7 @@ describe("MessagesTimeline thread find", () => {
 
   it("lets go of the live end when Find jumps to an earlier match, until Scroll to end is pressed", async () => {
     setup();
+    using _showAll = useShowAllToolCalls();
     const routeThreadKey = `environment-local:thread-find-jump-${Math.random().toString(36).slice(2)}`;
     const entries = findFollowThread(0);
     const timeline = (findOpen: boolean) => (
@@ -3326,6 +3338,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
 
 it("renders lone in-progress tools on settled failed turns in WorkGroupSection", async () => {
   setup();
+  using _showAll = useShowAllToolCalls();
   const threadId = ThreadId.make("failed-lone-running-thread");
   const at = (second: number) => DateTime.makeUnsafe(`2026-09-20T12:00:0${second}.000Z`);
   const makeItem = (runId: RunId, id: string, ordinal: number, fields: Record<string, unknown>) =>
@@ -3475,6 +3488,66 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("git status");
   });
+});
+
+it("defaults to Zen view with clickable live tool summary and Worked-for turn fold", async () => {
+  setup();
+  const runId = RunId.make("zen-default-run");
+  const props = baseProps();
+  const runningCmd = work("zen-cmd", {
+    runId,
+    label: "Command",
+    command: "git status",
+    itemType: "command_execution",
+    tone: "tool",
+    toolLifecycleStatus: "inProgress",
+  });
+  const liveEntries = [message("Check git status", { runId }, "zen-user"), runningCmd];
+  await using screen = await renderElement(
+    <MessagesTimeline
+      {...props}
+      timelineEntries={liveEntries}
+      latestRun={{ runId, status: "running", startedAt: CREATED_AT, completedAt: null }}
+      runningRunId={runId}
+      isWorking
+    />,
+  );
+  const liveSummary = screen.getByRole("button", { name: "Running git" });
+  await expect.element(liveSummary).toHaveAttribute("aria-expanded", "false");
+  await liveSummary.click();
+  await expect.element(liveSummary).toHaveAttribute("aria-expanded", "true");
+  await vi.waitFor(() => expect(screen.text()).toContain("git status"));
+
+  const completedCmd = work("zen-cmd", {
+    runId,
+    label: "Command",
+    command: "git status",
+    itemType: "command_execution",
+    tone: "tool",
+    toolLifecycleStatus: "completed",
+  });
+  await screen.rerender(
+    <MessagesTimeline
+      {...props}
+      timelineEntries={[
+        message("Check git status", { runId }, "zen-user"),
+        completedCmd,
+        message("Working tree is clean.", { role: "assistant", runId }, "zen-answer"),
+      ]}
+      latestRun={{
+        runId,
+        status: "completed",
+        startedAt: CREATED_AT,
+        completedAt: "2026-03-17T19:12:31.000Z",
+      }}
+      isWorking={false}
+    />,
+  );
+  await expect.element(screen.getByText("Working tree is clean.")).toBeVisible();
+  const foldButton = screen.getByRole("button", { name: /^Worked for/ });
+  await expect.element(foldButton).toHaveAttribute("aria-expanded", "false");
+  await foldButton.click();
+  await expect.element(foldButton).toHaveAttribute("aria-expanded", "true");
 });
 
 it("keeps the selected minimap turn on assistive activation without pointer coordinates", async () => {

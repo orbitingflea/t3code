@@ -1,6 +1,6 @@
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { DEFAULT_TOOL_CALL_VISIBILITY, type ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { View } from "react-native";
 
@@ -26,7 +26,7 @@ export function ToolCallsAppearanceSection() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const selected = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.toolCallVisibility ?? "showAll")
+    ? (preferences.value.toolCallVisibility ?? DEFAULT_TOOL_CALL_VISIBILITY)
     : null;
 
   return (
