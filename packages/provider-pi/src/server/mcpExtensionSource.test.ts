@@ -135,15 +135,6 @@ describe("Pi orchestration prompt section", () => {
     bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
     await start();
     assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(true)[0]!);
-
-    const restricted = await loadMcpBridge({ runtimeMode: "approval-required" });
-    const restrictedSections: Record<string, string> = {};
-    await restricted.handlers.get("before_agent_start")!(
-      { systemPrompt: "base", systemPromptOptions: { sections: restrictedSections } },
-      { ui: { notify: assert.fail } },
-    );
-    assert.include(restrictedSections.t3_code_orchestration, "never paste it in chat");
-    assert.notInclude(restrictedSections.t3_code_orchestration, "write it to a local file");
   });
 });
 

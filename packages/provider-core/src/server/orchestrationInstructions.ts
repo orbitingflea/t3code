@@ -1,20 +1,12 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- prompts are wrapped synchronously; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
 import { orchestrationSectionsFor } from "./fork/nativeSubagents.ts";
 import { withPlaywrightVerify } from "./fork/playwrightVerify.ts";
-import {
-  canDeliverSecrets,
-  SECRET_DELIVERY_DISABLED_LINE,
-  SECRET_DELIVERY_ENABLED_LINE,
-  secretDeliveryLine,
-  withSecretDelivery,
-} from "./fork/secretDeliveryInstructions.ts";
-
-export { canDeliverSecrets, SECRET_DELIVERY_DISABLED_LINE, SECRET_DELIVERY_ENABLED_LINE };
+import { withSecretDelivery } from "./fork/secretDeliveryInstructions.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.
@@ -29,7 +21,6 @@ const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_wi
 export interface T3CodeOrchestrationOptions {
   readonly themeRouting?: boolean;
   readonly widgetRouting?: boolean;
-  readonly secretDelivery?: boolean | undefined;
 }
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
@@ -77,10 +68,7 @@ export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   options?: T3CodeOrchestrationOptions,
 ): ReadonlyArray<string> =>
-  withSecretDelivery(
-    withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options)),
-    options?.secretDelivery,
-  );
+  withSecretDelivery(withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options)));
 
 const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
 
@@ -145,8 +133,6 @@ Investigate with read-only actions and do not edit files or otherwise execute th
 
 export interface T3AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
-  readonly runtimeMode?: RuntimeMode | undefined;
-  readonly maxRuntimeMode?: RuntimeMode | undefined;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
@@ -162,9 +148,7 @@ export function t3AcpInstructions(state: T3AcpInstructionState, provider?: strin
       ? [
           ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          t3OrchestrationInstructions(provider, {
-            secretDelivery: canDeliverSecrets(state),
-          }).trim(),
+          t3OrchestrationInstructions(provider).trim(),
           ...(state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
@@ -197,8 +181,6 @@ export function t3AcpPromptWithInstructions(input: {
 }): string {
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
-    input.previousState.runtimeMode === input.state.runtimeMode &&
-    input.previousState.maxRuntimeMode === input.state.maxRuntimeMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
@@ -283,14 +265,8 @@ export function stripT3PromptInstructions(text: string): string {
   return text.slice(...t3UserTextRange(text));
 }
 
-const orchestrationInstructions = (
-  hasDeviceTools: boolean,
-  hasBrowserTools: boolean,
-  secretDelivery?: boolean,
-) =>
-  (secretDelivery === undefined
-    ? T3_CODE_ORCHESTRATION_INSTRUCTIONS
-    : t3CodeOrchestrationInstructions({ secretDelivery })) +
+const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
+  T3_CODE_ORCHESTRATION_INSTRUCTIONS +
   (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
   (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
@@ -307,8 +283,6 @@ export function t3OrchestrationPrompt(input: {
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
-  readonly secretDelivery?: boolean | undefined;
-  readonly secretDeliveryDelivered?: boolean | undefined;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
@@ -317,10 +291,6 @@ export function t3OrchestrationPrompt(input: {
   const instructions = [
     ...(input.orchestrationDelivered
       ? [
-          input.secretDelivery !== undefined &&
-          input.secretDeliveryDelivered !== input.secretDelivery
-            ? secretDeliveryLine(input.secretDelivery)
-            : undefined,
           input.hasBrowserTools && !input.browserInstructionsDelivered
             ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS
             : undefined,
@@ -328,13 +298,7 @@ export function t3OrchestrationPrompt(input: {
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
         ]
-      : [
-          orchestrationInstructions(
-            input.hasDeviceTools,
-            input.hasBrowserTools,
-            input.secretDelivery,
-          ),
-        ]),
+      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -346,9 +310,6 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
-  options?: { readonly secretDelivery?: boolean | undefined },
 ): string | undefined {
-  return hasT3Mcp
-    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, options?.secretDelivery)
-    : undefined;
+  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
 }

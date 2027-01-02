@@ -70,10 +70,7 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import {
-  canDeliverSecrets,
-  t3OrchestrationPrompt,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
+import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -1001,7 +998,6 @@ interface ActiveCursorTurn {
   readonly prompt: string | undefined;
   readonly message: string | SDKUserMessage;
   readonly runtimeInstructions: string | undefined;
-  readonly secretDelivery: boolean | undefined;
   compacted: boolean;
   interrupted: boolean;
   finalized: boolean;
@@ -1156,7 +1152,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly orchestration: boolean;
           readonly device: boolean;
           readonly browser: boolean;
-          readonly secretDelivery: boolean | undefined;
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
@@ -1169,7 +1164,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly text: string;
           readonly message: string | SDKUserMessage;
           readonly runtimeInstructions: string | undefined;
-          readonly secretDelivery: boolean | undefined;
         } | null>(null);
         // A native resume's own run may stop before it checkpoints; the request is still in history.
         const resumedAgent = yield* Ref.make<string | null>(null);
@@ -2688,13 +2682,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   orchestration: false,
                   device: false,
                   browser: false,
-                  secretDelivery: undefined,
                   backgroundWait: false,
                   runtime: undefined,
                 });
                 yield* Ref.update(interruptedPrompt, (current) =>
                   current?.agent === context.run.agentId
-                    ? { ...current, runtimeInstructions: undefined, secretDelivery: undefined }
+                    ? { ...current, runtimeInstructions: undefined }
                     : current,
                 );
               }
@@ -2894,22 +2887,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 },
           );
-          if (
-            input.context.runtimeInstructions !== undefined ||
-            input.context.secretDelivery !== undefined
-          ) {
-            const landed = input.status === "completed" && !input.context.compacted;
+          if (input.context.runtimeInstructions !== undefined) {
+            const deliveredRuntime =
+              input.status === "completed" && !input.context.compacted
+                ? input.context.runtimeInstructions
+                : undefined;
             yield* Ref.update(told, (current) =>
               current?.agent === input.context.run.agentId
-                ? {
-                    ...current,
-                    ...(input.context.runtimeInstructions === undefined
-                      ? {}
-                      : { runtime: landed ? input.context.runtimeInstructions : undefined }),
-                    ...(input.context.secretDelivery === undefined
-                      ? {}
-                      : { secretDelivery: landed ? input.context.secretDelivery : undefined }),
-                  }
+                ? { ...current, runtime: deliveredRuntime }
                 : current,
             );
           }
@@ -2922,7 +2907,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               runtimeInstructions: input.context.compacted
                 ? undefined
                 : input.context.runtimeInstructions,
-              secretDelivery: input.context.compacted ? undefined : input.context.secretDelivery,
             });
           }
           yield* Ref.update(activeTurn, (current) =>
@@ -3122,7 +3106,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             readonly orchestration: boolean;
             readonly device: boolean;
             readonly browser: boolean;
-            readonly secretDelivery: boolean | undefined;
             readonly backgroundWait: boolean;
             readonly runtime: string | undefined;
           },
@@ -3130,14 +3113,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         ) {
           const rawText = turnInput.message.text;
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
-            return {
-              message: "/compress",
-              prompt: undefined,
-              runtimeInstructions: undefined,
-              secretDelivery: undefined,
-            };
+            return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
-          const hasSecretDelivery = canDeliverSecrets(turnInput.runtimePolicy);
           const newText = t3OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
               text: yield* resolveCursorSkillText(
@@ -3155,8 +3132,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
-            secretDelivery: hasSecretDelivery,
-            secretDeliveryDelivered: delivered.secretDelivery,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
           });
@@ -3215,16 +3190,10 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               ? runtimeInstructions
               : `${userText}\n\n${runtimeInstructions}`
             : userText;
-          const sentSecretDelivery =
-            mcpServers !== undefined &&
-            (!delivered.orchestration || delivered.secretDelivery !== hasSecretDelivery)
-              ? hasSecretDelivery
-              : undefined;
           return {
             message: images.length === 0 ? text : ({ text, images } satisfies SDKUserMessage),
             prompt: userText,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
-            secretDelivery: sentSecretDelivery,
           };
         });
 
@@ -3267,7 +3236,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
                     device: false,
                     browser: false,
-                    secretDelivery: undefined,
                     backgroundWait: false,
                     runtime: undefined,
                   };
@@ -3310,7 +3278,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               const hasBrowserTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("preview") === true;
               // A replay resends the stopped request as written, T3 instructions included.
-              const { message, prompt, runtimeInstructions, secretDelivery } =
+              const { message, prompt, runtimeInstructions } =
                 resume === "native"
                   ? {
                       message: "",
@@ -3319,17 +3287,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         interrupted?.agent === agent.nativeThreadId
                           ? interrupted.runtimeInstructions
                           : undefined,
-                      secretDelivery:
-                        interrupted?.agent === agent.nativeThreadId
-                          ? interrupted.secretDelivery
-                          : undefined,
                     }
                   : resume === "replay"
                     ? {
                         message: dropped!.message,
                         prompt: dropped!.text,
                         runtimeInstructions: dropped!.runtimeInstructions,
-                        secretDelivery: dropped!.secretDelivery,
                       }
                     : yield* resolveUserMessage(
                         turnInput,
@@ -3386,7 +3349,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 message,
                 prompt,
                 runtimeInstructions,
-                secretDelivery,
                 compacted,
               };
             });
@@ -3401,7 +3363,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               message,
               prompt,
               runtimeInstructions,
-              secretDelivery,
               compacted,
             } = yield* sendWithout(skipped).pipe(
               Effect.catch((error) => {
@@ -3439,7 +3400,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
                 device: !compacted && hasDeviceTools,
                 browser: !compacted && hasBrowserTools,
-                secretDelivery: compacted ? undefined : delivered.secretDelivery,
                 backgroundWait:
                   !compacted && (delivered.backgroundWait || mcpServers !== undefined),
                 runtime: compacted ? undefined : delivered.runtime,
@@ -3478,7 +3438,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               prompt,
               message,
               runtimeInstructions,
-              secretDelivery,
               compacted,
               interrupted: false,
               finalized: false,
@@ -4013,7 +3972,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     orchestration: false,
                     device: false,
                     browser: false,
-                    secretDelivery: undefined,
                     backgroundWait: false,
                     runtime: undefined,
                   }),
