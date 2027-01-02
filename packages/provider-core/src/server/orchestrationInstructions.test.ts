@@ -250,6 +250,16 @@ describe("T3 device instructions", () => {
     assert.include(planAcp, SECRET_DELIVERY_DISABLED_LINE);
     assert.notInclude(planAcp, "write it to a local file");
 
+    // Unknown ACP runtimeMode fails closed so restricted default-mode sessions never write files.
+    const unknownModeAcp = t3AcpInstructions({
+      interactionMode: "default",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+    });
+    assert.include(unknownModeAcp, SECRET_DELIVERY_DISABLED_LINE);
+    assert.notInclude(unknownModeAcp, "write it to a local file");
+
     const acpFromAuto = t3AcpPromptWithInstructions({
       prompt: "Create a token.",
       state: {

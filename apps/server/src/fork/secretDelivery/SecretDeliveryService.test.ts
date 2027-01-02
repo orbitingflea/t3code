@@ -13,6 +13,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   DELIVER_SECRET_TOOL_NAME,
@@ -692,6 +693,71 @@ it.effect.each(["completed", "rolled_back"] as const)(
                 completedAt: now,
                 checkpointId: null,
                 contextHandoffId: null,
+              },
+            })
+            .pipe(Effect.orDie),
+      },
+    ),
+);
+
+it.effect(
+  "rejects recording and keeps the source file when Stop was requested on a still-running run",
+  () =>
+    withService(
+      ({ service, tempDir, secretsDir }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const secretFile = path.join(tempDir, "stopped-secret.txt");
+          yield* fs.writeFileString(secretFile, "must-not-delete-while-stopping");
+
+          const err = yield* service
+            .deliver({
+              threadId,
+              providerInstanceId: instanceId,
+              input: {
+                label: "Stopped Secret",
+                reason: "Run was stopped before record",
+                file: secretFile,
+              },
+            })
+            .pipe(Effect.flip);
+
+          assert.strictEqual(err.reason, "record_failed");
+          assert.strictEqual(yield* fs.exists(secretFile), true);
+          const storedEntries = (yield* fs.readDirectory(secretsDir)).filter(
+            (name) => name.startsWith("secret-delivery-") && name !== "secret-delivery-salt.bin",
+          );
+          assert.deepStrictEqual(storedEntries, []);
+        }),
+      {
+        onBeforeRecord: (_fs, _tempDir, projections) =>
+          projections
+            .apply({
+              id: EventId.make("run-stop-requested"),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("turn-item:stop-request:1"),
+                threadId,
+                runId,
+                nodeId: rootNodeId,
+                providerThreadId,
+                providerTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "running",
+                title: "Stop requested",
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "run_interrupt_request",
+                message: "Stop requested",
               },
             })
             .pipe(Effect.orDie),

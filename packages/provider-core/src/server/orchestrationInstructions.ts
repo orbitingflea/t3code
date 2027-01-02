@@ -146,6 +146,7 @@ Investigate with read-only actions and do not edit files or otherwise execute th
 export interface T3AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly runtimeMode?: RuntimeMode | undefined;
+  readonly maxRuntimeMode?: RuntimeMode | undefined;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
@@ -162,9 +163,7 @@ export function t3AcpInstructions(state: T3AcpInstructionState, provider?: strin
           ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           t3OrchestrationInstructions(provider, {
-            secretDelivery:
-              state.interactionMode !== "plan" &&
-              (state.runtimeMode === undefined || state.runtimeMode === "full-access"),
+            secretDelivery: canDeliverSecrets(state),
           }).trim(),
           ...(state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
@@ -199,6 +198,7 @@ export function t3AcpPromptWithInstructions(input: {
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.runtimeMode === input.state.runtimeMode &&
+    input.previousState.maxRuntimeMode === input.state.maxRuntimeMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
