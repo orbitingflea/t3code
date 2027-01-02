@@ -336,8 +336,21 @@ describe("AcpAdapter daemon lifecycle", () => {
 
         yield* h.session.startTurn(makeTurnInput(h.thread, 2, "follow-up"));
         yield* Deferred.await(promptStarted[1]);
-        yield* Deferred.succeed(promptGates[1], { stopReason: "end_turn" });
-        const term2 = yield* h.takeTerminal;
+        yield* h.controller().emitText("Still healthy.");
+        yield* h.controller().emitSessionUpdate({
+          sessionUpdate: "usage_update",
+          used: 150,
+          size: 10_000,
+        });
+        yield* h.controller().emitSessionUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "daemon-silent",
+          status: "in_progress",
+          rawInput: null,
+        });
+        const term2Fiber = yield* Effect.forkChild(h.takeTerminal);
+        yield* TestClock.adjust("3 seconds");
+        const term2 = yield* Fiber.join(term2Fiber);
         assert.strictEqual(term2.status, "completed");
         assert.strictEqual(h.spawnCount(), 1);
         assert.isTrue((yield* h.session.idlePinState!).active);
@@ -378,9 +391,28 @@ describe("AcpAdapter daemon lifecycle", () => {
         });
 
         const termFiber = yield* Effect.forkChild(h.takeTerminal);
-        yield* TestClock.adjust("6 minutes");
+        yield* TestClock.adjust("2 minutes");
+        yield* h.controller().emitSessionUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "daemon-hung",
+          status: "in_progress",
+          rawInput: null,
+        });
+        yield* TestClock.adjust("2 minutes");
+        yield* h.controller().emitSessionUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "daemon-hung",
+          status: "in_progress",
+          rawInput: null,
+        });
+        yield* TestClock.adjust("2 minutes");
         const term = yield* Fiber.join(termFiber);
         assert.strictEqual(term.status, "failed");
+        const daemonUpdates = h.eventsLog.filter(
+          (e): e is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn_item.updated" }> =>
+            e.type === "turn_item.updated" && e.turnItem.nativeItemRef?.nativeId === "daemon-hung",
+        );
+        assert.strictEqual(daemonUpdates.at(-1)?.turnItem.status, "failed");
       }).pipe(Effect.provide(testLayer)),
   );
 

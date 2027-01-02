@@ -3998,6 +3998,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return false;
         });
 
+        const isDaemonProgressUpdate = (
+          context: ActiveAcpTurn,
+          update: EffectAcpSchema.SessionUpdate,
+        ): boolean => {
+          if (update.sessionUpdate !== "tool_call_update") return false;
+          const activeTool = context.tools.get(update.toolCallId);
+          if (activeTool !== undefined) {
+            return (
+              (update.status === undefined || update.status === "in_progress") &&
+              isLiveDaemonTool(context, activeTool)
+            );
+          }
+          const detachedOwner = Ref.getUnsafe(detachedUnawaitedTools).get(update.toolCallId);
+          if (
+            detachedOwner === undefined ||
+            detachedOwner.nativeThreadId !== context.nativeThreadId
+          ) {
+            return false;
+          }
+          const detachedTool = detachedOwner.tools.get(update.toolCallId);
+          return detachedTool !== undefined && isTurnDaemonTool(detachedOwner, detachedTool);
+        };
+
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
           !isAnyDaemonTool(tool) &&
@@ -4010,16 +4033,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (
             context.replyOpen ||
             flavor.steersWithPrompt === undefined ||
-            update.sessionUpdate !== "tool_call_update" ||
-            (update.status !== undefined && update.status !== "in_progress")
+            update.sessionUpdate !== "tool_call_update"
           ) {
             return false;
           }
+          if (isDaemonProgressUpdate(context, update)) return true;
+          if (update.status !== undefined && update.status !== "in_progress") {
+            return false;
+          }
           const tool = context.tools.get(update.toolCallId);
-          return (
-            tool !== undefined &&
-            (isDetachableOpenPromptCommand(tool) || isLiveDaemonTool(context, tool))
-          );
+          if (tool !== undefined) return isDetachableOpenPromptCommand(tool);
+          const detachedOwner = Ref.getUnsafe(detachedUnawaitedTools).get(update.toolCallId);
+          if (
+            detachedOwner === undefined ||
+            detachedOwner.nativeThreadId !== context.nativeThreadId
+          ) {
+            return false;
+          }
+          const detachedTool = detachedOwner.tools.get(update.toolCallId);
+          return detachedTool !== undefined && isDetachableOpenPromptCommand(detachedTool);
         };
 
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
@@ -4456,6 +4488,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ) {
               return;
             }
+            if (
+              notification !== undefined &&
+              notification.sessionId === context.nativeThreadId &&
+              isDaemonProgressUpdate(context, notification.update)
+            ) {
+              return;
+            }
             context.lastProgressAt = yield* Clock.currentTimeMillis;
           });
         const closeAgentRequest = (agentRequests: Set<string>, requestId: string) =>
@@ -4475,6 +4514,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           holdExpiredCommandIds.clear();
           if (active !== null) {
             for (const toolCallId of active.unawaitedToolCallIds) owners.set(toolCallId, active);
+            for (const tool of active.tools.values()) {
+              if (isTurnDaemonTool(active, tool)) owners.set(tool.toolCallId, active);
+            }
           }
           for (const [toolCallId, owner] of owners) {
             const tool = owner.tools.get(toolCallId);
