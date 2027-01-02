@@ -3134,6 +3134,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             browserInstructionsDelivered: delivered.browser,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
+            options: {
+              secretDelivery:
+                turnInput.runtimePolicy.runtimeMode === "full-access" &&
+                turnInput.runtimePolicy.interactionMode === "default",
+            },
           });
           const userText =
             interrupted === undefined

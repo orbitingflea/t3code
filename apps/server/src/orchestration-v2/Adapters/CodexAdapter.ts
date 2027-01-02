@@ -1086,6 +1086,9 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
               homeWidgets: input.homeWidgetsAvailable === true,
+              secretDelivery:
+                input.runtimePolicy.runtimeMode === "full-access" &&
+                input.runtimePolicy.interactionMode === "default",
             },
           )
         : undefined;

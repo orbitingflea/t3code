@@ -11,6 +11,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import { isActiveRun } from "../../orchestration-v2/CommandPolicy.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 
 interface DispatchSecretDeliveryInput<EEmit, EProj, EDispatch> {
@@ -46,6 +47,13 @@ export const dispatchSecretDeliveryRecord = Effect.fn(
   const run = projection.runs.find((candidate) => candidate.id === command.runId);
   if (run === undefined) {
     return yield* Effect.fail(input.onDispatchError(`Run ${command.runId} was not found.`));
+  }
+  if (
+    projection.thread.deletedAt !== null ||
+    projection.thread.archivedAt !== null ||
+    !isActiveRun(run)
+  ) {
+    return yield* Effect.fail(input.onDispatchError(`Run ${command.runId} is no longer active.`));
   }
   const existing = projection.turnItems.find((item) => item.id === command.turnItemId);
   if (existing === undefined && run.rootNodeId !== command.nodeId) {

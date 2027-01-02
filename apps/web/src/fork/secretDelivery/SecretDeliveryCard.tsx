@@ -1,21 +1,22 @@
 import {
-  isSecretDeliveryGoneError,
+  createSecretDeliveryController,
   SECRET_DELIVERY_MASK,
-  SECRET_DELIVERY_PRIVACY_LABEL,
-  SECRET_DELIVERY_PRIVACY_NOTE,
   secretDeliveryDisplay,
-  secretDeliveryFailureMessage,
+  secretDeliveryErrorMessage,
+  secretDeliveryExpiredDisplay,
   secretDeliveryFields,
+  secretDeliveryPrivacyLabel,
+  secretDeliveryPrivacyNote,
   secretDeliveryReasonParts,
-  secretDeliveryRemainingMs,
+  type SecretDeliveryCopyResult,
   type SecretDeliveryFieldDisplay,
   type SecretDeliveryItem,
+  type SecretDeliveryReadResult,
 } from "@t3tools/client-runtime/fork/secret-delivery";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
-import * as Cause from "effect/Cause";
+import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -26,7 +27,7 @@ import {
   LockIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { textDirection } from "~/textDirection";
 
 import { WorkLogRow } from "../../components/chat/WorkLog";
@@ -38,9 +39,51 @@ import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { focusedClipboard } from "../../threadPopoutStore";
 
-const MAX_TIMEOUT_MS = 2_147_483_647;
-const COPIED_RESET_MS = 2_000;
+const SECRET_COPY_ABORTED = Symbol("secret-copy-aborted");
+
+async function writeSecretToClipboard(
+  resolveValue: () => string | null | Promise<string | null>,
+): Promise<SecretDeliveryCopyResult> {
+  const valueOrPromise = resolveValue();
+  if (valueOrPromise === null) return "aborted";
+  if (typeof valueOrPromise === "string") {
+    try {
+      return (await writeTextToClipboard(valueOrPromise)) ? "copied" : "failed";
+    } catch {
+      return "failed";
+    }
+  }
+  const clipboard = typeof navigator === "undefined" ? undefined : focusedClipboard();
+  if (typeof clipboard?.write === "function" && typeof ClipboardItem !== "undefined") {
+    const blobPromise = valueOrPromise.then((text) => {
+      if (text === null) throw SECRET_COPY_ABORTED;
+      return new Blob([text], { type: "text/plain" });
+    });
+    void blobPromise.catch(() => undefined);
+    try {
+      await clipboard.write([new ClipboardItem({ "text/plain": blobPromise })]);
+      const resolved = await valueOrPromise;
+      return resolved === null ? "aborted" : "copied";
+    } catch {
+      const resolved = await valueOrPromise;
+      if (resolved === null) return "aborted";
+      try {
+        return (await writeTextToClipboard(resolved)) ? "copied" : "failed";
+      } catch {
+        return "failed";
+      }
+    }
+  }
+  const resolved = await valueOrPromise;
+  if (resolved === null) return "aborted";
+  try {
+    return (await writeTextToClipboard(resolved)) ? "copied" : "failed";
+  } catch {
+    return "failed";
+  }
+}
 
 function HostLink(props: { readonly href: string; readonly host: string }) {
   return (
@@ -65,13 +108,7 @@ function HostLink(props: { readonly href: string; readonly host: string }) {
   );
 }
 
-export type SecretDeliveryReadAction = () => Promise<
-  | {
-      readonly _tag: "Success";
-      readonly value: { readonly values: Readonly<Record<string, string>> };
-    }
-  | { readonly _tag: "Failure"; readonly cause: Cause.Cause<unknown> }
->;
+export type SecretDeliveryReadAction = () => Promise<SecretDeliveryReadResult>;
 
 export function SecretDeliveryCard(props: {
   readonly environmentId: EnvironmentId;
@@ -106,22 +143,39 @@ export function SecretDeliveryCardView(props: {
   readonly readSecret: SecretDeliveryReadAction;
 }) {
   const { item } = props;
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [serverExpired, setServerExpired] = useState(false);
-  const display = serverExpired
-    ? { kind: "expired" as const, label: "Expired" }
-    : secretDeliveryDisplay(item, props.visibility, nowMs, props.canRead);
+  const messages = useMessages();
+  const baseId = useId();
+  const privacyId = `${baseId}-privacy`;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedule expiration timer against wall clock
+  const [controller] = useState(() =>
+    createSecretDeliveryController({
+      item,
+      visibility: props.visibility,
+      canRead: props.canRead,
+      readSecret: props.readSecret,
+      copyToClipboard: writeSecretToClipboard,
+    }),
+  );
+  const state = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getSnapshot,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep external expiry timer and read/copy handlers synced with card props
   useEffect(() => {
-    if (display.kind !== "active") return;
-    const remaining = Math.max(0, secretDeliveryRemainingMs(item, Date.now()));
-    const timer = window.setTimeout(
-      () => setNowMs(Date.now()),
-      Math.min(remaining, MAX_TIMEOUT_MS),
-    );
-    return () => window.clearTimeout(timer);
-  }, [display.kind, item]);
+    controller.sync({
+      item,
+      visibility: props.visibility,
+      canRead: props.canRead,
+      readSecret: props.readSecret,
+      copyToClipboard: writeSecretToClipboard,
+    });
+  }, [controller, item, props.visibility, props.canRead, props.readSecret]);
+
+  const display = state.serverExpired
+    ? secretDeliveryExpiredDisplay(messages)
+    : secretDeliveryDisplay(item, props.visibility, state.nowMs, props.canRead, messages);
 
   if (display.kind !== "active") {
     return (
@@ -138,111 +192,13 @@ export function SecretDeliveryCardView(props: {
     );
   }
 
-  return (
-    <ActiveSecretDeliveryCard
-      item={item}
-      readSecret={props.readSecret}
-      onExpired={() => setServerExpired(true)}
-    />
-  );
-}
-
-function ActiveSecretDeliveryCard(props: {
-  readonly item: SecretDeliveryItem;
-  readonly readSecret: SecretDeliveryReadAction;
-  readonly onExpired: () => void;
-}) {
-  const { item } = props;
-  const baseId = useId();
-  const privacyId = `${baseId}-privacy`;
-
   const fields = secretDeliveryFields(item);
   const multiple = item.fields !== undefined;
   const reason = secretDeliveryReasonParts(item);
   const labelDirection = textDirection(item.label);
-
-  const [values, setValues] = useState<Readonly<Record<string, string>> | null>(null);
-  const [revealedKeys, setRevealedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const copiedTimerRef = useRef<number | null>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear copied timer on unmount
-  useEffect(() => {
-    return () => {
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current);
-      }
-    };
-  }, []);
-
-  const loadValues = async (): Promise<Readonly<Record<string, string>> | null> => {
-    if (values !== null) return values;
-    setLoading(true);
-    setError(null);
-    const result = await props.readSecret();
-    setLoading(false);
-    if (result._tag === "Success") {
-      setValues(result.value.values);
-      return result.value.values;
-    }
-    if (!Cause.hasInterruptsOnly(result.cause)) {
-      const failure = squashAtomCommandFailure(result);
-      if (isSecretDeliveryGoneError(failure)) {
-        setValues(null);
-        setRevealedKeys(new Set());
-        props.onExpired();
-        return null;
-      }
-      setError(secretDeliveryFailureMessage(failure));
-    }
-    return null;
-  };
-
-  const toggleReveal = async (key: string) => {
-    if (revealedKeys.has(key)) {
-      setRevealedKeys((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        if (next.size === 0) setValues(null);
-        return next;
-      });
-      return;
-    }
-    const loaded = await loadValues();
-    if (loaded === null) return;
-    setRevealedKeys((current) => new Set(current).add(key));
-  };
-
-  const copyField = async (key: string) => {
-    const loaded = await loadValues();
-    if (loaded === null) return;
-    const secret = loaded[key];
-    if (secret === undefined) {
-      setError("This secret value is missing.");
-      return;
-    }
-    try {
-      const copied = await writeTextToClipboard(secret);
-      if (!copied) {
-        setError("Could not copy to clipboard.");
-        return;
-      }
-      setCopiedKey(key);
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current);
-      }
-      copiedTimerRef.current = window.setTimeout(() => {
-        setCopiedKey((current) => (current === key ? null : current));
-      }, COPIED_RESET_MS);
-      if (revealedKeys.size === 0) {
-        setValues(null);
-      }
-    } catch {
-      setError("Could not copy to clipboard.");
-    }
-  };
+  const privacyLabel = secretDeliveryPrivacyLabel(messages);
+  const privacyNote = secretDeliveryPrivacyNote(messages);
+  const error = secretDeliveryErrorMessage(state.error, messages);
 
   return (
     <div
@@ -255,7 +211,7 @@ function ActiveSecretDeliveryCard(props: {
           {item.label}
         </p>
         <span id={privacyId} className="sr-only">
-          {SECRET_DELIVERY_PRIVACY_NOTE}
+          {privacyNote}
         </span>
         <Popover>
           <PopoverTrigger
@@ -266,7 +222,7 @@ function ActiveSecretDeliveryCard(props: {
           >
             <span className="flex min-h-6 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">
               <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
-              <span className="truncate">{SECRET_DELIVERY_PRIVACY_LABEL}</span>
+              <span className="truncate">{privacyLabel}</span>
             </span>
           </PopoverTrigger>
           <PopoverPopup
@@ -280,7 +236,7 @@ function ActiveSecretDeliveryCard(props: {
             <p dir={labelDirection} className="text-sm font-medium wrap-anywhere">
               {item.label}
             </p>
-            <p className="text-xs text-muted-foreground">{SECRET_DELIVERY_PRIVACY_NOTE}</p>
+            <p className="text-xs text-muted-foreground">{privacyNote}</p>
           </PopoverPopup>
         </Popover>
       </div>
@@ -304,12 +260,12 @@ function ActiveSecretDeliveryCard(props: {
               id={`${baseId}-field-${index}`}
               field={field}
               showLabel={multiple}
-              value={values?.[field.key]}
-              revealed={revealedKeys.has(field.key)}
-              copied={copiedKey === field.key}
-              disabled={loading}
-              onToggleReveal={() => void toggleReveal(field.key)}
-              onCopy={() => void copyField(field.key)}
+              value={state.values?.[field.key]}
+              revealed={state.revealedKeys.has(field.key)}
+              copied={state.copiedKey === field.key}
+              disabled={state.loading}
+              onToggleReveal={() => void controller.toggleReveal(field.key)}
+              onCopy={() => void controller.copyField(field.key)}
             />
           ))}
         </div>
@@ -335,6 +291,7 @@ function SecretDeliveryFieldRow(props: {
   readonly onCopy: () => void;
 }) {
   const { field, revealed, value } = props;
+  const gt = useGT();
   const multiline = revealed && value !== undefined && value.includes("\n");
 
   const actions = (
@@ -343,7 +300,9 @@ function SecretDeliveryFieldRow(props: {
         type="button"
         size="icon-xs"
         variant="ghost"
-        aria-label={revealed ? `Hide ${field.label}` : `Show ${field.label}`}
+        aria-label={
+          revealed ? gt`Hide ${{ label: field.label }}` : gt`Show ${{ label: field.label }}`
+        }
         aria-pressed={revealed}
         disabled={props.disabled}
         onClick={props.onToggleReveal}
@@ -354,19 +313,25 @@ function SecretDeliveryFieldRow(props: {
         type="button"
         size="xs"
         variant="ghost"
-        aria-label={props.copied ? `Copied ${field.label}` : `Copy ${field.label}`}
+        aria-label={
+          props.copied ? gt`Copied ${{ label: field.label }}` : gt`Copy ${{ label: field.label }}`
+        }
         disabled={props.disabled}
         onClick={props.onCopy}
       >
         {props.copied ? (
           <>
             <CheckIcon aria-hidden className="size-3.5" />
-            <span>Copied</span>
+            <span>
+              <T>Copied</T>
+            </span>
           </>
         ) : (
           <>
             <CopyIcon aria-hidden className="size-3.5" />
-            <span>Copy</span>
+            <span>
+              <T>Copy</T>
+            </span>
           </>
         )}
       </Button>

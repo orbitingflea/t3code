@@ -217,4 +217,38 @@ describe("T3 device instructions", () => {
     const prose = "Why does <t3_code_instructions> show up in chat?";
     assert.equal(stripT3PromptInstructions(prose), prose);
   });
+
+  it("gates deliver_secret guidance on full-access non-plan mode", () => {
+    const defaultAcp = t3AcpPromptWithInstructions({
+      prompt: "Generate a token.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.include(defaultAcp, "full-access, non-plan mode");
+    assert.include(defaultAcp, "`deliver_secret`");
+
+    const planAcp = t3AcpPromptWithInstructions({
+      prompt: "Plan a token.",
+      state: {
+        interactionMode: "plan",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.notInclude(planAcp, "`deliver_secret`");
+
+    assert.notInclude(
+      t3OrchestrationSystemPrompt(true, false, false, { secretDelivery: false }) ?? "",
+      "`deliver_secret`",
+    );
+    assert.include(
+      t3OrchestrationSystemPrompt(true, false, false, { secretDelivery: true }) ?? "",
+      "`deliver_secret`",
+    );
+  });
 });

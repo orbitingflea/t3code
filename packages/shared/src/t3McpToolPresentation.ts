@@ -41,6 +41,7 @@ export type T3McpToolSummaryAction =
   | "question-read"
   | "question-respond"
   | "secret-request"
+  | "secret-delivery"
   | "worktree-handoff"
   | "worktree-list"
   | "worktree-status"
@@ -249,7 +250,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
-  deliver_secret: tool(["Share", "Sharing", "Shared", "a secret"], "secret-request"),
+  deliver_secret: tool(["Share", "Sharing", "Shared", "a secret"], "secret-delivery"),
   create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),

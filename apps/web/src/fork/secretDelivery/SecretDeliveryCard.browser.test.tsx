@@ -33,12 +33,23 @@ const makeItem = (overrides: Partial<SecretDeliveryItem> = {}): SecretDeliveryIt
 });
 
 describe("SecretDeliveryCard", () => {
-  it("stays masked until revealed and copies without revealing", async () => {
-    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-    const readSecret = vi.fn<SecretDeliveryReadAction>(async () => ({
-      _tag: "Success",
-      value: { values: { "": "sk-secret-123" } },
-    }));
+  it("starts clipboard write before readSecret resolves, stays masked, and toggles reveal", async () => {
+    let resolveSecret!: (value: Awaited<ReturnType<SecretDeliveryReadAction>>) => void;
+    let writeStartedBeforeResolve = false;
+    let copiedText = "";
+    const write = vi
+      .spyOn(navigator.clipboard, "write")
+      .mockImplementation(async (items: ClipboardItems) => {
+        writeStartedBeforeResolve = true;
+        const blob = await items[0]!.getType("text/plain");
+        copiedText = await blob.text();
+      });
+    const readSecret = vi.fn<SecretDeliveryReadAction>(
+      () =>
+        new Promise((resolve) => {
+          resolveSecret = resolve;
+        }),
+    );
 
     await using _screen = await render(
       <SecretDeliveryCardView
@@ -53,18 +64,66 @@ describe("SecretDeliveryCard", () => {
     await expect.element(input).toHaveAttribute("type", "password");
     expect(readSecret).toHaveBeenCalledTimes(0);
 
-    await userEvent.click(page.getByRole("button", { name: "Copy Deploy Token" }));
+    const clickPromise = userEvent.click(page.getByRole("button", { name: "Copy Deploy Token" }));
+    await expect.poll(() => write.mock.calls.length).toBe(1);
+    expect(writeStartedBeforeResolve).toBe(true);
+    resolveSecret({
+      _tag: "Success",
+      value: { values: { "": "sk-secret-123" } },
+    });
+    await clickPromise;
     expect(readSecret).toHaveBeenCalledTimes(1);
-    expect(writeText).toHaveBeenCalledWith("sk-secret-123");
+    expect(copiedText).toBe("sk-secret-123");
     await expect.element(input).toHaveAttribute("type", "password");
 
+    readSecret.mockImplementationOnce(async () => ({
+      _tag: "Success",
+      value: { values: { "": "sk-secret-123" } },
+    }));
     await userEvent.click(page.getByRole("button", { name: "Show Deploy Token" }));
     await expect.element(input).toHaveAttribute("type", "text");
     await expect.element(input).toHaveValue("sk-secret-123");
 
     await userEvent.click(page.getByRole("button", { name: "Hide Deploy Token" }));
     await expect.element(input).toHaveAttribute("type", "password");
+    write.mockRestore();
+  });
+
+  it("does not cache masked values after a failed copy and clears the error on retry", async () => {
+    const write = vi
+      .spyOn(navigator.clipboard, "write")
+      .mockRejectedValueOnce(new Error("Clipboard denied"))
+      .mockResolvedValueOnce(undefined);
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new Error("Clipboard denied"));
+    const execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
+    const readSecret = vi.fn<SecretDeliveryReadAction>(async () => ({
+      _tag: "Success",
+      value: { values: { "": "sk-retry-secret" } },
+    }));
+
+    await using _screen = await render(
+      <SecretDeliveryCardView
+        item={makeItem()}
+        visibility="local"
+        canRead
+        readSecret={readSecret}
+      />,
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Copy Deploy Token" }));
+    await expect.element(page.getByText("Could not copy to clipboard.")).toBeVisible();
+    expect(readSecret).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(page.getByRole("button", { name: "Copy Deploy Token" }));
+    await expect.element(page.getByRole("button", { name: "Copied Deploy Token" })).toBeVisible();
+    await expect.element(page.getByText("Could not copy to clipboard.")).not.toBeInTheDocument();
+    expect(readSecret).toHaveBeenCalledTimes(2);
+
+    execCommand.mockRestore();
     writeText.mockRestore();
+    write.mockRestore();
   });
 
   it("collapses to an expired row when expired or server reports expired", async () => {

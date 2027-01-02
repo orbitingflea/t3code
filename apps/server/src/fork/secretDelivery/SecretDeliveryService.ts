@@ -196,11 +196,10 @@ const make = Effect.gen(function* () {
           detail: "Secret file must contain valid UTF-8 text.",
         }),
     });
-    const value = decoded.replace(/(?:\r?\n)+$/, "");
-    if (value.trim().length === 0) {
+    if (decoded.trim().length === 0) {
       return yield* new SecretDeliveryError({ reason: "empty_file" });
     }
-    return { value, stat };
+    return { value: decoded, stat };
   });
 
   const deliver: SecretDeliveryService["Service"]["deliver"] = Effect.fn(

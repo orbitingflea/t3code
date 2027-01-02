@@ -41,6 +41,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Update a scheduled task", msg("Update a scheduled task")],
   ["Delete a scheduled task", msg("Delete a scheduled task")],
   ["Ask for a secret", msg("Ask for a secret")],
+  ["Share a secret", msg("Share a secret")],
   ["Create T3 threads", msg("Create T3 threads")],
   ["Start a T3 thread", msg("Start a T3 thread")],
   ["List T3 threads", msg("List T3 threads")],

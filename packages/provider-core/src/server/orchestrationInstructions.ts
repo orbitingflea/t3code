@@ -21,6 +21,7 @@ const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_wi
 export interface T3CodeOrchestrationOptions {
   readonly themeRouting?: boolean;
   readonly widgetRouting?: boolean;
+  readonly secretDelivery?: boolean;
 }
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
@@ -68,7 +69,10 @@ export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   options?: T3CodeOrchestrationOptions,
 ): ReadonlyArray<string> =>
-  withSecretDelivery(withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options)));
+  withSecretDelivery(
+    withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options)),
+    options?.secretDelivery,
+  );
 
 const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
 
@@ -148,7 +152,9 @@ export function t3AcpInstructions(state: T3AcpInstructionState, provider?: strin
       ? [
           ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          t3OrchestrationInstructions(provider).trim(),
+          t3OrchestrationInstructions(provider, {
+            secretDelivery: state.interactionMode !== "plan",
+          }).trim(),
           ...(state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
@@ -265,8 +271,14 @@ export function stripT3PromptInstructions(text: string): string {
   return text.slice(...t3UserTextRange(text));
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
+  options?: T3CodeOrchestrationOptions,
+) =>
+  (options === undefined
+    ? T3_CODE_ORCHESTRATION_INSTRUCTIONS
+    : t3CodeOrchestrationInstructions(options)) +
   (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
   (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
@@ -286,6 +298,7 @@ export function t3OrchestrationPrompt(input: {
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
+  readonly options?: T3CodeOrchestrationOptions;
 }): string {
   if (!input.hasT3Mcp) return input.prompt;
   const instructions = [
@@ -298,7 +311,7 @@ export function t3OrchestrationPrompt(input: {
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
         ]
-      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
+      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools, input.options)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -310,6 +323,7 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
+  options?: T3CodeOrchestrationOptions,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, options) : undefined;
 }

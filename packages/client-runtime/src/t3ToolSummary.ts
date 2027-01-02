@@ -617,6 +617,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "secret-delivery": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Shared ${{ count }} secret`,
+                other: part`Shared ${{ count }} secrets`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to share ${{ count }} secret`,
+                other: part`Tried to share ${{ count }} secrets`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "worktree-handoff": {
       const count = countEntities(entityIds("worktreePath"));
       label = done
