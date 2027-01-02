@@ -171,4 +171,24 @@ describe("monthlyBudgetSource", () => {
       expect(recovered.error).toBeUndefined();
     }).pipe(Effect.scoped),
   );
+
+  it.effect("drops cached budgets past the 24-hour stale limit when refresh fails", () =>
+    Effect.gen(function* () {
+      const { source } = yield* makeSource([ok(payload({ label: "December" })), fail(2), fail(3)]);
+      yield* TestClock.setTime(Date.parse("2026-12-15T12:00:00.000Z"));
+      expect((yield* source.getBudgets({})).budgets[0]?.label).toBe("December");
+
+      yield* TestClock.setTime(Date.parse("2026-12-16T12:00:00.000Z"));
+      const expired = (yield* source.getBudgets({})).budgets[0]!;
+      expect(expired.id).toBe("monthly-budget");
+      expect(expired.accounts).toEqual([]);
+      expect(expired.error).toContain("code 2");
+
+      yield* TestClock.setTime(Date.parse("2026-12-16T12:05:00.000Z"));
+      const expiredForced = (yield* source.getBudgets({ force: true })).budgets[0]!;
+      expect(expiredForced.id).toBe("monthly-budget");
+      expect(expiredForced.accounts).toEqual([]);
+      expect(expiredForced.error).toContain("code 3");
+    }).pipe(Effect.scoped),
+  );
 });

@@ -145,7 +145,7 @@ export const makeMonthlyBudgetSource = Effect.gen(function* () {
       ),
       Effect.catch((error) =>
         Effect.gen(function* () {
-          const previous = cache.peek(CACHE_KEY) ?? [];
+          const previous = (yield* cache.peek(CACHE_KEY)) ?? [];
           if (previous.length > 0) {
             return previous.map((budget) => ({ ...budget, error }));
           }

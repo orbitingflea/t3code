@@ -271,7 +271,58 @@ describe("globalResetsSource", () => {
     }),
   );
 
-  it.effect("serves stale predictions while revalidating and warms only after first use", () =>
+  it.effect("drops cached predictions past the 24-hour stale limit during an outage", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      let failAll = false;
+      const mockClient = HttpClient.make((request) => {
+        if (failAll) {
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                cause: new Error("outage"),
+              }),
+            }),
+          );
+        }
+        if (request.url.includes("codex-resets.com")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  data: {
+                    scheduled_reset: {
+                      scheduled_for: "2026-12-31T08:00:00.000Z",
+                    },
+                  },
+                }),
+                { status: 200 },
+              ),
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify({ data: { scheduled_reset: null } }), { status: 200 }),
+          ),
+        );
+      });
+
+      const source = yield* makeGlobalResetsSource.pipe(
+        Effect.provideService(HttpClient.HttpClient, mockClient),
+      );
+      expect((yield* source.getGlobalResets({})).predictions).toHaveLength(1);
+
+      failAll = true;
+      yield* TestClock.adjust("24 hours");
+      expect((yield* source.getGlobalResets({})).predictions).toHaveLength(0);
+    }),
+  );
+
+  it.effect("serves stale predictions while revalidating and deduplicates forced refreshes", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const gate = yield* Deferred.make<void>();
@@ -307,9 +358,6 @@ describe("globalResetsSource", () => {
       const source = yield* makeGlobalResetsSource.pipe(
         Effect.provideService(HttpClient.HttpClient, mockClient),
       );
-      yield* source.warmIfActive;
-      expect(calls).toBe(0);
-
       const first = yield* source.getGlobalResets({});
       expect(first.predictions[0]?.summary).toBe("Initial reset");
       expect(calls).toBe(3);

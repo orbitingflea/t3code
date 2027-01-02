@@ -271,11 +271,7 @@ const makeInternal = Effect.gen(function* () {
   });
 
   const warmOnce = Effect.all(
-    [
-      budgetSource.warm.pipe(Effect.ignoreCause),
-      warmHistory.pipe(Effect.ignoreCause),
-      globalResetsSource.warmIfActive.pipe(Effect.ignoreCause),
-    ],
+    [budgetSource.warm.pipe(Effect.ignoreCause), warmHistory.pipe(Effect.ignoreCause)],
     { concurrency: "unbounded" },
   ).pipe(Effect.asVoid);
 

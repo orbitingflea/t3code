@@ -13,6 +13,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -1049,5 +1050,61 @@ describe("quotaPoolApi", () => {
           "Bearer token-acct-c",
         ]);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not poll public global reset trackers in the background after a request", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_S * 1000);
+      let trackerCalls = 0;
+
+      const httpLayer = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            trackerCalls += 1;
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ data: { scheduled_reset: null } }),
+            );
+          }),
+        ),
+      );
+
+      const settingsLayer = ServerSettings.layerTest({ usageLimitSources: {} });
+      const policyLayer = BackgroundPolicy.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()),
+            settingsLayer,
+          ),
+        ),
+      );
+
+      const testEnv = Layer.mergeAll(
+        httpLayer,
+        settingsLayer,
+        emptySecretResolver,
+        policyLayer,
+        serverConfigLayer,
+      );
+
+      const layer = QuotaForecastService.layer.pipe(Layer.provide(testEnv));
+      yield* Effect.gen(function* () {
+        const forecast = yield* QuotaForecastService.QuotaForecastService;
+
+        yield* forecast.getGlobalResets({});
+        expect(trackerCalls).toBe(3);
+
+        yield* TestClock.adjust("10 minutes");
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(trackerCalls).toBe(3);
+
+        yield* TestClock.adjust("1 hour");
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(trackerCalls).toBe(3);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
   );
 });
