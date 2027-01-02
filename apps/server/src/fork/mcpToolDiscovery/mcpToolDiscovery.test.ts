@@ -278,6 +278,25 @@ describe("searchTools", () => {
     expect(names).not.toContain("t3_worktree_list");
   });
 
+  it("handles Object.prototype property names without throwing", () => {
+    for (const query of ["constructors", "constructor", "toString", "valueOf", "__proto__"]) {
+      expect(searchTools(CATALOG, query).tools).toEqual([]);
+    }
+  });
+
+  it("returns only exact matches on exact-name queries and does not match unrelated tools on shared t3 prefix", () => {
+    expect(searchTools(CATALOG, "t3_thread_read").tools.map((t) => t.name)).toEqual([
+      "t3_thread_read",
+    ]);
+    expect(searchTools(CATALOG, "mcp_t3-code_t3_thread_read").tools.map((t) => t.name)).toEqual([
+      "t3_thread_read",
+    ]);
+    expect(
+      searchTools(CATALOG, "pull_request_create pull_request_merge").tools.map((t) => t.name),
+    ).toEqual(["pull_request_create", "pull_request_merge"]);
+    expect(searchTools(CATALOG, "t3_nonexistent").tools).toEqual([]);
+  });
+
   it("produces deterministic ordering independent of input registration order", () => {
     const forward = searchTools(CATALOG, "thread").tools.map((t) => t.name);
     const reversed = searchTools([...CATALOG].reverse(), "thread").tools.map((t) => t.name);
@@ -323,6 +342,26 @@ describe("searchTools", () => {
     expect(output.tools.length).toBeGreaterThan(0);
     expect(output.tools.length).toBeLessThan(5);
     expect(output.notice).toContain("omitted");
+  });
+
+  it("reports an oversized single-tool schema without suggesting another exact-name search and bounds fallback size", () => {
+    const singleHuge: ReadonlyArray<DiscoverableTool> = [
+      {
+        name: "t3_single_huge",
+        description: "d".repeat(600),
+        inputSchema: { type: "object", properties: { blob: { description: "x".repeat(9_000) } } },
+      },
+    ];
+    const exact = searchTools(singleHuge, "t3_single_huge", {
+      includeSchemas: true,
+      maxBytes: 350,
+    });
+    expect(Buffer.byteLength(JSON.stringify(exact), "utf8")).toBeLessThanOrEqual(350);
+    expect(exact.tools).toHaveLength(1);
+    expect(exact.tools[0]?.inputSchema).toBeUndefined();
+    expect(exact.notice).toBe(
+      "Omitted inputSchema for 1 tool because it exceeds the response budget.",
+    );
   });
 });
 
@@ -447,7 +486,7 @@ describe("formatToolCallInvalidParams", () => {
     expect(suggestTools(CATALOG, "disabled_secret")).not.toContain("disabled_secret");
   });
 
-  it("bounds Expected inputSchema output for oversized schemas", () => {
+  it("bounds Expected inputSchema output for oversized schemas and oversized error messages", () => {
     const hugeTool: DiscoverableTool = {
       name: "t3_huge",
       description: "Huge schema tool.",
@@ -465,6 +504,18 @@ describe("formatToolCallInvalidParams", () => {
       expect(Buffer.byteLength(recovery.text, "utf8")).toBeLessThanOrEqual(8_000);
       expect(recovery.text).toContain("Accepted arguments: alpha, beta.");
       expect(recovery.text).not.toContain("Expected inputSchema:");
+    }
+
+    const hugeError = formatToolCallInvalidParams(
+      "t3_huge",
+      `Invalid value: ${"z".repeat(9_500)}`,
+      [hugeTool],
+      500,
+    );
+    expect(hugeError.kind).toBe("validation");
+    if (hugeError.kind === "validation") {
+      expect(Buffer.byteLength(hugeError.text, "utf8")).toBeLessThanOrEqual(500);
+      expect(hugeError.text).toContain("Accepted arguments: alpha, beta.");
     }
   });
 });

@@ -2,9 +2,9 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-export const MAX_SEARCH_RESULTS = 10;
+const MAX_SEARCH_RESULTS = 10;
 export const MAX_PROXY_SCHEMA_BYTES = 8_000;
-export const DEFAULT_SUGGESTION_LIMIT = 5;
+const DEFAULT_SUGGESTION_LIMIT = 5;
 
 const T3_MCP_SERVER_PREFIX = /^(?:@|mcp_{1,2})?t3[-_]code(?:_{1,2}|[:/])/i;
 const META_TOOL_NAMES = new Set(["tool_call", "tool_search"]);
@@ -38,38 +38,38 @@ const STOPWORDS: ReadonlySet<string> = new Set([
   "with",
 ]);
 
-const IRREGULAR_SINGULARS: Readonly<Record<string, string>> = {
-  prs: "pr",
-  ids: "id",
-  queries: "query",
-  replies: "reply",
-  summaries: "summary",
-  entries: "entry",
-  histories: "history",
-  repositories: "repository",
-  directories: "directory",
-  capabilities: "capability",
-  policies: "policy",
-  dependencies: "dependency",
-};
+const IRREGULAR_SINGULARS: ReadonlyMap<string, string> = new Map([
+  ["prs", "pr"],
+  ["ids", "id"],
+  ["queries", "query"],
+  ["replies", "reply"],
+  ["summaries", "summary"],
+  ["entries", "entry"],
+  ["histories", "history"],
+  ["repositories", "repository"],
+  ["directories", "directory"],
+  ["capabilities", "capability"],
+  ["policies", "policy"],
+  ["dependencies", "dependency"],
+]);
 
-const SYNONYM_PHRASES: Readonly<Record<string, ReadonlyArray<ReadonlyArray<string>>>> = {
-  pr: [["pull", "request"]],
-  remind: [["schedule", "task"]],
-  reminder: [["schedule", "task"]],
-  cron: [["schedule", "task"]],
-  recurring: [["schedule", "task"]],
-  browser: [["preview"]],
-  simulator: [["device"]],
-  emulator: [["device"]],
-  phone: [["device"]],
-  mobile: [["device"]],
-  chart: [["html"]],
-  diagram: [["html"]],
-  credential: [["secret"]],
-  password: [["secret"]],
-  machine: [["environment"]],
-};
+const SYNONYM_PHRASES: ReadonlyMap<string, ReadonlyArray<ReadonlyArray<string>>> = new Map([
+  ["pr", [["pull", "request"]]],
+  ["remind", [["schedule", "task"]]],
+  ["reminder", [["schedule", "task"]]],
+  ["cron", [["schedule", "task"]]],
+  ["recurring", [["schedule", "task"]]],
+  ["browser", [["preview"]]],
+  ["simulator", [["device"]]],
+  ["emulator", [["device"]]],
+  ["phone", [["device"]]],
+  ["mobile", [["device"]]],
+  ["chart", [["html"]]],
+  ["diagram", [["html"]]],
+  ["credential", [["secret"]]],
+  ["password", [["secret"]]],
+  ["machine", [["environment"]]],
+]);
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -115,6 +115,19 @@ const utf8Bytes = (value: unknown): number => {
   }
 };
 
+const truncateUtf8 = (text: string, maxBytes: number): string => {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  let end = Math.min(text.length, maxBytes);
+  while (end > 0 && Buffer.byteLength(text.slice(0, end), "utf8") > maxBytes) {
+    end -= 1;
+  }
+  if (end > 0 && text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) {
+    end -= 1;
+  }
+  return text.slice(0, end);
+};
+
 /** Strips a leading T3 Code MCP server prefix when a caller copies its harness tool name. */
 export const stripT3McpServerPrefix = (rawName: string): string => {
   const trimmed = rawName.trim();
@@ -124,7 +137,7 @@ export const stripT3McpServerPrefix = (rawName: string): string => {
 
 export const normalizeToken = (raw: string): string => {
   const token = raw.toLowerCase();
-  const irregular = IRREGULAR_SINGULARS[token];
+  const irregular = IRREGULAR_SINGULARS.get(token);
   if (irregular !== undefined) return irregular;
   if (token.length <= 3) return token;
   if (token.endsWith("ies") && token.length > 4) return `${token.slice(0, -3)}y`;
@@ -145,6 +158,7 @@ const normalizeIdentifier = (text: string): string =>
   stripT3McpServerPrefix(text).toLowerCase().replace(/-/gu, "_").replace(/\*+$/u, "");
 
 interface ParsedQuery {
+  readonly hasWildcard: boolean;
   readonly rawIdentifier: string;
   readonly rawIdentifiers: ReadonlySet<string>;
   readonly tokens: ReadonlyArray<string>;
@@ -152,6 +166,7 @@ interface ParsedQuery {
 
 const parseQuery = (query: string): ParsedQuery => {
   const trimmed = query.trim();
+  const hasWildcard = trimmed.includes("*");
   const rawIdentifier = normalizeIdentifier(trimmed);
   const rawIdentifiers = new Set(
     trimmed
@@ -165,8 +180,9 @@ const parseQuery = (query: string): ParsedQuery => {
     if (!deduped.includes(token)) deduped.push(token);
   }
   const nonStop = deduped.filter((token) => !STOPWORDS.has(token));
-  const tokens = nonStop.length > 0 ? nonStop : deduped;
-  return { rawIdentifier, rawIdentifiers, tokens };
+  const meaningful = nonStop.filter((token) => token !== "t3");
+  const tokens = meaningful.length > 0 ? meaningful : nonStop.length > 0 ? nonStop : deduped;
+  return { hasWildcard, rawIdentifier, rawIdentifiers, tokens };
 };
 
 const startsWithTokenSequence = (
@@ -217,7 +233,7 @@ const scoreTool = (tool: Pick<DiscoverableTool, "name" | "description">, parsed:
       matchedNameTokens += 1;
       continue;
     }
-    const phrases = SYNONYM_PHRASES[token];
+    const phrases = SYNONYM_PHRASES.get(token);
     if (phrases !== undefined) {
       let synonymBoost = 0;
       for (const phrase of phrases) {
@@ -277,13 +293,36 @@ const scoreTool = (tool: Pick<DiscoverableTool, "name" | "description">, parsed:
   return { score: total, startsWithPrimary, coreTokenCount: coreTokens.length };
 };
 
-export const rankTools = <T extends Pick<DiscoverableTool, "name" | "description">>(
+const matchesExactIdentifier = (name: string, identifier: string): boolean => {
+  const nameLower = name.toLowerCase();
+  const unprefixed = nameLower.startsWith("t3_") ? nameLower.slice(3) : nameLower;
+  return nameLower === identifier || unprefixed === identifier;
+};
+
+const rankTools = <T extends Pick<DiscoverableTool, "name" | "description">>(
   tools: ReadonlyArray<T>,
   query: string,
 ): ReadonlyArray<T> => {
   const parsed = parseQuery(query);
-  return tools
-    .filter((tool) => !META_TOOL_NAMES.has(tool.name))
+  const searchable = tools.filter((tool) => !META_TOOL_NAMES.has(tool.name));
+  if (!parsed.hasWildcard && parsed.rawIdentifiers.size > 0) {
+    const exactMatches: Array<T> = [];
+    let allIdentifiersMatched = true;
+    for (const identifier of parsed.rawIdentifiers) {
+      const matched = searchable.filter((tool) => matchesExactIdentifier(tool.name, identifier));
+      if (matched.length === 0) {
+        allIdentifiersMatched = false;
+        break;
+      }
+      for (const tool of matched) {
+        if (!exactMatches.includes(tool)) exactMatches.push(tool);
+      }
+    }
+    if (allIdentifiersMatched && exactMatches.length > 0) {
+      return exactMatches.sort((a, b) => a.name.localeCompare(b.name));
+    }
+  }
+  return searchable
     .map((tool) => ({ tool, ...scoreTool(tool, parsed) }))
     .filter((entry) => entry.score > 0)
     .sort(
@@ -309,9 +348,13 @@ const buildSearchOutput = (
     );
   }
   if (schemasOmitted > 0) {
-    notices.push(
-      `Omitted inputSchema for ${schemasOmitted} ${schemasOmitted === 1 ? "tool" : "tools"} to fit response budget; search an exact tool name for its schema.`,
-    );
+    if (tools.length === 1 && schemasOmitted === 1 && omittedTools === 0) {
+      notices.push("Omitted inputSchema for 1 tool because it exceeds the response budget.");
+    } else {
+      notices.push(
+        `Omitted inputSchema for ${schemasOmitted} ${schemasOmitted === 1 ? "tool" : "tools"} to fit response budget; search an exact tool name for its schema.`,
+      );
+    }
   }
   return notices.length === 0 ? { tools } : { tools, notice: notices.join(" ") };
 };
@@ -370,10 +413,17 @@ export const searchTools = (
     }
 
     if (results.length === 0) {
-      results.push({
-        name: tool.name,
-        description: `${tool.description.slice(0, 200)} (Truncated: exceeds response budget.)`,
-      });
+      const suffix = " (Truncated: exceeds response budget.)";
+      const overhead = utf8Bytes(
+        buildSearchOutput([{ name: tool.name, description: "" }], ranked.length, 1),
+      );
+      const budgetForDesc = maxBytes - overhead;
+      const suffixBytes = Buffer.byteLength(suffix, "utf8");
+      const description =
+        budgetForDesc >= suffixBytes
+          ? `${truncateUtf8(tool.description, Math.min(200, budgetForDesc - suffixBytes))}${suffix}`
+          : truncateUtf8(tool.description, Math.max(0, budgetForDesc));
+      results.push({ name: tool.name, description });
       schemasOmitted += 1;
     }
     break;
@@ -496,8 +546,18 @@ export const formatToolCallInvalidParams = (
   }
 
   const accepted = topLevelSchemaKeys(entry.inputSchema).join(", ") || "none";
-  return {
-    kind: "validation",
-    text: `${errorMessage}\nAccepted arguments: ${accepted}. Call tool_search with query "${name}" for schema details.`,
-  };
+  const guidance = `\nAccepted arguments: ${accepted}. Call tool_search with query "${name}" for schema details.`;
+  const fullFallback = `${errorMessage}${guidance}`;
+  if (Buffer.byteLength(fullFallback, "utf8") <= maxSchemaBytes) {
+    return { kind: "validation", text: fullFallback };
+  }
+  const guidanceBytes = Buffer.byteLength(guidance, "utf8");
+  if (guidanceBytes < maxSchemaBytes) {
+    const ellipsis = "...";
+    const allowedErrorBytes = Math.max(0, maxSchemaBytes - guidanceBytes - ellipsis.length);
+    const clippedError =
+      allowedErrorBytes > 0 ? `${truncateUtf8(errorMessage, allowedErrorBytes)}${ellipsis}` : "";
+    return { kind: "validation", text: `${clippedError}${guidance}` };
+  }
+  return { kind: "validation", text: truncateUtf8(fullFallback, maxSchemaBytes) };
 };
