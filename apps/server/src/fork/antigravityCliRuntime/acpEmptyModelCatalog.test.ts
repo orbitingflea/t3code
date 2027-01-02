@@ -101,6 +101,8 @@ const makeTrackedFakeRuntime = (input: FakeAcpRuntimeAttachment, spec: FakeRunti
   Effect.gen(function* () {
     yield* Scope.addFinalizer(yield* Effect.scope, Effect.sync(spec.onClose));
     let currentConfigOptions = spec.configOptions;
+    const useCustomSetConfigOption =
+      spec.rejectModel !== undefined || spec.onSetConfigOption !== undefined;
     const fake = yield* makeFakeAcpRuntime({
       sessionId: `bootstrap-${spec.index}`,
       initializeResult: resumeInitResult,
@@ -120,18 +122,26 @@ const makeTrackedFakeRuntime = (input: FakeAcpRuntimeAttachment, spec: FakeRunti
             modelConfigId: currentConfigOptions.find((option) => option.id === "model")?.id,
           };
         }),
-      onSetConfigOption: (id, value) => {
-        if (id === "model" && typeof value === "string" && spec.rejectModel?.(value) === true) {
-          return Effect.fail(
-            EffectAcpErrors.AcpRequestError.invalidParams(`Unknown model ID: ${value}`),
-          );
-        }
-        const updated = spec.onSetConfigOption?.(id, value);
-        if (updated !== undefined) {
-          currentConfigOptions = updated;
-        }
-        return Effect.succeed({ configOptions: currentConfigOptions });
-      },
+      ...(useCustomSetConfigOption
+        ? {
+            onSetConfigOption: (id, value) => {
+              if (
+                id === "model" &&
+                typeof value === "string" &&
+                spec.rejectModel?.(value) === true
+              ) {
+                return Effect.fail(
+                  EffectAcpErrors.AcpRequestError.invalidParams(`Unknown model ID: ${value}`),
+                );
+              }
+              const updated = spec.onSetConfigOption?.(id, value);
+              if (updated !== undefined) {
+                currentConfigOptions = updated;
+              }
+              return Effect.succeed({ configOptions: currentConfigOptions });
+            },
+          }
+        : {}),
       onPrompt: () =>
         Effect.sync(() => {
           spec.onPrompt?.(spec.index);
@@ -221,14 +231,27 @@ const openAcpFixture = (input: {
             },
           };
     const terminalQueue = yield* Queue.unbounded<void>();
+    const selectionUpdates: Array<{
+      readonly from: string;
+      readonly to: string;
+    }> = [];
     const collector = yield* session.events.pipe(
-      Stream.runForEach((event) =>
-        event.type === "turn.terminal" ? Queue.offer(terminalQueue, undefined) : Effect.void,
-      ),
+      Stream.runForEach((event) => {
+        if (event.type === "thread_model_selection.updated" && event.modelChange !== undefined) {
+          selectionUpdates.push(event.modelChange);
+          return Effect.void;
+        }
+        return event.type === "turn.terminal" ? Queue.offer(terminalQueue, undefined) : Effect.void;
+      }),
       Effect.forkScoped({ startImmediately: true }),
     );
     const now = yield* DateTime.now;
-    const turnInput = (ordinal: number, messageText: string, model: string) =>
+    const turnInput = (
+      ordinal: number,
+      messageText: string,
+      model: string,
+      options?: ReadonlyArray<{ readonly id: string; readonly value: string }>,
+    ) =>
       makeTurnInput({
         threadId,
         providerThread,
@@ -236,7 +259,11 @@ const openAcpFixture = (input: {
         now,
         ordinal,
         messageText,
-        modelSelection: { instanceId, model },
+        modelSelection: {
+          instanceId,
+          model,
+          ...(options === undefined ? {} : { options }),
+        },
         runtimePolicy,
       });
     return {
@@ -246,6 +273,7 @@ const openAcpFixture = (input: {
       session,
       providerThread,
       terminalQueue,
+      selectionUpdates,
       collector,
       turnInput,
     };
@@ -693,7 +721,7 @@ describe("ACP empty model catalog startup handling", () => {
     () =>
       Effect.gen(function* () {
         let runtimeCount = 0;
-        const selectedModels: Array<string> = [];
+        let controller: FakeAcpRuntimeController | undefined;
 
         const fixture = yield* openAcpFixture({
           label: "acp-id-only-custom-model",
@@ -706,9 +734,8 @@ describe("ACP empty model catalog startup handling", () => {
               configOptions: [
                 selectModelOption("model-a", [{ value: "model-a", name: "Model A" }], null),
               ],
-              onSetConfigOption: (id, value) => {
-                if (id === "model" && typeof value === "string") selectedModels.push(value);
-                return undefined;
+              onCreated: (created) => {
+                controller = created;
               },
               onClose: () => {},
             }),
@@ -722,7 +749,153 @@ describe("ACP empty model catalog startup handling", () => {
         );
         yield* Queue.take(fixture.terminalQueue);
         yield* Fiber.interrupt(fixture.collector);
-        assert.include(selectedModels, "custom-model");
+        assert.deepEqual(controller!.configWrites(), [
+          { configId: "model", value: "custom-model" },
+        ]);
       }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect("does not overwrite an id-only model selection with a saved model config option", () =>
+    Effect.gen(function* () {
+      let runtimeCount = 0;
+      let controller: FakeAcpRuntimeController | undefined;
+
+      const fixture = yield* openAcpFixture({
+        label: "acp-id-only-no-overwrite",
+        kind: "generic",
+        initialModel: "model-b",
+        initialOptions: [{ id: "model", value: "model-a" }],
+        makeRuntime: (input) =>
+          makeTrackedFakeRuntime(input, {
+            index: ++runtimeCount,
+            configOptions: [
+              selectModelOption(
+                "model-a",
+                [
+                  { value: "model-a", name: "Model A" },
+                  { value: "model-b", name: "Model B" },
+                ],
+                null,
+              ),
+            ],
+            onCreated: (created) => {
+              controller = created;
+            },
+            onClose: () => {},
+          }),
+      });
+
+      yield* fixture.session.startTurn(
+        fixture.turnInput(1, "Keep requested model", "model-b", [
+          { id: "model", value: "model-a" },
+        ]),
+      );
+      yield* Queue.take(fixture.terminalQueue);
+      yield* Fiber.interrupt(fixture.collector);
+      assert.deepEqual(controller!.configWrites(), [{ configId: "model", value: "model-b" }]);
+    }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps a healthy Antigravity runtime alive when its model write populates models before a thinking write clears them",
+    () =>
+      Effect.gen(function* () {
+        let runtimeCount = 0;
+        let closedRuntimes = 0;
+        const thinkingOption = (currentValue: string): EffectAcpSchema.SessionConfigOption => ({
+          id: "thought_level",
+          name: "Thinking",
+          category: "thought_level",
+          type: "select",
+          currentValue,
+          options: [
+            { value: "low", name: "Low" },
+            { value: "high", name: "High" },
+          ],
+        });
+
+        const fixture = yield* openAcpFixture({
+          label: "ag-intermediate-models",
+          initialModel: "gemini-4-neon",
+          initialOptions: [{ id: "thought_level", value: "high" }],
+          makeRuntime: (input) =>
+            makeTrackedFakeRuntime(input, {
+              index: ++runtimeCount,
+              configOptions: [selectModelOption("", [], null), thinkingOption("low")],
+              onSetConfigOption: (id, value) => {
+                if (id === "model" && value === "gemini-4-neon") {
+                  return [
+                    selectModelOption(
+                      "gemini-4-neon",
+                      [{ value: "gemini-4-neon", name: "Gemini Neon" }],
+                      null,
+                    ),
+                    thinkingOption("low"),
+                  ];
+                }
+                if (id === "thought_level" && value === "high") {
+                  return [selectModelOption("", [], null), thinkingOption("high")];
+                }
+                return undefined;
+              },
+              rejectModel: (value) => value !== "gemini-4-neon",
+              onClose: () => {
+                closedRuntimes += 1;
+              },
+            }),
+        });
+
+        const refused = yield* fixture.session
+          .startTurn(
+            fixture.turnInput(1, "Invalid model after intermediate catalog", "gemini-removed"),
+          )
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(refused));
+        if (Exit.isFailure(refused)) {
+          assert.equal(
+            makeProviderFailure({ cause: refused.cause }).message,
+            'The agent did not accept the model "gemini-removed". Choose another model for this provider, then retry.',
+          );
+        }
+        yield* Fiber.interrupt(fixture.collector);
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 0);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect("reports agent-declined model switches on an id-only model picker", () =>
+    Effect.gen(function* () {
+      let runtimeCount = 0;
+      const options = [
+        selectModelOption(
+          "model-a",
+          [
+            { value: "model-a", name: "Model A" },
+            { value: "model-b", name: "Model B" },
+          ],
+          null,
+        ),
+      ];
+
+      const fixture = yield* openAcpFixture({
+        label: "acp-id-only-declined-switch",
+        kind: "generic",
+        initialModel: "model-a",
+        makeRuntime: (input) =>
+          makeTrackedFakeRuntime(input, {
+            index: ++runtimeCount,
+            configOptions: options,
+            onSetConfigOption: () => options,
+            onClose: () => {},
+          }),
+      });
+
+      yield* fixture.session.startTurn(
+        fixture.turnInput(1, "Attempt switch that agent declines", "model-b"),
+      );
+      yield* Queue.take(fixture.terminalQueue);
+      yield* Fiber.interrupt(fixture.collector);
+      assert.deepEqual(fixture.selectionUpdates, [{ from: "model-b", to: "model-a" }]);
+    }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
 });
