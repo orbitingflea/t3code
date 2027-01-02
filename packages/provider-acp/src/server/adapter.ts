@@ -195,7 +195,13 @@ import {
   type AcpSteerReceipt,
 } from "./fork/acpSteerReceipt.ts";
 import { withAcpThreadId } from "./fork/acpThreadEnvironment.ts";
-import { isAcpTurnStartRefusalError, refuseTurnStartAfter } from "./fork/acpTurnStartRefusal.ts";
+import {
+  AcpModelCatalogUnavailableError,
+  hasAdvertisedModels,
+  isAcpModelCatalogUnavailableError,
+  isAcpTurnStartRefusalError,
+  refuseTurnStartAfter,
+} from "./fork/acpTurnStartRefusal.ts";
 import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
@@ -435,6 +441,7 @@ const isProviderCompactionUnsupportedError = Schema.is(
  */
 const refusedWithSessionIntact = (cause: unknown) =>
   isAcpModelSelectionError(cause) ||
+  isAcpModelCatalogUnavailableError(cause) ||
   isProviderCompactionUnsupportedError(cause) ||
   isAcpTurnStartRefusalError(cause);
 
@@ -10991,7 +10998,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.customModels?.includes(model) === true
           )
             return;
-          const option = findModelConfigOption(yield* runtime.getConfigOptions);
+          const configOptions = yield* runtime.getConfigOptions;
+          const option = findModelConfigOption(configOptions);
           const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
           // A picker can omit the model the session is already running.
           const current = option?.type === "select" ? option.currentValue : models?.currentModelId;
@@ -11001,6 +11009,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? flattenSelectChoices(option.options).some((choice) => choice.value === model)
               : models?.availableModels.some((choice) => choice.modelId === model);
           if (available === false) {
+            if (
+              flavor.modelOptionArrivesLate !== true &&
+              !hasAdvertisedModels(configOptions, models)
+            ) {
+              return yield* new AcpModelCatalogUnavailableError({
+                model: modelSelection.model,
+                cause: EffectAcpErrors.AcpRequestError.invalidParams(
+                  "The agent started without an available model list.",
+                ),
+              });
+            }
             return yield* new AcpModelSelectionError({
               model: modelSelection.model,
               cause: EffectAcpErrors.AcpRequestError.invalidParams(
@@ -11018,14 +11037,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           yield* Ref.set(activeSelection, null);
           const requestedModel = modelSelection.model;
-          // Invalid params is the agent refusing the value, and the runtime
-          // raises the same code when the session's model option does not offer
-          // it. Other failures, such as sign-in or a lost connection, keep their
-          // own error.
-          const rejectedModel = (error: EffectAcpErrors.AcpError) =>
-            error._tag === "AcpRequestError" && error.code === -32602
-              ? new AcpModelSelectionError({ model: modelSelection.model, cause: error })
-              : error;
+          const rejectModel = Effect.fnUntraced(function* (error: EffectAcpErrors.AcpError) {
+            if (error._tag !== "AcpRequestError" || error.code !== -32602) {
+              return yield* error;
+            }
+            const liveConfigOptions = yield* runtime.getConfigOptions;
+            if (
+              flavor.modelOptionArrivesLate !== true &&
+              !hasAdvertisedModels(liveConfigOptions, startResult.sessionSetupResult.models)
+            ) {
+              return yield* new AcpModelCatalogUnavailableError({
+                model: modelSelection.model,
+                cause: error,
+              });
+            }
+            return yield* new AcpModelSelectionError({
+              model: modelSelection.model,
+              cause: error,
+            });
+          });
           // Returns false when the live catalog does not offer the model yet.
           const applyCatalogModel = Effect.fnUntraced(function* () {
             // Stored catalog choices can expire; explicitly configured custom IDs
@@ -11046,14 +11076,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 .setConfigOption(modelOption.id, requestedModel, {
                   resendCurrentValue: flavor.alwaysSetModel === true,
                 })
-                .pipe(Effect.mapError(rejectedModel));
+                .pipe(Effect.catch(rejectModel));
             } else if (
               modelState != null &&
               (isCustomModel ||
                 modelState.availableModels.some((model) => model.modelId === requestedModel))
             ) {
               if (modelState.currentModelId !== requestedModel) {
-                yield* runtime.setSessionModel(requestedModel).pipe(Effect.mapError(rejectedModel));
+                yield* runtime.setSessionModel(requestedModel).pipe(Effect.catch(rejectModel));
               }
             } else {
               return false;
@@ -11069,7 +11099,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 startResult,
                 modelSelection,
               })
-              .pipe(Effect.mapError(rejectedModel));
+              .pipe(Effect.catch(rejectModel));
             if (applied !== undefined) yield* recordSessionModel(applied);
           } else if (requestedModel.length > 0 && !(yield* applyCatalogModel())) {
             // The catalog can follow another picked option (a provider switch), so retry the
@@ -12900,6 +12930,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }),
         );
 
+        const teardownOnUnavailableModelCatalog = (sessionId?: string) => (cause: unknown) =>
+          isAcpModelCatalogUnavailableError(cause)
+            ? teardownRefusedRuntime.pipe(
+                Effect.andThen(
+                  sessionId === undefined
+                    ? Effect.void
+                    : (foregroundIdleController?.abandonRefusedTurnStart(sessionId) ?? Effect.void),
+                ),
+              )
+            : Effect.void;
+
         const restartRuntimeAfterTeardownIfRequired = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
         ) {
@@ -13529,7 +13570,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 activated,
                 turnInput.modelSelection,
                 turnInput.runtimePolicy,
-              ).pipe(Effect.onError(() => Ref.set(activeSessionId, null)));
+              ).pipe(
+                Effect.onError(() => Ref.set(activeSessionId, null)),
+                Effect.tapError(teardownOnUnavailableModelCatalog(requestedSessionId)),
+              );
               yield* Ref.set(activeSelection, turnInput.modelSelection);
               yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
             } else {
@@ -13552,7 +13596,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   currentSessionSetup,
                   turnInput.modelSelection,
                   turnInput.runtimePolicy,
-                );
+                ).pipe(Effect.tapError(teardownOnUnavailableModelCatalog(requestedSessionId)));
                 yield* Ref.set(activeSelection, turnInput.modelSelection);
                 yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
               }
@@ -13583,7 +13627,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
             }
             yield* recordPickerModel(yield* runtime.getConfigOptions);
-            yield* validateModelSelection(turnInput.modelSelection);
+            yield* validateModelSelection(turnInput.modelSelection).pipe(
+              Effect.tapError(teardownOnUnavailableModelCatalog(requestedSessionId)),
+            );
             const readySessionId = (yield* Ref.get(activeSessionId)) ?? requestedSessionId;
             yield* (
               flavor.onTurnRuntimeReady?.({
@@ -14759,6 +14805,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
                     yield* configureSession(activated, nextSelection, nextRuntimePolicy).pipe(
                       Effect.onError(() => Ref.set(activeSessionId, null)),
+                      Effect.tapError(teardownOnUnavailableModelCatalog()),
                     );
                     yield* Ref.set(activeSelection, nextSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);

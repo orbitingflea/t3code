@@ -403,6 +403,7 @@ const isProviderSessionActivityError = Schema.is(
  * rejected resume point) never received the prompt either.
  */
 const PROMPT_REFUSAL_TAGS = [
+  "AcpModelCatalogUnavailableError",
   "T3BashUnavailableError",
   "ClaudeBackgroundWorkBlocksQueryReplacementError",
   "ClaudeAppendSystemPromptFileError",
@@ -3602,6 +3603,7 @@ export const layer: Layer.Layer<
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
             requireExistingSession ||
             outcomeUnknown(resumed.failure) ||
+            refusedBeforePrompt(resumed.failure) ||
             (resumed.failure._tag === "ProviderAdapterResumeThreadError" &&
               isProviderSessionActivityError(resumed.failure.cause)))
         ) {

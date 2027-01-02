@@ -2,6 +2,10 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import type * as EffectAcpSchema from "effect-acp/compat";
+
+import { findModelConfigOption } from "../runtimeModel.ts";
+import { flattenSelectChoices } from "../sessionConfig.ts";
 
 /** The runtime was not ready for a turn, but the session is intact. */
 export class AcpTurnStartRefusalError extends Schema.TaggedError<AcpTurnStartRefusalError>()(
@@ -17,6 +21,33 @@ export class AcpTurnStartRefusalError extends Schema.TaggedError<AcpTurnStartRef
 }
 
 export const isAcpTurnStartRefusalError = Schema.is(AcpTurnStartRefusalError);
+
+export class AcpModelCatalogUnavailableError extends Schema.TaggedError<AcpModelCatalogUnavailableError>()(
+  "AcpModelCatalogUnavailableError",
+  {
+    model: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `The agent started without an available model list, so it could not select "${this.model}". Check the provider connection and retry.`;
+  }
+}
+
+export const isAcpModelCatalogUnavailableError = Schema.is(AcpModelCatalogUnavailableError);
+
+export function hasAdvertisedModels(
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+  models: EffectAcpSchema.SessionModelState | null | undefined,
+): boolean {
+  const option = findModelConfigOption(configOptions);
+  if (option?.type === "select") {
+    return flattenSelectChoices(option.options).length > 0 || option.currentValue.trim().length > 0;
+  }
+  return (
+    (models?.availableModels.length ?? 0) > 0 || (models?.currentModelId?.trim().length ?? 0) > 0
+  );
+}
 
 export const refuseTurnStartAfter = (
   abandonWakes: Effect.Effect<void>,
