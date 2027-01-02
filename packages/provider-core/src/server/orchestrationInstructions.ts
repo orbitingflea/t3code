@@ -6,6 +6,7 @@ import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
 import { orchestrationSectionsFor } from "./fork/nativeSubagents.ts";
 import { withPlaywrightVerify } from "./fork/playwrightVerify.ts";
+import { withRunnerInstructions } from "./fork/runnerInstructions.ts";
 import { withSecretDelivery } from "./fork/secretDeliveryInstructions.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
@@ -68,7 +69,11 @@ export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   options?: T3CodeOrchestrationOptions,
 ): ReadonlyArray<string> =>
-  withSecretDelivery(withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options)));
+  withSecretDelivery(
+    withRunnerInstructions(
+      withPlaywrightVerify(upstreamOrchestrationSections(nativeSubagents, options)),
+    ),
+  );
 
 const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
 
@@ -118,7 +123,7 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
 );
 
 const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+  "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `runner_*`, `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.

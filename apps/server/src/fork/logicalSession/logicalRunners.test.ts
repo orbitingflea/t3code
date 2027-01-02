@@ -2,13 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import { CommandId, type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { HIDDEN_THREAD_TAG, isHiddenThread } from "@t3tools/contracts/fork/sidebarHidden";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 
 import { ProviderEvents } from "../../../testkit/story/ProviderEvents.ts";
 import { Thread } from "../../../testkit/story/ThreadCommands.ts";
 import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import { makeHiddenOrganizeCommand } from "../sidebarHidden/SidebarHidden.ts";
-import { MAIN, makeChat } from "./logicalRunners.testkit.ts";
+import { validateRunnerModelSelection } from "./LogicalRunnerTools.ts";
+import { CODEX, DISABLED_FOR_PROJECT, MAIN, makeChat } from "./logicalRunners.testkit.ts";
 
 const runEnded =
   (threadId: ThreadId, status: "interrupted" | "rolled_back" | "completed") =>
@@ -512,5 +515,176 @@ describe.concurrent("runners of one chat", () => {
       yield* runners.remove({ callerThreadId: MAIN, name: "docs" });
       expect(yield* names).toEqual(["main"]);
     }).pipe(Effect.scoped),
+  );
+
+  it.live("lets a runner start with a chosen model and switch models mid-flight", () =>
+    Effect.gen(function* () {
+      const { runners, threads, create, given, ends } = yield* makeChat;
+      const docs = yield* create("docs", {
+        modelSelection: { instanceId: CODEX, model: "model-alpha" },
+      });
+      yield* given(docs);
+
+      const whileRunning = yield* runners.update({
+        callerThreadId: MAIN,
+        name: "docs",
+        modelSelection: { instanceId: CODEX, model: "model-next" },
+      });
+      expect(whileRunning.message).toContain("takes effect on the next turn");
+
+      const crossProviderRunning = yield* runners
+        .update({
+          callerThreadId: MAIN,
+          name: "docs",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex-other"), model: "model-x" },
+        })
+        .pipe(Effect.flip);
+      expect(crossProviderRunning.refused).toBe(true);
+      expect(crossProviderRunning.message).toContain("while it is running");
+      yield* ends(docs, "[SILENT]");
+
+      const updated = yield* runners.update({
+        callerThreadId: MAIN,
+        name: "docs",
+        modelSelection: { instanceId: CODEX, model: "model-beta" },
+      });
+      expect(updated.message).toContain("model-beta");
+      expect(updated.message).not.toContain("next turn");
+      expect((yield* threads.getThreadShell(docs))?.modelSelection.model).toBe("model-beta");
+
+      const board = yield* runners.board({ callerThreadId: MAIN });
+      expect(board.runners.find(({ name }) => name === "docs")?.model).toBe("model-beta");
+
+      const selfUpdated = yield* runners.update({
+        callerThreadId: docs,
+        modelSelection: { instanceId: CODEX, model: "model-gamma" },
+      });
+      expect(selfUpdated.name).toBe("docs");
+      expect((yield* threads.getThreadShell(docs))?.modelSelection.model).toBe("model-gamma");
+
+      const refusedManager = yield* runners
+        .update({
+          callerThreadId: docs,
+          name: "main",
+          modelSelection: { instanceId: CODEX, model: "model-alpha" },
+        })
+        .pipe(Effect.flip);
+      expect(refusedManager.refused).toBe(true);
+
+      const refusedLimit = yield* runners
+        .update({
+          callerThreadId: MAIN,
+          name: "docs",
+          modelSelection: { instanceId: CODEX, model: "model-alpha" },
+        })
+        .pipe(
+          Effect.provideService(DispatchModeLimit, {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          }),
+          Effect.flip,
+        );
+      expect(refusedLimit.message).toContain("Could not change the model");
+
+      const refusedProjectDisabled = yield* runners
+        .update({
+          callerThreadId: MAIN,
+          name: "docs",
+          modelSelection: { instanceId: DISABLED_FOR_PROJECT, model: "claude-x" },
+        })
+        .pipe(Effect.flip);
+      expect(refusedProjectDisabled.refused).toBe(true);
+      expect(refusedProjectDisabled.message).toContain("disabled for this project");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rejects unknown models, invalid options, and keeps held mode options", () =>
+    Effect.gen(function* () {
+      const provider: ServerProvider = {
+        instanceId: CODEX,
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2027-01-01T00:00:00.000Z",
+        slashCommands: [],
+        skills: [],
+        models: [
+          {
+            slug: "model-a",
+            name: "Model A",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "effort",
+                  label: "Effort",
+                  type: "select",
+                  options: [{ id: "high", label: "High" }],
+                },
+                {
+                  id: "permissionMode",
+                  label: "Mode",
+                  type: "select",
+                  role: "mode",
+                  options: [{ id: "bypass", label: "Bypass" }],
+                },
+              ],
+            },
+          },
+          {
+            slug: "model-b",
+            name: "Model B",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "permissionMode",
+                  label: "Mode",
+                  type: "select",
+                  role: "mode",
+                  options: [{ id: "bypass", label: "Bypass" }],
+                },
+              ],
+            },
+          },
+        ],
+      };
+
+      const unknownModel = yield* validateRunnerModelSelection(
+        [provider],
+        { instanceId: CODEX, model: "missing-model" },
+        "full-access",
+        undefined,
+      ).pipe(Effect.flip);
+      expect(unknownModel.code).toBe("model_unavailable");
+
+      const unknownOption = yield* validateRunnerModelSelection(
+        [provider],
+        { instanceId: CODEX, model: "model-a", options: [{ id: "bogus", value: "x" }] },
+        "full-access",
+        undefined,
+      ).pipe(Effect.flip);
+      expect(unknownOption.code).toBe("invalid_request");
+
+      const preservedHeld = yield* validateRunnerModelSelection(
+        [provider],
+        {
+          instanceId: CODEX,
+          model: "model-b",
+          options: [{ id: "permissionMode", value: "bypass" }],
+        },
+        "approval-required",
+        {
+          instanceId: CODEX,
+          model: "model-a",
+          options: [{ id: "permissionMode", value: "bypass" }],
+        },
+      );
+      expect(preservedHeld.model).toBe("model-b");
+    }),
   );
 });

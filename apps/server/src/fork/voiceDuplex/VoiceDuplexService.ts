@@ -929,7 +929,12 @@ const make = Effect.gen(function* () {
     speak,
   });
 
-  const runners = yield* makeLogicalRunners({ store, threads, random });
+  const runners = yield* makeLogicalRunners({
+    store,
+    threads,
+    settings: serverSettings,
+    random,
+  });
 
   yield* startLogicalSessionLifecycle({
     store,

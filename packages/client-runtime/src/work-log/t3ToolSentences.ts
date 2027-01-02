@@ -2381,6 +2381,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Update\nUpdating\nUpdated\nan agent in the chat",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating an agent in the chat",
+            completed: "Updated an agent in the chat",
+            failed: "Failed to update an agent in the chat",
+            declined: "Declined to update an agent in the chat",
+            stopped: "Stopped updating an agent in the chat",
+            other: "Updating an agent in the chat",
+          },
+        )}`,
+    },
+  ],
+  [
     "Remove\nRemoving\nRemoved\nan agent from the chat",
     {
       detail: ({ status }: { status: string }) =>

@@ -509,6 +509,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   voice_release_draft: tool(["Deliver", "Delivering", "Delivered", "a voice draft"], "voice-speak"),
   voice_share_notes: tool(["Share", "Sharing", "Shared", "voice notes"], "voice-speak"),
   runner_create: tool(["Add", "Adding", "Added", "an agent to the chat"], "runner"),
+  runner_update: tool(["Update", "Updating", "Updated", "an agent in the chat"], "runner"),
   runner_remove: tool(["Remove", "Removing", "Removed", "an agent from the chat"], "runner"),
   runner_post: tool(["Post", "Posting", "Posted", "to the other agents"], "runner"),
   runner_board: tool(["Read", "Reading", "Read", "the agents' board"], "runner"),

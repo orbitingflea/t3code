@@ -2586,6 +2586,7 @@
   "adc1435d48c7bf60": "HTML-Seite rendern",
   "badd5d18a9ce67c5": "Nachricht senden",
   "79fc40a891a040f0": "Agent zum Chat hinzufügen",
+  "58c1171d4159212d": "Agent im Chat aktualisieren",
   "a2c46167cb01b10f": "Agent aus dem Chat entfernen",
   "8216609f0f47ad35": "Nachricht an die anderen Agenten senden",
   "ae6972c7bee22a13": "Board der Agenten lesen",
@@ -13787,6 +13788,20 @@
       "status",
       "select",
       { "completed": "Agent zum Chat hinzugefügt", "declined": "Hinzufügen eines Agenten zum Chat abgelehnt", "failed": "Agent konnte nicht zum Chat hinzugefügt werden", "inProgress": "Agent wird zum Chat hinzugefügt", "other": "Agent wird zum Chat hinzugefügt", "stopped": "Hinzufügen eines Agenten zum Chat gestoppt" }
+    ]
+  ],
+  "208ea4faca4673ab": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Agent im Chat aktualisiert",
+        "declined": "Aktualisierung eines Agenten im Chat abgelehnt",
+        "failed": "Agent im Chat konnte nicht aktualisiert werden",
+        "inProgress": "Agent im Chat wird aktualisiert",
+        "other": "Agent im Chat wird aktualisiert",
+        "stopped": "Aktualisierung eines Agenten im Chat gestoppt"
+      }
     ]
   ],
   "eca9fd04a5ab11f3": [

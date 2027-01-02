@@ -5834,6 +5834,7 @@
   "adc1435d48c7bf60": "Wyrenderuj stronę HTML",
   "badd5d18a9ce67c5": "Wyślij wiadomość",
   "79fc40a891a040f0": "Dodaj agenta do czatu",
+  "58c1171d4159212d": "Zaktualizuj agenta na czacie",
   "a2c46167cb01b10f": "Usuń agenta z czatu",
   "8216609f0f47ad35": "Opublikuj wpis dla pozostałych agentów",
   "ae6972c7bee22a13": "Odczytaj tablicę agentów",
@@ -9474,6 +9475,13 @@
     ]
   ],
   "a25ab735bbe8aa9f": [["status", "select", { "completed": "Dodano agenta do czatu", "declined": "Odrzucono dodanie agenta do czatu", "failed": "Nie udało się dodać agenta do czatu", "inProgress": "Dodawanie agenta do czatu", "other": "Dodawanie agenta do czatu", "stopped": "Zatrzymano dodawanie agenta do czatu" }]],
+  "208ea4faca4673ab": [
+    [
+      "status",
+      "select",
+      { "completed": "Zaktualizowano agenta na czacie", "declined": "Odrzucono aktualizację agenta na czacie", "failed": "Nie udało się zaktualizować agenta na czacie", "inProgress": "Aktualizowanie agenta na czacie", "other": "Aktualizowanie agenta na czacie", "stopped": "Zatrzymano aktualizowanie agenta na czacie" }
+    ]
+  ],
   "eca9fd04a5ab11f3": [["status", "select", { "completed": "Usunięto agenta z czatu", "declined": "Odrzucono usunięcie agenta z czatu", "failed": "Nie udało się usunąć agenta z czatu", "inProgress": "Usuwanie agenta z czatu", "other": "Usuwanie agenta z czatu", "stopped": "Zatrzymano usuwanie agenta z czatu" }]],
   "616f4a969d098e5e": [
     [

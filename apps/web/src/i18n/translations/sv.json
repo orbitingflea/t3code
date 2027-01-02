@@ -2250,6 +2250,7 @@
   "adc1435d48c7bf60": "Rendera en HTML-sida",
   "badd5d18a9ce67c5": "Skicka ett meddelande",
   "79fc40a891a040f0": "Lägg till en agent i chatten",
+  "58c1171d4159212d": "Uppdatera en agent i chatten",
   "a2c46167cb01b10f": "Ta bort en agent från chatten",
   "8216609f0f47ad35": "Skriv till de andra agenterna",
   "ae6972c7bee22a13": "Läs agenternas anslagstavla",
@@ -13173,6 +13174,13 @@
       "status",
       "select",
       { "completed": "Lade till en agent i chatten", "declined": "Nekade att lägga till en agent i chatten", "failed": "Det gick inte att lägga till en agent i chatten", "inProgress": "Lägger till en agent i chatten", "other": "Lägger till en agent i chatten", "stopped": "Slutade lägga till en agent i chatten" }
+    ]
+  ],
+  "208ea4faca4673ab": [
+    [
+      "status",
+      "select",
+      { "completed": "Uppdaterade en agent i chatten", "declined": "Nekade att uppdatera en agent i chatten", "failed": "Det gick inte att uppdatera en agent i chatten", "inProgress": "Uppdaterar en agent i chatten", "other": "Uppdaterar en agent i chatten", "stopped": "Slutade uppdatera en agent i chatten" }
     ]
   ],
   "eca9fd04a5ab11f3": [

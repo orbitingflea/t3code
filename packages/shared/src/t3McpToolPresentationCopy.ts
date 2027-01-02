@@ -124,6 +124,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Render an HTML page", msg("Render an HTML page")],
   ["Send a message", msg("Send a message")],
   ["Add an agent to the chat", msg("Add an agent to the chat")],
+  ["Update an agent in the chat", msg("Update an agent in the chat")],
   ["Remove an agent from the chat", msg("Remove an agent from the chat")],
   ["Post to the other agents", msg("Post to the other agents")],
   ["Read the agents' board", msg("Read the agents' board")],
