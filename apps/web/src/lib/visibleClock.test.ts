@@ -208,13 +208,13 @@ describe("startScreenUse", () => {
         citations: {},
         workingKey: null,
       });
-      rpcModule.registerScreenUse({ viewedEnvironmentId: () => undefined });
     };
     return {
       view,
       setHidden,
       screenUseModule,
       popoutStoreModule,
+      rpcModule,
       saved,
       finishThread,
       dispose,
@@ -222,8 +222,15 @@ describe("startScreenUse", () => {
   }
 
   it("wakes waiting requests when a minimized working pop-out is restored while the main window is hidden", async () => {
-    const { setHidden, screenUseModule, popoutStoreModule, saved, finishThread, dispose } =
-      await bootScreenUse();
+    const {
+      setHidden,
+      screenUseModule,
+      popoutStoreModule,
+      rpcModule,
+      saved,
+      finishThread,
+      dispose,
+    } = await bootScreenUse();
     const mainEnv = EnvironmentId.make("env-main");
     const popoutEnv = EnvironmentId.make("env-popout");
     const popoutWindow = fakeWindow("visible");
@@ -248,6 +255,12 @@ describe("startScreenUse", () => {
 
       popoutWindow.setVisibility("visible");
       expect(saved).toEqual(["waiting-popout"]);
+
+      popoutWindow.setVisibility("hidden");
+      expect(rpcModule.isEnvironmentInUse(popoutEnv)).toBe(false);
+
+      stop();
+      expect(rpcModule.isEnvironmentInUse(popoutEnv)).toBe(true);
     } finally {
       stop();
       dispose();

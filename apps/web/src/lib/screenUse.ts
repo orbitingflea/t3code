@@ -50,7 +50,10 @@ export function startScreenUse(options: {
   });
   const stopMainWindow = subscribeWindowInView(notifyScreenUse, window);
   const stopInteraction = watchInteraction(screenUseChanged);
+  let stopped = false;
   return () => {
+    if (stopped) return;
+    stopped = true;
     stopMainViewed();
     stopPopouts();
     stopWatchingPopoutWindow?.();
@@ -58,5 +61,7 @@ export function startScreenUse(options: {
     watchedPopoutWindow = null;
     stopMainWindow();
     stopInteraction();
+    registerScreenUse({ viewedEnvironmentId: () => undefined });
+    screenUseChanged();
   };
 }
