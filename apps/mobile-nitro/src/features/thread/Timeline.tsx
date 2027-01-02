@@ -560,11 +560,12 @@ function UserMessageBubbleContent(props: {
   }>;
   /** Inherited history (a side chat's parent) resolves its links in the thread it was sent in. */
   readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
-  readonly textRef?: (view: NativeView | null) => (() => void) | void;
+  readonly screenTextKey?: string;
 }) {
   const { workspaceRoot, threadRef } = useActions();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const theme = useTheme();
+  const textRef = useShownMessageTextRef(props.threadRef, props.screenTextKey, props.shown);
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
   return (
     <>
@@ -637,7 +638,7 @@ function UserMessageBubbleContent(props: {
         ),
       )}
       {props.markdown !== null || props.text.length > 0 ? (
-        <View ref={props.textRef}>
+        <View ref={textRef}>
           {props.markdown !== null ? (
             <MessageMarkdown
               threadRef={props.threadRef}
@@ -897,15 +898,25 @@ function resolveUserMessageText(
   return { presentation, body, citations, withoutRefs, shown };
 }
 
-function useShownMessageTextRef(threadRef: ScopedThreadRef, key: string) {
+function useShownMessageTextRef(
+  threadRef: ScopedThreadRef,
+  key: string | undefined,
+  markdown?: string,
+) {
   const threadKey = scopedThreadKey(threadRef);
-  return useCallback(
+  const ref = useCallback(
     (view: NativeView | null) => {
-      if (view === null) return;
-      return registerShownMessageText(view, threadKey, key);
+      if (view === null || key === undefined) return;
+      return registerShownMessageText(
+        view,
+        threadKey,
+        key,
+        markdown === undefined ? undefined : () => markdown,
+      );
     },
-    [threadKey, key],
+    [threadKey, key, markdown],
   );
+  return key === undefined ? undefined : ref;
 }
 
 const UserMessage = memo(function UserMessage(props: {
@@ -917,7 +928,6 @@ const UserMessage = memo(function UserMessage(props: {
   const m = useMessages();
   const { threadRef } = useActions();
   const { message } = props.entry;
-  const textRef = useShownMessageTextRef(threadRef, props.entry.id);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
@@ -1063,35 +1073,36 @@ const UserMessage = memo(function UserMessage(props: {
               shown={shown}
               quotes={body.quotes}
               reply={message.projectedItem}
-              {...(voiceTranscripts ? voiceTextContent("", undefined) : { textRef })}
+              {...(voiceTranscripts
+                ? voiceTextContent("", undefined)
+                : { screenTextKey: props.entry.id })}
             />
             {voiceTranscripts ? (
-              <View ref={textRef}>
-                <ChatVoiceMessageBody
-                  threadRef={{
-                    environmentId: threadRef.environmentId,
-                    threadId: message.projectedItem?.sourceThreadId ?? threadRef.threadId,
-                  }}
-                  messageId={message.id}
-                  text={presentation.text}
-                  context={message.context}
-                  attachments={attachments}
-                  voiceTranscripts={voiceTranscripts}
-                  tone={voiceOnly ? "plain" : "bubble"}
-                  onOpen={(attachment) => openAttachment(navigation, threadRef, attachment)}
-                  renderText={(segment) => (
-                    <UserMessageBubbleContent
-                      threadRef={threadRef}
-                      bubbleAttachments={[]}
-                      inlineAttachmentIds={inlineAttachmentIds}
-                      bubbleViews={bubbleViews}
-                      mediaWidth={mediaWidth}
-                      reply={message.projectedItem}
-                      {...voiceTextContent(segment, message.context?.records)}
-                    />
-                  )}
-                />
-              </View>
+              <ChatVoiceMessageBody
+                threadRef={{
+                  environmentId: threadRef.environmentId,
+                  threadId: message.projectedItem?.sourceThreadId ?? threadRef.threadId,
+                }}
+                messageId={message.id}
+                text={presentation.text}
+                context={message.context}
+                attachments={attachments}
+                voiceTranscripts={voiceTranscripts}
+                tone={voiceOnly ? "plain" : "bubble"}
+                onOpen={(attachment) => openAttachment(navigation, threadRef, attachment)}
+                renderText={(segment) => (
+                  <UserMessageBubbleContent
+                    threadRef={threadRef}
+                    bubbleAttachments={[]}
+                    inlineAttachmentIds={inlineAttachmentIds}
+                    bubbleViews={bubbleViews}
+                    mediaWidth={mediaWidth}
+                    reply={message.projectedItem}
+                    screenTextKey={props.entry.id}
+                    {...voiceTextContent(segment, message.context?.records)}
+                  />
+                )}
+              />
             ) : null}
           </View>
         ) : null}
