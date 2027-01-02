@@ -1,9 +1,14 @@
 import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { LogicalSpeakingPolicy } from "@t3tools/contracts/fork/logicalSession";
 import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
 import { LIVE_VOICE_CONTEXT_KIND } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { OrchestrationV2ConversationMessageJson } from "@t3tools/contracts/orchestrationV2";
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { SPOKEN_CALL_SILENT_REPLY } from "@t3tools/shared/fork/liveVoicePrompt";
+import {
+  extractLiveVoiceContext,
+  speakingPolicyOfLiveVoice,
+  SPOKEN_CALL_SILENT_REPLY,
+} from "@t3tools/shared/fork/liveVoicePrompt";
 import { rewriteVoiceMessageForNonAudioModel } from "@t3tools/shared/fork/voiceTranscription";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { spokenMessageFromToolItem } from "@t3tools/shared/toolOutput";
@@ -24,6 +29,11 @@ interface ActivityRow {
   readonly payload_json: string;
 }
 
+interface MessageActivityRow extends ActivityRow {
+  readonly run_id: string | null;
+  readonly run_user_message_id: string | null;
+}
+
 const excerpt = (text: string) =>
   text.length <= MAX_ACTIVITY_MESSAGE_CHARS
     ? text
@@ -33,11 +43,107 @@ const ActivityMessage = OrchestrationV2ConversationMessageJson.mapFields(
   Struct.pick(["id", "role", "text", "attachments", "context", "voiceTranscripts"]),
 );
 const decodeActivityMessage = Schema.decodeUnknownEffect(Schema.fromJsonString(ActivityMessage));
+const SeedUserMessage = OrchestrationV2ConversationMessageJson.mapFields(
+  Struct.pick(["id", "context"]),
+);
+const decodeSeedUserMessage = Schema.decodeUnknownEffect(Schema.fromJsonString(SeedUserMessage));
+const PolicyTurnItem = Schema.Struct({
+  type: Schema.Literals(["user_message", "assistant_message"]),
+  runId: Schema.NullOr(Schema.String),
+  messageId: Schema.String,
+  status: Schema.String,
+  steerDropped: Schema.optional(Schema.Boolean),
+  context: OrchestrationV2ConversationMessageJson.fields.context,
+  attachments: Schema.optional(Schema.Array(Schema.Unknown)),
+});
+const decodePolicyTurnItem = Schema.decodeUnknownEffect(Schema.fromJsonString(PolicyTurnItem));
 const SpeechItem = Schema.Struct({
   toolName: Schema.String,
   output: Schema.optionalKey(Schema.Unknown),
 });
 const decodeSpeechItem = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechItem));
+
+const withheldToolOnlyMessageIds = Effect.fn("LogicalSessionActivity.withheldToolOnlyMessageIds")(
+  function* (
+    sql: SqlClient.SqlClient,
+    threadId: ThreadId,
+    decodedMessages: ReadonlyArray<{
+      readonly runId: string | null;
+      readonly runUserMessageId: string | null;
+      readonly message: typeof ActivityMessage.Type;
+    }>,
+  ) {
+    const assistantRows = decodedMessages.filter(
+      ({ runId, message }) =>
+        runId !== null && message.role === "assistant" && !message.attachments?.length,
+    );
+    const withheld = new Set<string>();
+    if (assistantRows.length === 0) return withheld;
+
+    const runIds = [...new Set(assistantRows.map(({ runId }) => runId!))];
+    const seedUserMessageIdByRun = new Map<string, string>();
+    for (const { runId, runUserMessageId } of assistantRows) {
+      if (runId !== null && runUserMessageId !== null) {
+        seedUserMessageIdByRun.set(runId, runUserMessageId);
+      }
+    }
+
+    const policyByRun = new Map<string, LogicalSpeakingPolicy>();
+    const seedMessageIds = [...new Set(seedUserMessageIdByRun.values())];
+    if (seedMessageIds.length > 0) {
+      const seedRows = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json
+        FROM orchestration_v2_projection_messages
+        WHERE thread_id = ${threadId}
+          AND message_id IN ${sql.in(seedMessageIds)}
+      `.pipe(NodeSqliteClient.readOnly);
+      const seedPolicyByMessageId = new Map<string, LogicalSpeakingPolicy>();
+      for (const { payload_json } of seedRows) {
+        const seed = yield* decodeSeedUserMessage(payload_json);
+        seedPolicyByMessageId.set(
+          seed.id,
+          speakingPolicyOfLiveVoice(extractLiveVoiceContext(seed.context)),
+        );
+      }
+      for (const [runId, userMessageId] of seedUserMessageIdByRun) {
+        const policy = seedPolicyByMessageId.get(userMessageId);
+        if (policy !== undefined) policyByRun.set(runId, policy);
+      }
+    }
+
+    const turnItemRows = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json
+      FROM orchestration_v2_projection_turn_items
+      WHERE thread_id = ${threadId}
+        AND run_id IN ${sql.in(runIds)}
+        AND type IN ('user_message', 'assistant_message')
+      ORDER BY ordinal ASC
+    `.pipe(NodeSqliteClient.readOnly);
+    const seenAssistantItems = new Set<string>();
+    for (const { payload_json } of turnItemRows) {
+      const item = yield* decodePolicyTurnItem(payload_json);
+      if (item.runId === null) continue;
+      if (item.type === "user_message") {
+        if (item.steerDropped === true || item.status === "pending") continue;
+        policyByRun.set(
+          item.runId,
+          speakingPolicyOfLiveVoice(extractLiveVoiceContext(item.context)),
+        );
+      } else {
+        seenAssistantItems.add(item.messageId);
+        if (!item.attachments?.length && policyByRun.get(item.runId) === "tool_only") {
+          withheld.add(item.messageId);
+        }
+      }
+    }
+    for (const { runId, message } of assistantRows) {
+      if (!seenAssistantItems.has(message.id) && policyByRun.get(runId!) === "tool_only") {
+        withheld.add(message.id);
+      }
+    }
+    return withheld;
+  },
+);
 
 /** A message in words: a recording is its transcript. */
 const messageLine = ({ id, role, voiceTranscripts, ...message }: typeof ActivityMessage.Type) => {
@@ -88,9 +194,11 @@ export const makeLogicalSessionActivity = (sql: SqlClient.SqlClient) =>
             WHERE heard.message_id = ${input.heardMessageIdPrefix} || message.message_id
           )`;
     // A transcript comes seconds after its message and leaves the message's updated_at alone.
-    const messages = yield* sql<ActivityRow>`
+    const messages = yield* sql<MessageActivityRow>`
       SELECT
         message.payload_json,
+        message.run_id,
+        json_extract(run.payload_json, '$.userMessageId') AS run_user_message_id,
         CASE
           WHEN message.role = 'user' AND json_extract(run.payload_json, '$.startedAt') > message.updated_at
             THEN json_extract(run.payload_json, '$.startedAt')
@@ -181,11 +289,21 @@ export const makeLogicalSessionActivity = (sql: SqlClient.SqlClient) =>
     const spoken = yield* Effect.forEach(speeches, ({ at, payload_json }) =>
       Effect.map(decodeSpeechItem(payload_json), (item) => ({ at, line: speechLine(item) })),
     );
-    const written = yield* Effect.forEach(messages, ({ at, payload_json }) =>
-      Effect.map(decodeActivityMessage(payload_json), (message) => ({
-        at,
-        line: messageLine(message),
-      })),
+    const decodedMessages = yield* Effect.forEach(
+      messages,
+      ({ at, payload_json, run_id, run_user_message_id }) =>
+        Effect.map(decodeActivityMessage(payload_json), (message) => ({
+          at,
+          runId: run_id,
+          runUserMessageId: run_user_message_id,
+          message,
+        })),
+    );
+    const withheldIds = yield* withheldToolOnlyMessageIds(sql, input.threadId, decodedMessages);
+    const written = decodedMessages.flatMap(({ at, message }) =>
+      message.role === "assistant" && withheldIds.has(message.id)
+        ? []
+        : [{ at, line: messageLine(message) }],
     );
     const newestFirst = [...spoken, ...written]
       .flatMap(({ at, line }) => (line === undefined ? [] : [{ at, line }]))
