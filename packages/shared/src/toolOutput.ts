@@ -9,6 +9,7 @@ import {
   type SpokenCallMessageResult,
 } from "@t3tools/contracts/fork/spokenCall";
 import { VOICE_RELEASE_DRAFT_TOOL_NAME } from "@t3tools/contracts/fork/voiceDuplex";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as Predicate from "effect/Predicate";
 
 import { splitSpokenCallSentences } from "./fork/spokenCallSentences.ts";
@@ -455,41 +456,39 @@ export function spokenReplyTextFromToolItem(item: {
   return text.trim() === "" ? undefined : text;
 }
 
+type NonReplyTurnItemType = Exclude<
+  OrchestrationV2TurnItem["type"],
+  "assistant_message" | "dynamic_tool"
+>;
+
+export type ReplyTextTurnItem =
+  | {
+      readonly type: "assistant_message";
+      readonly text: string;
+      readonly streaming?: boolean | undefined;
+    }
+  | {
+      readonly type: "dynamic_tool";
+      readonly toolName: string | null | undefined;
+      readonly status?: string | undefined;
+      readonly input?: unknown;
+      readonly output?: unknown;
+    }
+  | { readonly type: NonReplyTurnItemType };
+
 /**
  * Assistant reply text carried by a turn item: a finished `assistant_message`, a completed
  * `send_to_user` / `message_user` call, or what the user heard of a finished spoken reply.
  */
-export function assistantReplyTextFromTurnItem(
-  item:
-    | {
-        readonly type: "assistant_message";
-        readonly text: string;
-        readonly streaming?: boolean | undefined;
-      }
-    | {
-        readonly type: "dynamic_tool";
-        readonly toolName: string | null | undefined;
-        readonly status?: string | undefined;
-        readonly input?: unknown;
-        readonly output?: unknown;
-      }
-    | { readonly type: string },
-): string | undefined {
+export function assistantReplyTextFromTurnItem(item: ReplyTextTurnItem): string | undefined {
   if (item.type === "assistant_message") {
-    const message = item as { readonly text: string; readonly streaming?: boolean | undefined };
-    return message.streaming === true ? undefined : message.text;
+    return item.streaming === true ? undefined : item.text;
   }
   if (item.type !== "dynamic_tool") return undefined;
-  const tool = item as {
-    readonly toolName: string | null | undefined;
-    readonly status?: string | undefined;
-    readonly input?: unknown;
-    readonly output?: unknown;
-  };
   return (
-    (tool.status === undefined || tool.status === "completed"
-      ? sentMessageFromToolItem(tool)
-      : undefined) ?? spokenReplyTextFromToolItem(tool)
+    (item.status === undefined || item.status === "completed"
+      ? sentMessageFromToolItem(item)
+      : undefined) ?? spokenReplyTextFromToolItem(item)
   );
 }
 

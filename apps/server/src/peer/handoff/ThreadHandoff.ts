@@ -53,7 +53,7 @@ import * as Tool from "effect/ai/Tool";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
-import { assistantReplyTextFromTurnItem } from "@t3tools/shared/toolOutput";
+import { sentMessageFromToolItem, spokenReplyTextFromToolItem } from "@t3tools/shared/toolOutput";
 import { trimToCodeUnits } from "@t3tools/shared/String";
 
 import {
@@ -657,9 +657,26 @@ const make = Effect.gen(function* () {
       });
       for (const { item } of page.items.toReversed()) {
         const startedAt = item.startedAt ?? item.updatedAt;
+        if (item.type === "dynamic_tool" && item.status === "completed") {
+          const text = sentMessageFromToolItem(item);
+          if (text !== undefined) {
+            newestFirst.push({
+              role: "assistant",
+              text,
+              createdAt: DateTime.formatIso(startedAt),
+            });
+            continue;
+          }
+        }
+        // The user never saw a captain's own text, spoken output, or what woke it.
+        if (
+          DateTime.toEpochMillis(startedAt) >= promotedAtMs &&
+          !(item.type === "user_message" && item.createdBy === "user")
+        )
+          continue;
         if (item.type === "dynamic_tool") {
-          const text = assistantReplyTextFromTurnItem(item);
-          if (text !== undefined && text.trim() !== "")
+          const text = spokenReplyTextFromToolItem(item);
+          if (text !== undefined)
             newestFirst.push({
               role: "assistant",
               text: text.slice(0, 200_000),
@@ -667,12 +684,6 @@ const make = Effect.gen(function* () {
             });
           continue;
         }
-        // The user never saw a captain's own text, nor what woke it.
-        if (
-          DateTime.toEpochMillis(startedAt) >= promotedAtMs &&
-          !(item.type === "user_message" && item.createdBy === "user")
-        )
-          continue;
         if (
           (item.type !== "user_message" && item.type !== "assistant_message") ||
           (item.type === "assistant_message" && item.streaming) ||

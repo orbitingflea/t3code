@@ -1015,13 +1015,36 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
           },
           {
             type: "turn-item.updated",
+            id: EventId.make("event:captain-spoken-hidden"),
+            threadId,
+            occurredAt: hidden.updatedAt,
+            payload: {
+              ...hidden,
+              id: TurnItemId.make("turn-item:captain-spoken-hidden"),
+              ordinal: hidden.ordinal + 1,
+              type: "dynamic_tool",
+              toolName: "mcp__t3-code__voice_speak",
+              input: { text: "HIDDEN_CAPTAIN_SPOKEN" },
+              output: {
+                spokenMessage: {
+                  status: "completed",
+                  text: "HIDDEN_CAPTAIN_SPOKEN",
+                  heardCount: 1,
+                  totalSentences: 1,
+                  cutoffCharIndex: "HIDDEN_CAPTAIN_SPOKEN".length,
+                },
+              },
+            },
+          },
+          {
+            type: "turn-item.updated",
             id: EventId.make("event:sent"),
             threadId,
             occurredAt: hidden.updatedAt,
             payload: {
               ...hidden,
               id: TurnItemId.make("turn-item:sent"),
-              ordinal: hidden.ordinal + 1,
+              ordinal: hidden.ordinal + 2,
               type: "dynamic_tool",
               toolName: "mcp__t3-code__message_user",
               input: { message: "SENT_BY_CAPTAIN" },

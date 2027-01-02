@@ -137,6 +137,7 @@ import {
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
   spokenMessageFromToolItem,
+  spokenReplyTextFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
@@ -577,12 +578,20 @@ function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
     }
     case "dynamic_tool": {
       const { output: _output, ...tool } = item;
-      // A sent message is the agent's own words, all that a captain's user sees of it.
+      // A sent or spoken message is the agent's own words in the conversation.
       const sentMessage = sentMessageFromToolItem(item);
+      const spokenMessage =
+        sentMessage === undefined && spokenReplyTextFromToolItem(item) !== undefined
+          ? spokenMessageFromToolItem(item)
+          : undefined;
       return {
         ...tool,
         input: null,
-        ...(sentMessage === undefined ? {} : { output: { sentMessage } }),
+        ...(sentMessage !== undefined
+          ? { output: { sentMessage } }
+          : spokenMessage !== undefined
+            ? { output: { spokenMessage } }
+            : {}),
       };
     }
     case "web_search":

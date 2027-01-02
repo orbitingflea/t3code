@@ -1,19 +1,33 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
-import { MessageId, PlanId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EventId,
+  MessageId,
+  PlanId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import type { VoiceMessageTranscriptApplyOutcome } from "@t3tools/contracts/fork/voiceTranscription";
 import { type TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   encodeServerModelDictationRequest,
   NO_VOICE_DETECTED_TRANSCRIPT,
 } from "@t3tools/shared/fork/voiceTranscription";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { readChatVoiceContext } from "./voiceContext.ts";
 import { transcribeServerModelDictation } from "./serverModelDictation.ts";
 import type { VoiceTranscriber } from "./voiceTranscriptionRunner.ts";
 
@@ -347,4 +361,132 @@ it.effect("includes heard spoken replies in chat transcription context", () =>
     assert.notInclude(prompts[0], "Unheard interrupted sentence");
     assert.notInclude(prompts[0], "Still speaking live");
   }),
+);
+
+it.effect("reads heard spoken replies through ProjectionStore session_messages", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = DateTime.makeUnsafe("2026-08-04T12:00:00.000Z");
+    const realThreadId = ThreadId.make("thread:voice-context-spoken");
+    const runId = RunId.make("run:voice-context-spoken");
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const thread = {
+      createdBy: "user",
+      creationSource: "web",
+      id: realThreadId,
+      projectId,
+      title: "Spoken context",
+      providerInstanceId,
+      modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: realThreadId },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    } as const;
+    yield* store.apply({
+      id: EventId.make("ev:vc-thread"),
+      type: "thread.created",
+      threadId: realThreadId,
+      occurredAt: now,
+      payload: thread,
+    });
+    yield* store.apply({
+      id: EventId.make("ev:vc-run"),
+      type: "run.created",
+      threadId: realThreadId,
+      occurredAt: now,
+      payload: {
+        id: runId,
+        threadId: realThreadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+        providerThreadId: null,
+        userMessageId: MessageId.make("msg:vc-ask"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    const baseItem = (id: string, ordinal: number) => ({
+      id: TurnItemId.make(id),
+      threadId: realThreadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
+    yield* store.apply({
+      id: EventId.make("ev:vc-user"),
+      type: "turn-item.updated",
+      threadId: realThreadId,
+      occurredAt: now,
+      payload: {
+        ...baseItem("item:vc-ask", 1),
+        type: "user_message",
+        messageId: MessageId.make("msg:vc-ask"),
+        text: "Is staging green?",
+        inputIntent: "turn_start",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      },
+    });
+    yield* store.apply({
+      id: EventId.make("ev:vc-spoken"),
+      type: "turn-item.updated",
+      threadId: realThreadId,
+      occurredAt: now,
+      payload: {
+        ...baseItem("item:vc-spoken", 2),
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__voice_speak",
+        input: { text: "Staging passed. Next step." },
+        output: {
+          spokenMessage: {
+            status: "interrupted",
+            text: "Staging passed. Next step.",
+            heardCount: 1,
+            totalSentences: 2,
+            cutoffCharIndex: "Staging passed.".length,
+          },
+        },
+      },
+    });
+    const turns = yield* readChatVoiceContext({ projections: store }, { id: realThreadId });
+    assert.deepStrictEqual(turns, [
+      { role: "user", text: "Is staging green?" },
+      { role: "assistant", text: "Staging passed." },
+    ]);
+  }).pipe(
+    Effect.provide(
+      ProjectionStore.layer.pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provide(SqlitePersistence.layerMemory),
+      ),
+    ),
+  ),
 );

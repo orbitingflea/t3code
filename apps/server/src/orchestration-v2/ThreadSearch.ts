@@ -50,6 +50,7 @@ import {
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
+  unaccentedSearchText,
   indexedMessageCondition,
   isCjkWord,
   nonPlaceholderMessageCondition,
@@ -95,24 +96,26 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
 
 // Token lists bind as JSON arrays, so any number of them is one parameter.
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
+const SubstringFilters = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      token: Schema.String,
+      asciiToken: Schema.optional(Schema.String),
+      accentInsensitive: Schema.String,
+      needsGlob: Schema.Boolean,
+    }),
+  ),
+);
+const ShortSpellingFilters = Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String)));
 const SearchRequest = Schema.Struct({
   /** The trigram index's FTS5 query, or null when it cannot serve the query. */
   match: Schema.NullOr(Schema.String),
   /** The CJK pair index's FTS5 query, or null. With both null, search scans messages instead. */
   cjkMatch: Schema.NullOr(Schema.String),
   /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
-  substrings: Schema.fromJsonString(
-    Schema.Array(
-      Schema.Struct({
-        token: Schema.String,
-        asciiToken: Schema.optional(Schema.String),
-        accentInsensitive: Schema.String,
-        needsGlob: Schema.Boolean,
-      }),
-    ),
-  ),
+  substrings: SubstringFilters,
   /** For each short word outside ASCII and folded Latin letters, the spellings a hit must contain one of. */
-  shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
+  shortSpellings: ShortSpellingFilters,
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
   projectIds: Schema.NullOr(TokenList),
@@ -132,6 +135,12 @@ const SearchRow = Schema.Struct({
 const CaptainMessagesRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   excludedThreadIds: TokenList,
+});
+const SpokenMessagesRequest = Schema.Struct({
+  projectIds: Schema.NullOr(TokenList),
+  excludedThreadIds: TokenList,
+  substrings: SubstringFilters,
+  shortSpellings: ShortSpellingFilters,
 });
 const CaptainMessageRow = Schema.Struct({
   itemId: Schema.String,
@@ -499,6 +508,59 @@ export const olderSettledTitleCandidatesQuery = (
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
 `;
 
+const tokenFilterSql = (
+  sql: SqlClient.SqlClient,
+  textExpr: ReturnType<typeof unaccentedSearchText>,
+  substrings: string,
+  shortSpellings: string,
+) => {
+  const substringMissWithGlob = sql`
+    instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
+      AND NOT (
+        (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+        AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
+      )
+  `;
+  // Only accented Latin filters have an ASCII alternative. Keep plain searches
+  // free of per-message length checks.
+  const substringMiss = substrings.includes('"asciiToken":')
+    ? sql`CASE
+        -- Equal UTF-8 byte and character counts exclude multibyte text and NULs.
+        WHEN json_extract(substring.value, '$.asciiToken') IS NOT NULL
+          AND length(message.text) = length(CAST(message.text AS BLOB))
+        THEN instr(lower(message.text), json_extract(substring.value, '$.asciiToken')) = 0
+        ELSE ${substringMissWithGlob}
+      END`
+    : substringMissWithGlob;
+  return sql`
+    ${
+      substrings === "[]"
+        ? sql``
+        : sql`
+          AND NOT EXISTS (
+            SELECT 1 FROM (SELECT ${textExpr} AS text) AS message,
+              json_each(${substrings}) AS substring
+            WHERE ${substringMiss}
+          )
+        `
+    }
+    ${
+      shortSpellings === "[]"
+        ? sql``
+        : sql`
+          AND NOT EXISTS (
+            SELECT 1 FROM (SELECT ${textExpr} AS text) AS message,
+              json_each(${shortSpellings}) AS token
+            WHERE NOT EXISTS (
+              SELECT 1 FROM json_each(token.value) AS spelling
+              WHERE instr(message.text, spelling.value) > 0
+            )
+          )
+        `
+    }
+  `;
+};
+
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without an index that serves the query, scan the same eligible messages;
@@ -519,24 +581,6 @@ export const messageHitsQuery = (
     cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
   );
   const indexMatch = cjkMatch ?? match;
-  const substringMissWithGlob = sql`
-    instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
-      AND NOT (
-        (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
-        AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
-      )
-  `;
-  // Only accented Latin filters have an ASCII alternative. Keep plain searches
-  // free of per-message length checks.
-  const substringMiss = substrings.includes('"asciiToken":')
-    ? sql`CASE
-        -- Equal UTF-8 byte and character counts exclude multibyte text and NULs.
-        WHEN json_extract(substring.value, '$.asciiToken') IS NOT NULL
-          AND length(message.text) = length(CAST(message.text AS BLOB))
-        THEN instr(lower(message.text), json_extract(substring.value, '$.asciiToken')) = 0
-        ELSE ${substringMissWithGlob}
-      END`
-    : substringMissWithGlob;
   // Keep threads first so a project scope cannot turn the few-hit thread ID lookups
   // into a walk of the project's threads, even when the ID list is empty.
   const visibleThreads = sql`
@@ -674,31 +718,7 @@ export const messageHitsQuery = (
           )
       )
       -- SQLite normalizes each message once per filter, even when json_each has no rows.
-      ${
-        substrings === "[]"
-          ? sql``
-          : sql`
-            AND NOT EXISTS (
-              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-                json_each(${substrings}) AS substring
-              WHERE ${substringMiss}
-            )
-          `
-      }
-      ${
-        shortSpellings === "[]"
-          ? sql``
-          : sql`
-            AND NOT EXISTS (
-              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-                json_each(${shortSpellings}) AS token
-              WHERE NOT EXISTS (
-                SELECT 1 FROM json_each(token.value) AS spelling
-                WHERE instr(message.text, spelling.value) > 0
-              )
-            )
-          `
-      }
+      ${tokenFilterSql(sql, unaccentedMessageSearchText(sql), substrings, shortSpellings)}
     ${deferToEligible ? sql`THEN 1 ELSE 0 END` : sql``}
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
@@ -753,14 +773,28 @@ const captainMessagesQuery = (
   LIMIT ${CAPTAIN_MESSAGE_LIMIT}
 `;
 
-// How many of the newest spoken replies a search reads. They sit in inline tool items, outside
-// the message indexes, served by the partial spoken-reply index.
+// How many of the newest matching spoken replies a search reads. They sit in inline tool items,
+// outside the message indexes, served by the partial spoken-reply index.
 const SPOKEN_MESSAGE_LIMIT = 1000;
+
+const SPOKEN_REPLY_TEXT_SQL = `COALESCE(
+  json_extract(item.payload_json, '$.output.spokenMessage.text'),
+  CASE
+    WHEN json_valid(json_extract(item.payload_json, '$.output'))
+    THEN json_extract(json_extract(item.payload_json, '$.output'), '$.spokenMessage.text')
+  END,
+  json_quote(json_extract(item.payload_json, '$.output'))
+)`;
 
 /** Spoken replies across searchable threads. Matches the partial spoken-reply index predicate. */
 export const spokenMessagesQuery = (
   sql: SqlClient.SqlClient,
-  { projectIds, excludedThreadIds }: typeof CaptainMessagesRequest.Encoded,
+  {
+    projectIds,
+    excludedThreadIds,
+    substrings,
+    shortSpellings,
+  }: typeof SpokenMessagesRequest.Encoded,
 ) => sql`
   SELECT
     item.turn_item_id AS "itemId",
@@ -785,6 +819,14 @@ export const spokenMessagesQuery = (
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
     AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
     AND runs.status IS NOT 'rolled_back'
+    AND NOT (
+      json_type(threads.payload_json, '$.captain.promotedAt') IS 'text'
+      AND COALESCE(
+        json_extract(item.payload_json, '$.startedAt'),
+        item.updated_at
+      ) >= json_extract(threads.payload_json, '$.captain.promotedAt')
+    )
+    ${tokenFilterSql(sql, unaccentedSearchText(sql, SPOKEN_REPLY_TEXT_SQL), substrings, shortSpellings)}
   ORDER BY item.updated_at DESC
   LIMIT ${SPOKEN_MESSAGE_LIMIT}
 `;
@@ -1007,7 +1049,7 @@ export const make = Effect.gen(function* () {
   });
 
   const spokenMessages = SqlSchema.findAll({
-    Request: CaptainMessagesRequest,
+    Request: SpokenMessagesRequest,
     Result: SpokenMessageRow,
     execute: (request) => spokenMessagesQuery(sql, request),
   });
@@ -1146,8 +1188,16 @@ export const make = Effect.gen(function* () {
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
         };
+        const spokenFilter =
+          messageSearch.match === null && messageSearch.cjkMatch === null
+            ? messageSearch
+            : buildMessageSearch(input.query, false, false)!;
         const sent = yield* captainMessages(scope);
-        const spoken = yield* spokenMessages(scope);
+        const spoken = yield* spokenMessages({
+          ...scope,
+          substrings: spokenFilter.substrings,
+          shortSpellings: spokenFilter.shortSpellings,
+        });
         return [
           ...(yield* searchRows({ ...messageSearch, ...scope })),
           ...sent.flatMap((row): ReadonlyArray<typeof SearchRow.Type> => {

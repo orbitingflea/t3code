@@ -310,11 +310,11 @@ const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
   sql.literal(foldApostrophes(readableText(row)));
 
 /**
- * The folded text without the separate accents the index drops, so a scan's substring
+ * Folded `expr` without the separate accents the index drops, so a scan's substring
  * filters read "resume" in "re\u0301sume\u0301" as the index does.
  */
-export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
-  const text = foldApostrophes(readableText("messages"));
+export const unaccentedSearchText = (sql: SqlClient.SqlClient, expr: string) => {
+  const text = foldApostrophes(expr);
   const stripped = Array.from(INDEX_DROPPED_ACCENTS).reduce(
     (inner, accent) => `replace(${inner}, '${accent}', '')`,
     text,
@@ -325,6 +325,9 @@ export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
     `CASE WHEN instr(CAST(${text} AS BLOB), x'cc') > 0 AND ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
   );
 };
+
+export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) =>
+  unaccentedSearchText(sql, readableText("messages"));
 
 /**
  * A message's stored text with apostrophes folded, what the index held before

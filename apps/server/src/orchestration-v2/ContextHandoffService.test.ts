@@ -675,6 +675,8 @@ it.effect("includes heard spoken replies in side chat digests and fork merge-bac
       ],
     );
 
+    // Exercise the compacted handoff reader used in production provider switches and fork merges.
+    const compactedItems = yield* store.getHandoffItems(parentThreadId, [runId]);
     const mergeBack = yield* service.prepareForkDelta({
       sourceThreadId: parentThreadId,
       targetThreadId: ThreadId.make("thread:parent"),
@@ -685,7 +687,7 @@ it.effect("includes heard spoken replies in side chat digests and fork merge-bac
       fromProviderInstanceId: ProviderInstanceId.make("codex"),
       toProviderInstanceId: ProviderInstanceId.make("codex"),
       coveredRunOrdinals: { from: 1, to: 1 },
-      deltaItems: allItems,
+      deltaItems: compactedItems,
       createdAt: now,
     });
     assert.include(mergeBack.summaryText, "- Assistant: Build is green.");
@@ -694,6 +696,27 @@ it.effect("includes heard spoken replies in side chat digests and fork merge-bac
     assert.notInclude(mergeBack.summaryText, "Never heard");
     assert.deepEqual(
       mergeBack.history?.messages
+        .filter((message) => message.kind === "assistant_message")
+        .map((message) => message.text),
+      ["Build is green.", "First heard sentence."],
+    );
+
+    const switchItems = yield* store.getProviderSwitchHistory(parentThreadId, [runId]);
+    const switched = yield* service.prepareProviderHandoff({
+      threadId: parentThreadId,
+      targetRunId: RunId.make("run:switch-spoken"),
+      transferId: null,
+      fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+      toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+      fromProviderInstanceId: ProviderInstanceId.make("codex"),
+      toProviderInstanceId: ProviderInstanceId.make("claude"),
+      coveredRunOrdinals: { from: 1, to: 1 },
+      strategy: "full_thread_summary",
+      items: switchItems,
+      createdAt: now,
+    });
+    assert.deepEqual(
+      switched.history?.messages
         .filter((message) => message.kind === "assistant_message")
         .map((message) => message.text),
       ["Build is green.", "First heard sentence."],

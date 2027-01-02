@@ -609,12 +609,44 @@ describe("V2 thread find", () => {
       });
       yield* putItems([
         { ...item("before", 1, "release"), ...during(5) },
+        {
+          ...item("spoken-before", 2, ""),
+          ...during(6),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__voice_speak",
+          input: { text: "release" },
+          output: {
+            spokenMessage: {
+              status: "completed",
+              text: "release",
+              heardCount: 1,
+              totalSentences: 1,
+              cutoffCharIndex: "release".length,
+            },
+          },
+        },
         wrote("asked", 11, "user"),
         wrote("woken", 12, "agent"),
         { ...item("own text", 13, "release"), ...during(13) },
         {
-          ...item("sent", 14, ""),
+          ...item("spoken-after", 14, ""),
           ...during(14),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__voice_speak",
+          input: { text: "release" },
+          output: {
+            spokenMessage: {
+              status: "completed",
+              text: "release",
+              heardCount: 1,
+              totalSentences: 1,
+              cutoffCharIndex: "release".length,
+            },
+          },
+        },
+        {
+          ...item("sent", 15, ""),
+          ...during(15),
           type: "dynamic_tool",
           toolName: "mcp__t3-code__message_user",
           input: { message: "release" },
@@ -626,9 +658,17 @@ describe("V2 thread find", () => {
           .searchThread({ threadId, query: "release", findSentMessages: true, skipCaptainWork })
           .pipe(Effect.map((result) => result.navigation?.map(({ entryId }) => entryId)));
 
-      const shown = ["before", "asked", "sent"];
+      const shown = ["before", "spoken-before", "asked", "sent"];
       assert.deepEqual(yield* found(true), shown);
-      assert.deepEqual(yield* found(false), ["before", "asked", "woken", "own text", "sent"]);
+      assert.deepEqual(yield* found(false), [
+        "before",
+        "spoken-before",
+        "asked",
+        "woken",
+        "own text",
+        "spoken-after",
+        "sent",
+      ]);
       assert.deepEqual(yield* found(true), shown);
     }).pipe(Effect.provide(layerTest)),
   );

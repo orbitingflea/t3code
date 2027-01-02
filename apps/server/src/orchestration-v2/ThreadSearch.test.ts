@@ -493,6 +493,9 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         },
       });
 
+      const captainSpokenThread = ThreadId.make("thread:spoken-captain");
+      const captainSpokenCreated = thread(captainSpokenThread, project);
+      assert(captainSpokenCreated.type === "thread.created");
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
         thread(voiceThread, project),
         spokenItem(
@@ -540,6 +543,27 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         spokenItem(executeThread, "spoken-exec-ok", "execute", "Nested zephyr reply.", {
           minute: 2,
         }),
+        {
+          ...captainSpokenCreated,
+          payload: {
+            ...captainSpokenCreated.payload,
+            captain: { promotedAt: DateTime.formatIso(at(10)) },
+          },
+        },
+        spokenItem(
+          captainSpokenThread,
+          "spoken-captain-before",
+          "t3-code.voice_speak",
+          "Pre-captain obsidian note.",
+          { minute: 5 },
+        ),
+        spokenItem(
+          captainSpokenThread,
+          "spoken-captain-after",
+          "t3-code.voice_speak",
+          "Hidden captain zephyr note.",
+          { minute: 12 },
+        ),
         thread(archivedThread, project, { archivedAt: at(1) }),
         spokenItem(archivedThread, "spoken-archived", "t3-code.voice_speak", "Archived zephyr."),
         thread(rolledBackThread, project),
@@ -576,10 +600,47 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       ];
       yield* Effect.forEach(events, projections.apply, { discard: true });
 
+      // Insert >1000 newer non-matching spoken replies so an older unique phrase must still be found.
+      yield* sql`
+        WITH RECURSIVE filler(n) AS (
+          VALUES (1)
+          UNION ALL
+          SELECT n + 1 FROM filler WHERE n < 1005
+        )
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, ordinal, type, status, inline_work_output, updated_at, payload_json
+        )
+        SELECT
+          'spoken-filler:' || n,
+          ${voiceThread},
+          NULL,
+          100 + n,
+          'dynamic_tool',
+          'completed',
+          1,
+          '2027-01-01T00:' || printf('%02d:%02d.000Z', (n / 60) % 60, n % 60),
+          json_object(
+            'toolName', 'mcp__t3-code__voice_speak',
+            'status', 'completed',
+            'output', json_object(
+              'spokenMessage', json_object(
+                'status', 'completed',
+                'text', 'Unrelated spoken filler ' || n,
+                'heardCount', 1,
+                'totalSentences', 1,
+                'cutoffCharIndex', 25
+              )
+            )
+          )
+        FROM filler
+      `;
+
       const plan = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN ${ThreadSearch.spokenMessagesQuery(sql, {
           projectIds: null,
           excludedThreadIds: "[]",
+          substrings: "[]",
+          shortSpellings: "[]",
         })}
       `;
       assert.isTrue(
@@ -598,6 +659,14 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           [voiceThread, "assistant", MessageId.make("spoken-voice-ok")],
         ],
       );
+      assert.deepEqual(
+        (yield* search.search({ query: "obsidian", limit: 20 })).matches.map((m) => [
+          m.threadId,
+          m.messageId,
+        ]),
+        [[captainSpokenThread, MessageId.make("spoken-captain-before")]],
+      );
+      assert.deepEqual((yield* search.search({ query: "Hidden captain zephyr" })).matches, []);
       const scoped = yield* search.searchThreads({ query: "zephyr", projectId: project });
       assert.deepEqual(
         scoped.matches

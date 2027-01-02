@@ -757,7 +757,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               visual.hidden || visual.status !== "completed"
                 ? undefined
                 : htmlRenderFromToolItem(tool);
-            const spoken = page ? undefined : spokenMessageFromToolItem(tool);
+            const spoken = visual.hidden || page ? undefined : spokenMessageFromToolItem(tool);
             const sent =
               page || spoken || visual.status !== "completed" || !input.findSentMessages
                 ? undefined
