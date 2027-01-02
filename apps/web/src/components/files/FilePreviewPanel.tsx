@@ -128,6 +128,7 @@ import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import {
   consumeDeferredCodeRestore,
   deferCodeRestore,
+  hasPendingCodeRestore,
   restoreCodeScroll,
   saveCodeScroll,
   saveCodeScrollBeforeClose,
@@ -924,7 +925,12 @@ function useFileLineReveal(
 
     if (savePosition && scrollContainer) {
       savePosition.current = () => {
-        if (state.cancelRestore || state.revealedScrollTop === scrollContainer.scrollTop) return;
+        if (
+          state.cancelRestore ||
+          hasPendingCodeRestore(state, scrollContainer.scrollTop) ||
+          state.revealedScrollTop === scrollContainer.scrollTop
+        )
+          return;
         if (revealLine !== null && state.handledRequestId !== revealRequestId) return;
         state.savedBeforeClose = true;
         saveCodeScrollBeforeClose(

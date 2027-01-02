@@ -453,6 +453,15 @@ export function deferCodeRestore(
   pendingCodeRestores.set(state, { position, scrollTop });
 }
 
+/** Whether a deferred streamed restore is still waiting at the container's current scroll top. */
+export function hasPendingCodeRestore(state: CodeScrollState, scrollTop?: number): boolean {
+  const pending = pendingCodeRestores.get(state);
+  return (
+    pending !== undefined &&
+    (scrollTop === undefined || Math.abs(scrollTop - pending.scrollTop) <= 1)
+  );
+}
+
 /** Claims a deferred streamed restore once the viewer renders again without user scrolling. */
 export function consumeDeferredCodeRestore(
   state: CodeScrollState,

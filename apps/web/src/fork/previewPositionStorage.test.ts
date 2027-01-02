@@ -5,6 +5,7 @@ import {
   createPersistedPositionMemory,
   deferCodeRestore,
   flushAllPersistedPreviewPositions,
+  hasPendingCodeRestore,
   previewPositionPersistence,
   saveCodeScroll,
   trackCodeScroll,
@@ -562,9 +563,13 @@ describe("previewPositionStorage", () => {
     deferCodeRestore(state, saved, 3800);
 
     // Trailing scroll event at the same clamped scrollTop must not cancel the deferred restore.
+    expect(hasPendingCodeRestore(state, 3800)).toBe(true);
+    expect(hasPendingCodeRestore(state, 1200)).toBe(false);
     trackCodeScroll("file-clamped", state, null, 0, () => ({ line: 180, offset: 0 }));
     state.scrollContainer!.onscroll?.(new Event("scroll"));
+    expect(hasPendingCodeRestore(state, 3800)).toBe(true);
     expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 0)).toBe(true);
+    expect(hasPendingCodeRestore(state, 3800)).toBe(false);
     expect(state.position).toEqual(saved);
 
     // Closing at the clamped scrollTop keeps the deferred saved position intact.
