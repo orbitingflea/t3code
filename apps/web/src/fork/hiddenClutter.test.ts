@@ -22,6 +22,7 @@ import { environmentCatalog } from "../connection/catalog";
 import {
   __resetClientSettingsPersistenceForTests,
   __setClientSettingsForTests,
+  persistClientSettingsPatch,
 } from "../hooks/useSettings";
 import { startTelemetry } from "../lib/telemetryFleet";
 import { environmentPresentations } from "../state/presentation";
@@ -73,6 +74,15 @@ describe("fork hidden clutter settings", () => {
     setClientTelemetryTier("full");
 
     const registry = AtomRegistry.make({
+      scheduleTask: (f) => {
+        let cancelled = false;
+        queueMicrotask(() => {
+          if (!cancelled) f();
+        });
+        return () => {
+          cancelled = true;
+        };
+      },
       initialValues: [[environmentPresentations.presentationsAtom, new Map()]],
     });
     const stop = startTelemetry(registry);
@@ -104,6 +114,15 @@ describe("fork hidden clutter settings", () => {
     });
 
     const registry = AtomRegistry.make({
+      scheduleTask: (f) => {
+        let cancelled = false;
+        queueMicrotask(() => {
+          if (!cancelled) f();
+        });
+        return () => {
+          cancelled = true;
+        };
+      },
       initialValues: [
         [
           environmentPresentations.presentationsAtom,
@@ -158,9 +177,11 @@ describe("fork hidden clutter settings", () => {
     setServerRelayTelemetry(null);
     setClientTelemetryTier("full");
 
-    const stop = startTelemetry(registry);
+    const releaseHosted = startTelemetry(registry);
+    const releaseApp = startTelemetry(registry);
     try {
       await vi.waitFor(() => {
+        expect(setTierSpy).toHaveBeenCalledTimes(1);
         expect(setTierSpy).toHaveBeenCalledWith(registry, {
           environmentId: remoteId,
           input: {
@@ -170,10 +191,43 @@ describe("fork hidden clutter settings", () => {
           },
         });
       });
+      releaseHosted();
+      await Promise.resolve();
+      const newerOptOutAt = "2026-12-02T00:00:00.000Z";
+      await persistClientSettingsPatch(
+        {
+          telemetryTier: "off",
+          telemetryTierUpdatedAt: newerOptOutAt,
+        },
+        () => Promise.resolve(),
+      );
+      await vi.waitFor(() => {
+        expect(setTierSpy).toHaveBeenCalledTimes(2);
+        expect(setTierSpy).toHaveBeenLastCalledWith(registry, {
+          environmentId: remoteId,
+          input: {
+            tier: "off",
+            updatedAt: newerOptOutAt,
+            source: "fleet_sync",
+          },
+        });
+      });
+      releaseApp();
+      await Promise.resolve();
+      await persistClientSettingsPatch(
+        {
+          telemetryTier: "off",
+          telemetryTierUpdatedAt: "2026-12-03T00:00:00.000Z",
+        },
+        () => Promise.resolve(),
+      );
+      await Promise.resolve();
+      expect(setTierSpy).toHaveBeenCalledTimes(2);
       expect(getClientTelemetryTier()).toBe("off");
       expect(relayTracingConsent.current()).toBeNull();
     } finally {
-      stop();
+      releaseHosted();
+      releaseApp();
       registry.dispose();
     }
   });

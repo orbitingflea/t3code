@@ -78,14 +78,29 @@ export const primaryTelemetryLockAtom = Atom.make(
   (get): PrimaryTelemetryLock | null => get(primaryLockStateAtom) ?? null,
 ).pipe(Atom.withLabel("web-primary-telemetry-lock"));
 
+const telemetrySyncAtoms = new WeakMap<AtomRegistry.AtomRegistry, Atom.Atom<void>>();
+
+function telemetrySyncAtomFor(registry: AtomRegistry.AtomRegistry): Atom.Atom<void> {
+  let atom = telemetrySyncAtoms.get(registry);
+  if (atom === undefined) {
+    atom = Atom.make((get) => {
+      get.addFinalizer(
+        createTelemetryOptOutSync({
+          registry,
+          hostsAtom,
+          writeHost: telemetryHostWriter(registry, serverEnvironment.setTelemetryTier),
+          readLocal: readLocalTelemetryChoice,
+          subscribeLocal: subscribeLocalTelemetryChoice,
+        }).start(),
+      );
+    });
+    telemetrySyncAtoms.set(registry, atom);
+  }
+  return atom;
+}
+
 export function startTelemetry(registry: AtomRegistry.AtomRegistry = appAtomRegistry): () => void {
   setServerRelayTelemetry(false);
   setClientTelemetryTier("off");
-  return createTelemetryOptOutSync({
-    registry,
-    hostsAtom,
-    writeHost: telemetryHostWriter(registry, serverEnvironment.setTelemetryTier),
-    readLocal: readLocalTelemetryChoice,
-    subscribeLocal: subscribeLocalTelemetryChoice,
-  }).start();
+  return registry.mount(telemetrySyncAtomFor(registry));
 }
