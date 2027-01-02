@@ -503,6 +503,12 @@ describe("makeSharedAcpProcesses", () => {
         expect(yield* b.child.isRunning).toBe(true);
 
         yield* agent.end(7);
+        expect(yield* a.child.exitStatus).toEqual({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(0),
+        });
+        expect(yield* a.child.exitCode).toBe(ChildProcessSpawner.ExitCode(0));
+        expect(yield* a.child.isRunning).toBe(false);
         yield* Scope.close(scopeB, Exit.void);
         expect(yield* b.child.exitStatus).toEqual({
           _tag: "Exited",
