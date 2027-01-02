@@ -188,30 +188,47 @@ describe("Spec: Captains", () => {
     },
   );
 
-  it.effect(
-    "does not remind a captain after /compact with instructions finishes without a reply",
-    () => {
-      const withReactor = Story.make({
-        name: "captain-compact-instructions",
-        settings: { captainsEnabled: true },
-        captainReactor: true,
-      });
-      return withReactor(
-        Story.when(Thread.create(captain, { captain: true })),
-        Story.when(Thread.send(captain, "ship the release")),
-        Story.turnStarts(captain),
-        Story.emit(sent("told", "On it.")),
-        Story.emit(Provider.turnCompleted(captain)),
-        Story.advance("0 seconds"),
-        Story.when(Thread.send(captain, "/compact keep test status")),
-        Story.turnStarts(captain, "/compact keep test status"),
-        Story.emit(Provider.turnCompleted(captain)),
-        Story.advance("0 seconds"),
-        Story.advance("0 seconds"),
-        Story.runs(captain, ["completed", "completed"]),
-      );
-    },
-  );
+  it.effect("skips captain reminder only when /compact with instructions actually compacts", () => {
+    const withReactor = Story.make({
+      name: "captain-compact-instructions",
+      settings: { captainsEnabled: true },
+      captainReactor: true,
+    });
+    return withReactor(
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.when(Thread.send(captain, "ship the release")),
+      Story.turnStarts(captain),
+      Story.emit(sent("told", "On it.")),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.advance("0 seconds"),
+      // Native compaction (e.g. Claude) emits a completed compaction item and needs no reply.
+      Story.when(Thread.send(captain, "/compact keep test status")),
+      Story.turnStarts(captain, "/compact keep test status"),
+      Story.emit(
+        Provider.turnItem(captain, {
+          id: "compaction-instructed-1",
+          type: "compaction",
+          status: "completed",
+          driver: ProviderDriverKind.make("stub"),
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.advance("0 seconds"),
+      Story.advance("0 seconds"),
+      Story.runs(captain, ["completed", "completed"]),
+      // When the provider runs /compact <instructions> as an ordinary prompt without compacting,
+      // omitting message_user still sends a reminder.
+      Story.when(Thread.send(captain, "/compact keep release notes")),
+      Story.turnStarts(captain, "/compact keep release notes"),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.advance("0 seconds"),
+      Story.turnStarts(captain, /message_user/),
+      Story.emit(sent("reminded", "Kept release notes.")),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.advance("0 seconds"),
+      Story.runs(captain, ["completed", "completed", "completed", "completed"]),
+    );
+  });
 
   it.effect("records no question for a turn the user stopped", () =>
     story(

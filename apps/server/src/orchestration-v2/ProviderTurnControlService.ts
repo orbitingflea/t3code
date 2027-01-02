@@ -915,10 +915,10 @@ export const layer: Layer.Layer<
           );
           const outcome = yield* Effect.raceFirst(answered, unanswered);
           if (outcome === "taken" && sentUntoldMoves !== undefined) {
-            if (
-              !sentUntoldMoves.awaitsReceipt ||
-              (yield* steeredItem(input))?.status === "completed"
-            ) {
+            const currentSteerItem = sentUntoldMoves.awaitsReceipt
+              ? yield* steeredItem(input).pipe(Effect.orElseSucceed(() => undefined))
+              : undefined;
+            if (!sentUntoldMoves.awaitsReceipt || currentSteerItem?.status === "completed") {
               yield* recordMovesTold(sentUntoldMoves.message, sentUntoldMoves.moves);
             } else {
               yield* trackMovesToldOnReceipt(input, sentUntoldMoves.message, sentUntoldMoves.moves);
