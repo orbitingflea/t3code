@@ -62,6 +62,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
+import { spokenCallMessageMarkdown } from "@t3tools/shared/fork/spokenCallSentences";
 import { CAPTAIN_ROLE_ITEM_PREFIX } from "@t3tools/shared/toolOutput";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
@@ -892,7 +893,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () =>
       setReadAloudRevealer((id) => {
         const index = rows.findIndex(
-          (row) => row.kind === "message" && `${routeThreadKey}:${row.message.id}` === id,
+          (row) =>
+            (row.kind === "message" && `${routeThreadKey}:${row.message.id}` === id) ||
+            (row.kind === "spoken-message" && `${routeThreadKey}:${row.id}` === id),
         );
         if (index === -1) return false;
         void listRef.current?.scrollToIndex({
@@ -907,14 +910,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Read aloud reads only finished replies, as the reply's own button does.
   const readableText = (messageId: string) => {
     const row = rows.find(
-      (candidate) => candidate.kind === "message" && candidate.message.id === messageId,
+      (candidate) =>
+        (candidate.kind === "message" && candidate.message.id === messageId) ||
+        (candidate.kind === "spoken-message" && candidate.id === messageId),
     );
-    return row?.kind === "message" &&
-      row.message.role === "assistant" &&
-      !row.message.streaming &&
-      row.message.text.trim()
-      ? row.message.text
-      : null;
+    if (row?.kind === "message") {
+      return row.message.role === "assistant" && !row.message.streaming && row.message.text.trim()
+        ? row.message.text
+        : null;
+    }
+    if (row?.kind === "spoken-message") {
+      return row.spokenMessage.status !== "speaking" &&
+        row.spokenMessage.text.trim() &&
+        spokenCallMessageMarkdown(row.spokenMessage) === row.spokenMessage.text
+        ? row.spokenMessage.text
+        : null;
+    }
+    return null;
   };
   const readFromHere =
     readAloudSettings.provider === "off"

@@ -73,20 +73,26 @@ function withVerb(work: WorkLogEntry, label: string, m: M) {
     : m(msg`Searching for ${{ label }}`);
 }
 
-type MessageEntry = Extract<TimelineEntry, { kind: "message" }>;
+type ReplyEntry = Extract<TimelineEntry, { kind: "message" | "spoken-message" }>;
 
 // A steer starts a new attempt in the same run. The reply it cut off also stops streaming,
 // so only one that completed before the steer finished; see completeSupersededReplyEntryIds.
-function completedBeforeSuperseded(entry: MessageEntry) {
+function completedBeforeSuperseded(entry: ReplyEntry) {
   const item = entry.projectedItem?.item;
   const supersededAt = entry.attempt?.completedAt ?? null;
-  return (
-    item?.type === "assistant_message" &&
-    item.status === "completed" &&
-    item.completedAt !== null &&
-    supersededAt !== null &&
-    DateTime.isLessThan(item.completedAt, supersededAt)
-  );
+  if (
+    item === undefined ||
+    item.status !== "completed" ||
+    item.completedAt === null ||
+    supersededAt === null
+  ) {
+    return false;
+  }
+  const completedReply =
+    entry.kind === "message"
+      ? item.type === "assistant_message"
+      : item.type === "dynamic_tool" && entry.spokenMessage.status === "completed";
+  return completedReply && DateTime.isLessThan(item.completedAt, supersededAt);
 }
 
 function stepLabel(
@@ -154,23 +160,20 @@ export function turnDetail(
     // A reply, plan or rendered page is newer than any step before it.
     activity ??= null;
     const runId = timelineEntryRunId(entry);
-    if (entry.kind === "message") {
+    if (entry.kind === "message" || entry.kind === "spoken-message") {
+      const done =
+        entry.kind === "message"
+          ? !entry.message.streaming
+          : entry.spokenMessage.status !== "speaking";
       messages.push({
-        id: entry.message.id,
-        text: entry.message.text,
+        id: entry.kind === "message" ? entry.message.id : entry.id,
+        text: entry.kind === "message" ? entry.message.text : entry.spokenMessage.text,
         finished:
-          !entry.message.streaming &&
+          done &&
           continuedRunIds.has(runId) &&
           (entry.attempt?.status !== "superseded" ||
             continuedAttemptIds.has(entry.attempt.id) ||
             completedBeforeSuperseded(entry)),
-        fresh,
-      });
-    } else if (entry.kind === "spoken-message") {
-      messages.push({
-        id: entry.id,
-        text: entry.spokenMessage.text,
-        finished: entry.spokenMessage.status !== "speaking",
         fresh,
       });
     }

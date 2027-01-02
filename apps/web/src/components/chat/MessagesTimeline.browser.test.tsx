@@ -61,6 +61,8 @@ import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
+import { readAloudController } from "../../speech/readAloud";
+import { readAloudHighlightRoot, returnToReadAloud } from "../../speech/readAloudHighlight";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
@@ -4191,4 +4193,193 @@ it("fills a secret request field that holds only whitespace from a composer past
   );
   expect(filled).toBe(true);
   expect(input.value).toBe("sk-test-dummy-value");
+});
+
+function spokenMessage(
+  id: string,
+  spoken: Extract<Entry, { kind: "spoken-message" }>["spokenMessage"],
+): Entry {
+  return {
+    id,
+    kind: "spoken-message",
+    createdAt: CREATED_AT,
+    updatedAt: CREATED_AT,
+    runId: RunId.make(`run-${id}`),
+    answersItemId: null,
+    projectedItem: v2Item("dynamic_tool", {
+      id,
+      runId: `run-${id}`,
+      toolName: "voice_speak",
+      status: spoken.status === "speaking" ? "running" : "completed",
+    }),
+    spokenMessage: spoken,
+  };
+}
+
+it("reveals a virtualized spoken reply when returning to read aloud", async () => {
+  const props = baseProps();
+  const readingId = `${props.routeThreadKey}:spoken-top`;
+  const getHighlightSpy = vi.spyOn(readAloudController, "getHighlight").mockReturnValue({
+    id: readingId,
+    block: { start: 0, end: 17, first: null, last: null },
+    word: { start: 0, end: 3, cue: null },
+  });
+  onTestFinished(() => {
+    getHighlightSpy.mockRestore();
+    readAloudHighlightRoot("cleanup")(document.createElement("div"))?.();
+  });
+
+  const entries: Entry[] = [
+    message("First prompt", { role: "user" }, "user-0"),
+    spokenMessage("spoken-top", {
+      status: "completed",
+      text: "Top spoken reply.",
+      heardCount: 1,
+      totalSentences: 1,
+      cutoffCharIndex: 17,
+    }),
+    ...Array.from({ length: 40 }, (_, index) => [
+      message(`Prompt ${index + 1}`, { role: "user" }, `user-${index + 1}`),
+      message(
+        `Reply ${index + 1}\n\n${"Filler paragraph line.\n\n".repeat(10)}`,
+        { role: "assistant" },
+        `filler-${index + 1}`,
+      ),
+    ]).flat(),
+  ];
+
+  await using _screen = await renderTimeline(entries, props);
+
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-assistant-citation-source="filler-40"]')).not.toBeNull();
+    expect(document.querySelector('[data-assistant-citation-source="spoken-top"]')).toBeNull();
+  });
+
+  const scrollSpy = vi.spyOn(props.listRef.current!, "scrollToIndex");
+  await act(async () => {
+    returnToReadAloud();
+  });
+
+  expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ index: 1 }));
+});
+
+it("offers Read from here for completed spoken replies without a cutoff marker", async () => {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    readAloud: { ...DEFAULT_CLIENT_SETTINGS.readAloud, provider: "local" },
+  });
+  const startSpy = vi.spyOn(readAloudController, "start").mockResolvedValue(undefined);
+  onTestFinished(() => {
+    window.getSelection()?.removeAllRanges();
+    startSpy.mockRestore();
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  });
+
+  const props = baseProps();
+  const completedText = "First sentence. Second sentence.";
+  const entries: Entry[] = [
+    message("Prompt 1", { role: "user" }, "user-1"),
+    spokenMessage("spoken-speaking", {
+      status: "speaking",
+      text: "Still talking right now.",
+      heardCount: 0,
+      totalSentences: 1,
+      cutoffCharIndex: 0,
+    }),
+    message("Prompt 2", { role: "user" }, "user-2"),
+    spokenMessage("spoken-interrupted", {
+      status: "interrupted",
+      text: completedText,
+      heardCount: 1,
+      totalSentences: 2,
+      cutoffCharIndex: 15,
+    }),
+    message("Prompt 3", { role: "user" }, "user-3"),
+    spokenMessage("spoken-completed", {
+      status: "completed",
+      text: completedText,
+      heardCount: 2,
+      totalSentences: 2,
+      cutoffCharIndex: completedText.length,
+    }),
+  ];
+
+  await using _screen = await renderTimeline(entries, {
+    ...props,
+    onCiteAssistantText: () => true,
+  });
+
+  await vi.waitFor(() => {
+    expect(
+      document.querySelector('[data-assistant-citation-source="spoken-speaking"]'),
+    ).not.toBeNull();
+    expect(
+      document.querySelector('[data-assistant-citation-source="spoken-interrupted"]'),
+    ).not.toBeNull();
+    expect(
+      document.querySelector('[data-assistant-citation-source="spoken-completed"]'),
+    ).not.toBeNull();
+  });
+
+  const clearSelection = async () => {
+    window.getSelection()?.removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-assistant-selection-menu]")).toBeNull();
+    });
+  };
+
+  const selectWord = async (sourceId: string, word: string) => {
+    const source = document.querySelector<HTMLElement>(
+      `[data-assistant-citation-source="${sourceId}"]`,
+    );
+    if (!source) throw new Error(`Missing source ${sourceId}`);
+    const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node && !(node.textContent ?? "").includes(word)) {
+      node = walker.nextNode();
+    }
+    if (!node) throw new Error(`Missing word "${word}" in ${sourceId}`);
+    const start = (node.textContent ?? "").indexOf(word);
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + word.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+    return vi.waitFor(() => {
+      const menu = document.querySelector<HTMLElement>("[data-assistant-selection-menu]");
+      expect(menu).not.toBeNull();
+      return menu!;
+    });
+  };
+
+  const speakingMenu = await selectWord("spoken-speaking", "talking");
+  expect(speakingMenu.textContent).toContain("Cite");
+  expect(speakingMenu.textContent).not.toContain("Read from here");
+
+  await clearSelection();
+  const interruptedMenu = await selectWord("spoken-interrupted", "Second");
+  expect(interruptedMenu.textContent).toContain("Cite");
+  expect(interruptedMenu.textContent).not.toContain("Read from here");
+
+  await clearSelection();
+  const completedMenu = await selectWord("spoken-completed", "Second");
+  const readButton = [...completedMenu.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.includes("Read from here"),
+  );
+  if (!readButton) throw new Error("Expected Read from here button");
+  await click(readButton);
+
+  expect(startSpy).toHaveBeenCalledTimes(1);
+  expect(startSpy).toHaveBeenCalledWith(
+    `${props.routeThreadKey}:spoken-completed`,
+    completedText,
+    expect.objectContaining({ provider: "local" }),
+    completedText.indexOf("Second"),
+    true,
+    undefined,
+    expect.any(Object),
+  );
 });
