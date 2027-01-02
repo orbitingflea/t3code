@@ -1,0 +1,479 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { type AcpAdapterFlavor, makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as EffectAcpSchema from "effect-acp/compat";
+import * as EffectAcpErrors from "effect-acp/errors";
+
+import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
+import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
+import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
+
+const withoutProfileHooks = ({
+  onTurnRuntimeReady: _onTurnRuntimeReady,
+  watchPromptOutcome: _watchPromptOutcome,
+  readPromptHistoryEpoch: _readPromptHistoryEpoch,
+  subagentsOutlivingPrompt: _subagentsOutlivingPrompt,
+  outlivingSubagentsAtWork: _outlivingSubagentsAtWork,
+  toolMayChangeOutlivingSubagents: _toolMayChangeOutlivingSubagents,
+  readSubagentTranscript: _readSubagentTranscript,
+  makeSubagentTranscriptBatch: _makeSubagentTranscriptBatch,
+  hasPendingReply: _hasPendingReply,
+  backgroundTaskToolCallId: _backgroundTaskToolCallId,
+  readPromptBackgroundActivity: _readPromptBackgroundActivity,
+  executedModel: _executedModel,
+  foregroundIdleEarlyRelease: _foregroundIdleEarlyRelease,
+  ...profileless
+}: AcpAdapterFlavor): AcpAdapterFlavor => profileless;
+
+const layerSession = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+  McpProviderSessions.layer,
+  TestProviderHost.layer().pipe(
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  ),
+);
+
+const selectModelOption = (
+  currentValue: string,
+  options: ReadonlyArray<{ readonly value: string; readonly name: string }>,
+): EffectAcpSchema.SessionConfigOption => ({
+  id: "model",
+  name: "Model",
+  category: "model",
+  type: "select",
+  currentValue,
+  options: [...options],
+});
+
+interface MockRuntimeSpec {
+  readonly index: number;
+  readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+  readonly rejectModel?: (value: string) => boolean;
+  readonly onResume?: (index: number) => void;
+  readonly onPrompt?: (index: number) => void;
+  readonly onClose: () => void;
+}
+
+const createMockRuntime = (spec: MockRuntimeSpec) =>
+  Effect.gen(function* () {
+    yield* Scope.addFinalizer(yield* Effect.scope, Effect.sync(spec.onClose));
+    const modelConfigId = spec.configOptions.find((option) => option.category === "model")?.id;
+    const initResult: EffectAcpSchema.InitializeResponse = {
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+    };
+    const noop = () => Effect.void;
+    const unused = () => Effect.die("unused");
+    return {
+      start: () =>
+        Effect.succeed({
+          sessionId: `bootstrap-${spec.index}`,
+          initializeResult: initResult,
+          sessionSetupResult: {
+            sessionId: `bootstrap-${spec.index}`,
+            configOptions: spec.configOptions,
+          },
+          modelConfigId,
+        }),
+      newSession: unused,
+      loadSession: unused,
+      resumeSession: (targetSessionId: string) =>
+        Effect.sync(() => {
+          spec.onResume?.(spec.index);
+          return {
+            sessionId: targetSessionId,
+            initializeResult: initResult,
+            sessionSetupResult: {
+              sessionId: targetSessionId,
+              configOptions: spec.configOptions,
+            },
+            modelConfigId,
+          };
+        }),
+      forkSession: unused,
+      closeSession: noop,
+      setMode: () => Effect.succeed({}),
+      getModeState: Effect.undefined,
+      getConfigOptions: Effect.succeed(spec.configOptions),
+      getEvents: () => Stream.empty,
+      drainEvents: Effect.void,
+      setModel: noop,
+      setConfigOption: (id: string, value: string) =>
+        id === "model" && spec.rejectModel?.(value) === true
+          ? Effect.fail(EffectAcpErrors.AcpRequestError.invalidParams(`Unknown model ID: ${value}`))
+          : Effect.succeed({ configOptions: spec.configOptions }),
+      prompt: () =>
+        Effect.sync(() => {
+          spec.onPrompt?.(spec.index);
+          return { stopReason: "end_turn" as const };
+        }),
+      cancel: Effect.void,
+      handleSessionUpdate: noop,
+      handleRequestPermission: noop,
+      handleElicitation: noop,
+      handleReadTextFile: noop,
+      handleWriteTextFile: noop,
+      handleCreateTerminal: noop,
+      handleTerminalOutput: noop,
+      handleTerminalWaitForExit: noop,
+      handleTerminalKill: noop,
+      handleTerminalRelease: noop,
+      handleUnknownExtRequest: noop,
+      extMethod: unused,
+      extNotification: unused,
+      initialize: () => Effect.succeed(initResult),
+    } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+  });
+
+const openAcpFixture = (input: {
+  readonly label: string;
+  readonly kind?: "antigravity" | "generic";
+  readonly initialModel?: string;
+  readonly resumedSessionId?: string;
+  readonly makeRuntime: () => Effect.Effect<
+    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    never,
+    Scope.Scope
+  >;
+}) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const host = yield* ProviderHost.ProviderHost;
+    const random = yield* SecureRandom.SecureRandom;
+    const tmp = yield* fs.makeTempDirectoryScoped({ prefix: `t3-${input.label}-` });
+    const instanceId = ProviderInstanceId.make(input.label);
+    const threadId = ThreadId.make(`thread:${input.label}`);
+    const initialModel = input.initialModel ?? ANTIGRAVITY_DEFAULT_MODEL;
+    const selfInvocation = yield* resolveSelfInvocation();
+    const flavor: AcpAdapterFlavor =
+      input.kind === "generic"
+        ? {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            runtimeHarness: "ACP",
+            capabilities: AntigravityProviderCapabilities,
+            resumeMethod: "resume",
+            preferResumeSession: true,
+            makeRuntime: input.makeRuntime,
+          }
+        : withoutProfileHooks(
+            makeAntigravityAcpAdapterFlavor({
+              instanceId,
+              profileDirectory: tmp,
+              selfInvocation,
+              makeRuntime: input.makeRuntime,
+              withProcess: (_stop, task) => task,
+              defaultModel: Effect.undefined,
+              random,
+              fileSystem: fs,
+              path,
+              host,
+            }),
+          );
+    const adapter = yield* makeAcpAdapter({ instanceId, selfInvocation, flavor });
+    const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      cwd: tmp,
+    });
+    const session = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make(`provider-session-${input.label}`),
+      modelSelection: { instanceId, model: initialModel },
+      runtimePolicy,
+    });
+    const existingThread = yield* session.ensureThread({
+      threadId,
+      modelSelection: { instanceId, model: initialModel },
+      runtimePolicy,
+    });
+    const providerThread =
+      input.resumedSessionId === undefined
+        ? existingThread
+        : {
+            ...existingThread,
+            nativeThreadRef: {
+              ...existingThread.nativeThreadRef!,
+              nativeId: input.resumedSessionId,
+            },
+          };
+    const terminalQueue = yield* Queue.unbounded<void>();
+    const collector = yield* session.events.pipe(
+      Stream.runForEach((event) =>
+        event.type === "turn.terminal" ? Queue.offer(terminalQueue, undefined) : Effect.void,
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const now = yield* DateTime.now;
+    const turnInput = (ordinal: number, messageText: string, model: string) =>
+      makeTurnInput({
+        threadId,
+        providerThread,
+        instanceId,
+        now,
+        ordinal,
+        messageText,
+        modelSelection: { instanceId, model },
+        runtimePolicy,
+      });
+    return {
+      instanceId,
+      threadId,
+      runtimePolicy,
+      session,
+      providerThread,
+      terminalQueue,
+      collector,
+      turnInput,
+    };
+  });
+
+describe("ACP empty model catalog startup handling", () => {
+  it.effect(
+    "tears down and restarts an Antigravity runtime that started without an available model list on startTurn",
+    () =>
+      Effect.gen(function* () {
+        const onlineOptions = [
+          selectModelOption("gemini-4-neon", [{ value: "gemini-4-neon", name: "Gemini Neon" }]),
+        ];
+        let runtimeCount = 0;
+        let closedRuntimes = 0;
+        const resumedByRuntime: Array<number> = [];
+        const promptedByRuntime: Array<number> = [];
+
+        const fixture = yield* openAcpFixture({
+          label: "ag-empty-catalog",
+          resumedSessionId: "session-empty-catalog",
+          makeRuntime: () => {
+            const index = ++runtimeCount;
+            const online = index >= 2;
+            return createMockRuntime({
+              index,
+              configOptions: online ? onlineOptions : [],
+              rejectModel: () => !online,
+              onResume: (i) => resumedByRuntime.push(i),
+              onPrompt: (i) => promptedByRuntime.push(i),
+              onClose: () => {
+                closedRuntimes += 1;
+              },
+            });
+          },
+        });
+
+        const firstAttempt = yield* fixture.session
+          .startTurn(fixture.turnInput(1, "Attempt during outage", "gemini-4-neon"))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(firstAttempt));
+        if (Exit.isFailure(firstAttempt)) {
+          const failureError = Cause.squash(
+            firstAttempt.cause,
+          ) as ProviderAdapter.ProviderAdapterTurnStartError;
+          assert.equal(failureError.refusedBeforePrompt, true);
+          assert.equal(
+            makeProviderFailure({ cause: firstAttempt.cause }).message,
+            'The agent started without an available model list, so it could not select "gemini-4-neon". Check the provider connection and retry.',
+          );
+        }
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 1);
+        assert.deepEqual(resumedByRuntime, [1]);
+        assert.deepEqual(promptedByRuntime, []);
+
+        yield* fixture.session.startTurn(
+          fixture.turnInput(2, "Retry after recovery", "gemini-4-neon"),
+        );
+        yield* Queue.take(fixture.terminalQueue);
+        yield* Fiber.interrupt(fixture.collector);
+        assert.equal(runtimeCount, 2);
+        assert.deepEqual(resumedByRuntime, [1, 2]);
+        assert.deepEqual(promptedByRuntime, [2]);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "tears down and restarts an Antigravity runtime when resumeThread sees an empty model list",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "session-resume-empty";
+        const onlineOptions = [
+          selectModelOption("gemini-4-neon", [{ value: "gemini-4-neon", name: "Gemini Neon" }]),
+        ];
+        let runtimeCount = 0;
+        let closedRuntimes = 0;
+
+        const fixture = yield* openAcpFixture({
+          label: "ag-resume-empty",
+          resumedSessionId: sessionId,
+          makeRuntime: () => {
+            const index = ++runtimeCount;
+            const online = index >= 2;
+            return createMockRuntime({
+              index,
+              configOptions: online ? onlineOptions : [],
+              rejectModel: () => !online,
+              onClose: () => {
+                closedRuntimes += 1;
+              },
+            });
+          },
+        });
+        const modelSelection = { instanceId: fixture.instanceId, model: "gemini-4-neon" };
+
+        const firstResume = yield* fixture.session
+          .resumeThread({
+            threadId: fixture.threadId,
+            providerThread: fixture.providerThread,
+            modelSelection,
+            runtimePolicy: fixture.runtimePolicy,
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(firstResume));
+        if (Exit.isFailure(firstResume)) {
+          assert.equal(
+            makeProviderFailure({ cause: firstResume.cause }).message,
+            'The agent started without an available model list, so it could not select "gemini-4-neon". Check the provider connection and retry.',
+          );
+        }
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 1);
+
+        const secondResume = yield* fixture.session.resumeThread({
+          threadId: fixture.threadId,
+          providerThread: fixture.providerThread,
+          modelSelection,
+          runtimePolicy: fixture.runtimePolicy,
+        });
+        yield* Fiber.interrupt(fixture.collector);
+        assert.equal(secondResume.nativeThreadRef?.nativeId, sessionId);
+        assert.equal(runtimeCount, 2);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps a healthy Antigravity runtime alive when it rejects an unlisted model against a non-empty catalog",
+    () =>
+      Effect.gen(function* () {
+        const configOptions = [
+          selectModelOption("gemini-helium", [{ value: "gemini-helium", name: "Gemini Helium" }]),
+        ];
+        let runtimeCount = 0;
+        let closedRuntimes = 0;
+
+        const fixture = yield* openAcpFixture({
+          label: "ag-refused-model",
+          initialModel: "gemini-helium",
+          makeRuntime: () =>
+            createMockRuntime({
+              index: ++runtimeCount,
+              configOptions,
+              rejectModel: (value) => value !== "gemini-helium",
+              onClose: () => {
+                closedRuntimes += 1;
+              },
+            }),
+        });
+        const refused = yield* fixture.session
+          .startTurn(fixture.turnInput(1, "Invalid model", "gemini-removed"))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(refused));
+        if (Exit.isFailure(refused)) {
+          const failureError = Cause.squash(
+            refused.cause,
+          ) as ProviderAdapter.ProviderAdapterTurnStartError;
+          assert.equal(failureError.refusedBeforePrompt, true);
+          assert.equal(
+            makeProviderFailure({ cause: refused.cause }).message,
+            'The agent did not accept the model "gemini-removed". Choose another model for this provider, then retry.',
+          );
+        }
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 0);
+
+        yield* fixture.session.startTurn(
+          fixture.turnInput(2, "Valid model on same runtime", "gemini-helium"),
+        );
+        yield* Queue.take(fixture.terminalQueue);
+        yield* Fiber.interrupt(fixture.collector);
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 0);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "tears down and restarts a generic ACP runtime whose model option has an empty choice list",
+    () =>
+      Effect.gen(function* () {
+        let runtimeCount = 0;
+        let closedRuntimes = 0;
+
+        const fixture = yield* openAcpFixture({
+          label: "acp-empty-choices",
+          kind: "generic",
+          initialModel: "default",
+          resumedSessionId: "session-generic-empty",
+          makeRuntime: () => {
+            const index = ++runtimeCount;
+            const online = index >= 2;
+            return createMockRuntime({
+              index,
+              configOptions: [
+                selectModelOption(
+                  online ? "model-a" : "",
+                  online ? [{ value: "model-a", name: "Model A" }] : [],
+                ),
+              ],
+              onClose: () => {
+                closedRuntimes += 1;
+              },
+            });
+          },
+        });
+
+        const firstAttempt = yield* fixture.session
+          .startTurn(fixture.turnInput(1, "Attempt with empty choices", "model-a"))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(firstAttempt));
+        if (Exit.isFailure(firstAttempt)) {
+          assert.equal(
+            makeProviderFailure({ cause: firstAttempt.cause }).message,
+            'The agent started without an available model list, so it could not select "model-a". Check the provider connection and retry.',
+          );
+        }
+        assert.equal(runtimeCount, 1);
+        assert.equal(closedRuntimes, 1);
+
+        yield* fixture.session.startTurn(
+          fixture.turnInput(2, "Retry with populated choices", "model-a"),
+        );
+        yield* Queue.take(fixture.terminalQueue);
+        yield* Fiber.interrupt(fixture.collector);
+        assert.equal(runtimeCount, 2);
+      }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+});
