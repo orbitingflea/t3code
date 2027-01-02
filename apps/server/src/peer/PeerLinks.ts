@@ -345,7 +345,8 @@ const make = Effect.gen(function* () {
   const buildContext = yield* Effect.context<never>();
   const buildInit = Context.getOrUndefined(buildContext, FetchHttpClient.RequestInit);
   const buildFetch = Context.getOrUndefined(buildContext, FetchHttpClient.Fetch);
-  const hasCustomBuildFetch = buildFetch !== undefined && buildFetch !== globalThis.fetch;
+  const customBuildFetch =
+    buildFetch !== undefined && buildFetch !== globalThis.fetch ? buildFetch : undefined;
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
     Effect.flatMap(Effect.context<never>(), (context) => {
       const callInit = Context.getOrUndefined(context, FetchHttpClient.RequestInit);
@@ -355,9 +356,12 @@ const make = Effect.gen(function* () {
         ...callInit,
         redirect: "manual",
       });
-      return hasCustomBuildFetch || (callFetch !== undefined && callFetch !== globalThis.fetch)
-        ? withRedirect
-        : Effect.provideService(withRedirect, FetchHttpClient.Fetch, peerFetch.fetch);
+      if (callFetch !== undefined && callFetch !== globalThis.fetch) return withRedirect;
+      return Effect.provideService(
+        withRedirect,
+        FetchHttpClient.Fetch,
+        customBuildFetch ?? peerFetch.fetch,
+      );
     }),
   );
 

@@ -43,7 +43,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
@@ -76,7 +75,13 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
-import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
+import {
+  descriptorOf,
+  layerLinkingEnvironment,
+  linkTo,
+  servePeer,
+  serveRaw,
+} from "../PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
@@ -2429,20 +2434,9 @@ it.live("never follows a peer's redirect when uploading a handoff bundle", () =>
       const path = yield* Path.Path;
       const { root, laptopRepo, boxRepo } = yield* makeRepos;
       const received = yield* Ref.make<ReadonlyArray<string>>([]);
-      const elsewhere = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
-        Effect.flatMap((server) =>
-          Effect.gen(function* () {
-            yield* HttpServer.serve(
-              Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-                Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
-                  Effect.as(HttpServerResponse.empty({ status: 404 })),
-                ),
-              ),
-            ).pipe(Layer.build);
-            const address = (yield* HttpServer.HttpServer).address;
-            if (address._tag === "UnixPathAddress") return yield* Effect.die("expected TCP");
-            return `http://127.0.0.1:${address.port}`;
-          }).pipe(Effect.provideContext(server)),
+      const elsewhere = yield* serveRaw((request) =>
+        Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
+          Effect.as(HttpServerResponse.empty({ status: 404 })),
         ),
       );
       const redirectUploads = HttpRouter.middleware(

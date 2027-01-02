@@ -24,7 +24,6 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as TestClock from "effect/testing/TestClock";
@@ -46,6 +45,7 @@ import {
   linkTo,
   type ServedPeer,
   servePeer,
+  serveRaw,
 } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
@@ -267,20 +267,9 @@ it.effect("uses PeerNameLookup and refuses redirects when asking for a client pa
     Effect.gen(function* () {
       const received = yield* Ref.make<ReadonlyArray<string>>([]);
       const redirectTo = yield* Ref.make<string | null>(null);
-      const elsewhere = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
-        Effect.flatMap((server) =>
-          Effect.gen(function* () {
-            yield* HttpServer.serve(
-              Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-                Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
-                  Effect.as(HttpServerResponse.empty({ status: 404 })),
-                ),
-              ),
-            ).pipe(Layer.build);
-            const address = (yield* HttpServer.HttpServer).address;
-            if (address._tag === "UnixPathAddress") return yield* Effect.die("expected TCP");
-            return `http://127.0.0.1:${address.port}`;
-          }).pipe(Effect.provideContext(server)),
+      const elsewhere = yield* serveRaw((request) =>
+        Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
+          Effect.as(HttpServerResponse.empty({ status: 404 })),
         ),
       );
       const redirectMiddleware = HttpRouter.middleware(

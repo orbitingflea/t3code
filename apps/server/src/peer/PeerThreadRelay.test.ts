@@ -34,7 +34,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -62,7 +61,13 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
+import {
+  descriptorOf,
+  layerLinkingEnvironment,
+  linkTo,
+  servePeer,
+  serveRaw,
+} from "./PeerLinks.testkit.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
@@ -553,20 +558,9 @@ it.effect("uses PeerNameLookup and refuses redirects when reading a linked threa
     Effect.gen(function* () {
       const received = yield* Ref.make<ReadonlyArray<string>>([]);
       const redirectTo = yield* Ref.make<string | null>(null);
-      const elsewhere = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
-        Effect.flatMap((server) =>
-          Effect.gen(function* () {
-            yield* HttpServer.serve(
-              Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-                Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
-                  Effect.as(HttpServerResponse.empty({ status: 404 })),
-                ),
-              ),
-            ).pipe(Layer.build);
-            const address = (yield* HttpServer.HttpServer).address;
-            if (address._tag === "UnixPathAddress") return yield* Effect.die("expected TCP");
-            return `http://127.0.0.1:${address.port}`;
-          }).pipe(Effect.provideContext(server)),
+      const elsewhere = yield* serveRaw((request) =>
+        Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
+          Effect.as(HttpServerResponse.empty({ status: 404 })),
         ),
       );
       const redirectMiddleware = HttpRouter.middleware(

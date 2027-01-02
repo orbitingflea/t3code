@@ -19,8 +19,6 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpServer from "effect/http/HttpServer";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -34,6 +32,7 @@ import {
   descriptorOf,
   layerLinkingEnvironment,
   servePeer,
+  serveRaw,
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -257,25 +256,6 @@ it.effect("the peer names a linked environment by its current name after it is r
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
-
-/** A bare HTTP server on a socket of its own, answering with `handle`. */
-const serveRaw = <E, R>(
-  handle: (
-    request: HttpServerRequest.HttpServerRequest,
-  ) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
-) =>
-  Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
-    Effect.flatMap((server) =>
-      Effect.gen(function* () {
-        yield* HttpServer.serve(Effect.flatMap(HttpServerRequest.HttpServerRequest, handle)).pipe(
-          Layer.build,
-        );
-        const address = (yield* HttpServer.HttpServer).address;
-        if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
-        return `http://127.0.0.1:${address.port}`;
-      }).pipe(Effect.provideContext(server)),
-    ),
-  );
 
 it.effect("never follows a peer's redirect with the pairing code", () =>
   Effect.scoped(
