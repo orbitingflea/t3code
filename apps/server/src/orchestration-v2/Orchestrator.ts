@@ -361,6 +361,7 @@ import {
   changesLine,
   firstInNextTurn,
   isAutomaticMessage,
+  isPullRequestUpdate,
   linePlaces,
   moveToNextTurn,
   nextInLine,
@@ -11799,11 +11800,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const lineBefore = releasesQueue
       ? releaseToLine(waiting.line, (id) => heldMessageIds.has(id))
       : waiting.line;
-    const isPullRequestUpdate = (
-      message: Pick<OrchestrationV2ConversationMessage, "notification"> | undefined,
-    ) =>
-      message?.notification?.source.kind === "monitor" &&
-      message.notification.source.pullRequest !== undefined;
     const withMessage = (line: ThreadLine["live"]) => {
       if (steerFollowUpSource !== undefined) return returnToFront(line, command.messageId);
       if (goalCommand !== null && queuedRunStop !== undefined) {
@@ -18209,8 +18205,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         target === undefined
           ? []
           : queuedRuns.slice(queuedRuns.indexOf(target) + (landsAfter ? 1 : 0));
-      const before =
+      const requestedBefore =
         following.map((run) => run.userMessageId).find((id) => others.includes(id)) ?? null;
+      const firstPrUpdate = !isPullRequestUpdate(movingMessage)
+        ? (others.find((id) =>
+            isPullRequestUpdate(projection.messages.find((message) => message.id === id)),
+          ) ?? null)
+        : null;
+      const before =
+        firstPrUpdate !== null &&
+        (requestedBefore === null ||
+          others.indexOf(requestedBefore) > others.indexOf(firstPrUpdate))
+          ? firstPrUpdate
+          : requestedBefore;
       return applyToLine(line, ...movingIds.map((id) => ({ type: "move", id, before }) as const));
     };
     const { line } = yield* threadLine(projection).pipe(mapDispatchError(command));
