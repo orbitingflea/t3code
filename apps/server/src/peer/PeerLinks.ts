@@ -305,10 +305,7 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
 const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
   peer.capabilities.mcpModeLimitHeader === true && peer.capabilities.linkFence === true;
 
-/**
- * Reads services already bound inside `client` (for example via
- * `FetchHttpClient.layer.pipe(Layer.provide(...))`) without sending a request.
- */
+/** Reads context bound inside `client` without sending a request; `None` behind `HttpClient.transform`. */
 const readClientContext = (client: HttpClient.HttpClient) =>
   Effect.suspend(() => {
     const sentinel = Symbol("peer-http-client-context");
@@ -324,7 +321,9 @@ const readClientContext = (client: HttpClient.HttpClient) =>
         Effect.updateContext((_: Context.Context<never>) => Context.empty()),
         Effect.catch(() => Effect.void),
         Effect.catchDefect((defect) => (defect === sentinel ? Effect.void : Effect.die(defect))),
-        Effect.map(() => seen ?? Context.empty()),
+        Effect.map(() =>
+          seen !== undefined && seen.mapUnsafe.size > 0 ? Option.some(seen) : Option.none(),
+        ),
       );
   });
 
@@ -368,8 +367,12 @@ const make = Effect.gen(function* () {
     (made) => Effect.promise(() => made.close()),
   );
   const clientContext = yield* readClientContext(httpClient);
-  const clientInit = Context.getOrUndefined(clientContext, FetchHttpClient.RequestInit);
-  const clientFetch = Context.getOrUndefined(clientContext, FetchHttpClient.Fetch);
+  const clientInit = Option.isSome(clientContext)
+    ? Context.getOrUndefined(clientContext.value, FetchHttpClient.RequestInit)
+    : undefined;
+  const clientFetch = Option.isSome(clientContext)
+    ? Context.getOrUndefined(clientContext.value, FetchHttpClient.Fetch)
+    : undefined;
   const buildContext = yield* Effect.context<never>();
   const buildInit = Context.getOrUndefined(buildContext, FetchHttpClient.RequestInit);
   const buildFetch = Context.getOrUndefined(buildContext, FetchHttpClient.Fetch);
@@ -378,6 +381,9 @@ const make = Effect.gen(function* () {
     : !isDefaultOutboundFetch(clientFetch)
       ? clientFetch
       : undefined;
+  const defaultFetch = Option.isSome(clientContext)
+    ? (customBuildFetch ?? peerFetch.fetch)
+    : customBuildFetch;
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
     Effect.flatMap(Effect.context<never>(), (context) => {
       const callInit = Context.getOrUndefined(context, FetchHttpClient.RequestInit);
@@ -389,11 +395,16 @@ const make = Effect.gen(function* () {
         redirect: "manual",
       });
       if (!isDefaultOutboundFetch(callFetch)) return withRedirect;
-      return Effect.provideService(
-        withRedirect,
-        FetchHttpClient.Fetch,
-        customBuildFetch ?? peerFetch.fetch,
-      );
+      if (defaultFetch !== undefined) {
+        return Effect.provideService(withRedirect, FetchHttpClient.Fetch, defaultFetch);
+      }
+      // `httpClient` is wrapped (e.g. `HttpClient.timeout`) so any fetch bound inside it is
+      // hidden; drop a default outer fetch so `Context.merge` does not overwrite the inner one.
+      return callFetch === undefined
+        ? withRedirect
+        : Effect.updateContext(withRedirect, (current: Context.Context<never>) =>
+            Context.omit(FetchHttpClient.Fetch)(current),
+          );
     }),
   );
 
