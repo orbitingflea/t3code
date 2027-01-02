@@ -7379,7 +7379,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (flavor.toolDaemonOutlivesPrompt !== undefined) {
             if (flavor.toolDaemonOutlivesPrompt(toolCall)) {
               context.daemonToolCallIds.add(toolCall.toolCallId);
-            } else if (incoming.data.rawInput !== undefined && incoming.data.rawInput !== null) {
+            } else if (
+              incoming.data.rawInput !== undefined &&
+              incoming.data.rawInput !== null &&
+              (unknownRecord(incoming.data.rawInput) === undefined ||
+                Object.keys(unknownRecord(incoming.data.rawInput)!).length > 0)
+            ) {
               context.daemonToolCallIds.delete(toolCall.toolCallId);
             }
           }
@@ -12652,7 +12657,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (openAgentRequests.size > 0) return true;
           if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return true;
           for (const tool of context.tools.values()) {
-            if (ignoreTool?.(tool) === true) continue;
+            if (ignoreTool?.(tool) === true || isDaemonTool(context, tool)) continue;
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running" || status === "waiting") return true;
           }
@@ -15255,6 +15260,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           return owner.nativeThreadId === context.nativeThreadId &&
                             tool !== undefined &&
                             toolStatus(tool.status) === "running" &&
+                            !isDaemonTool(owner, tool) &&
                             outlives(tool)
                             ? [toolCallId]
                             : [];

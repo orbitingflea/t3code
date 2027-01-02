@@ -535,6 +535,15 @@ describe("AntigravityAdapter idle daemon pinning", () => {
                 yield* emit({
                   sessionId: "mock-session-1",
                   update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "daemon_detach",
+                    status: "in_progress",
+                    rawInput: {},
+                  },
+                });
+                yield* emit({
+                  sessionId: "mock-session-1",
+                  update: {
                     sessionUpdate: "agent_message_chunk",
                     content: { type: "text", text: "Started daemon." },
                   },
