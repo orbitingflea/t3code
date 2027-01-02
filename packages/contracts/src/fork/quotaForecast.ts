@@ -57,6 +57,7 @@ const GetQuotaForecastHistoryInput = Schema.Struct({
   provider: Schema.optional(QuotaForecastProvider),
   stepSeconds: Schema.optional(Schema.Number),
   limit: Schema.optional(PositiveInt),
+  skipSourceIds: Schema.optional(Schema.Array(UsageLimitSourceId)),
   force: Schema.optional(Schema.Boolean),
 });
 export type GetQuotaForecastHistoryInput = typeof GetQuotaForecastHistoryInput.Type;

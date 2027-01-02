@@ -19,14 +19,17 @@ export interface SwrCache<V, E = never> {
   readonly get: (
     key: string,
     fetch: Effect.Effect<V, E>,
-    options?: { readonly force?: boolean | undefined },
+    options?: {
+      readonly force?: boolean | undefined;
+      readonly staleMaxAgeMs?: number | undefined;
+    },
   ) => Effect.Effect<V, E>;
   readonly warm: (
     key: string,
     fetch: Effect.Effect<V, E>,
     warmTtlMs?: number,
   ) => Effect.Effect<void>;
-  readonly peek: (key: string) => V | undefined;
+  readonly peek: (key: string) => Effect.Effect<V | undefined>;
   readonly staleError: (key: string) => Effect.Effect<E | undefined>;
 }
 
@@ -143,10 +146,15 @@ export const makeSwrCache = Effect.fn("SwrCache.make")(function* <V, E = never>(
   const get: SwrCache<V, E>["get"] = Effect.fn("SwrCache.get")(function* (
     key: string,
     fetch: Effect.Effect<V, E>,
-    getOptions?: { readonly force?: boolean | undefined },
+    getOptions?: {
+      readonly force?: boolean | undefined;
+      readonly staleMaxAgeMs?: number | undefined;
+    },
   ) {
     const nowMs = yield* Clock.currentTimeMillis;
     const cached = entries.get(key);
+    const staleMaxAgeMs = getOptions?.staleMaxAgeMs ?? options.staleMaxAgeMs;
+    const ttlMs = Math.min(options.ttlMs, staleMaxAgeMs);
 
     if (getOptions?.force) {
       if (
@@ -162,10 +170,10 @@ export const makeSwrCache = Effect.fn("SwrCache.make")(function* <V, E = never>(
 
     if (cached !== undefined) {
       const ageMs = nowMs - cached.fetchedAtMs;
-      if (ageMs < options.ttlMs) {
+      if (ageMs < ttlMs) {
         return cached.value;
       }
-      if (ageMs < options.staleMaxAgeMs && isStaleUsable(cached.value)) {
+      if (ageMs < staleMaxAgeMs && isStaleUsable(cached.value)) {
         const lastAttempt = lastAttemptAt.get(key) ?? Number.NEGATIVE_INFINITY;
         if (!inFlight.has(key) && nowMs - lastAttempt >= options.retryCooldownMs) {
           yield* startFetch(key, fetch, false);
@@ -205,10 +213,17 @@ export const makeSwrCache = Effect.fn("SwrCache.make")(function* <V, E = never>(
       : undefined;
   });
 
+  const peek: SwrCache<V, E>["peek"] = Effect.fn("SwrCache.peek")(function* (key: string) {
+    const cached = entries.get(key);
+    if (cached === undefined) return undefined;
+    const nowMs = yield* Clock.currentTimeMillis;
+    return nowMs - cached.fetchedAtMs < options.staleMaxAgeMs ? cached.value : undefined;
+  });
+
   return {
     get,
     warm,
-    peek: (key) => entries.get(key)?.value,
+    peek,
     staleError,
   };
 });

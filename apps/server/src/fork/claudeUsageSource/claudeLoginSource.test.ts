@@ -94,6 +94,10 @@ const redeemClaudeReset = (claim: {
   revokeAccessBeforeRedeem?: boolean;
   refreshUsageBeforeRedeem?: boolean;
   unreadableLaterSource?: boolean;
+  launchArgs?: string;
+  extraEnv?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
+  userSettings?: Record<string, unknown>;
+  managedSettings?: Record<string, unknown>;
   settingsSources?: ReadonlyArray<{ readonly settings: Record<string, unknown> }>;
   source?: Partial<Pick<UsageLimitSourceConfig, "enabled" | "managementKey">>;
   hub?: {
@@ -126,11 +130,20 @@ const redeemClaudeReset = (claim: {
       accountConfigFile,
       '{"oauthAccount":{"emailAddress":"test@example.com","organizationUuid":"fake-org"}}',
     );
+    if (claim.userSettings) {
+      yield* fs.writeFileString(
+        path.join(claudeHomePath, "settings.json"),
+        JSON.stringify(claim.userSettings),
+      );
+    }
     let accountConfigReads = 0;
     const trackedFs = {
       ...fs,
       readFileString: (filePath: string, encoding?: string) =>
         Effect.suspend(() => {
+          if (claim.managedSettings && filePath === "/etc/claude-code/managed-settings.json") {
+            return Effect.succeed(JSON.stringify(claim.managedSettings));
+          }
           if (filePath === accountConfigFile) accountConfigReads += 1;
           return fs.readFileString(filePath, encoding);
         }),
@@ -216,13 +229,16 @@ const redeemClaudeReset = (claim: {
               },
             ]
           : []),
+        ...(claim.extraEnv
+          ? claim.extraEnv.map(({ name, value }) => ({ name, value, sensitive: false }))
+          : []),
       ],
       config: {
         enabled: true,
         binaryPath: claudePath,
         homePath: claudeHomePath,
         customModels: [],
-        launchArgs: "",
+        launchArgs: claim.launchArgs ?? "",
         autoCompactWindow: "",
         idleCompaction: "default",
       } satisfies ClaudeSettings,
@@ -427,6 +443,41 @@ describe("Claude logins held by a usage source", () => {
         expect(revoked.before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
         expect(revoked.outcome._tag).toBe("Failure");
         expect(revoked.direct).not.toContain("/api/organizations/fake-org/reset_rate_limits");
+      }),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "keeps using the matching source for standard ANTHROPIC_BASE_URL and bypasses it for custom endpoints or OAuth token overrides",
+    () =>
+      Effect.gen(function* () {
+        const standardApi = yield* redeemClaudeReset({
+          usageSourceOnly: true,
+          launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } })}'`,
+          hub: { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] },
+        });
+        expect(standardApi.before.usageLimits?.windows[0]?.usedPercent).toBe(100);
+        expect(standardApi.before.usageLimits?.unavailable).toBeUndefined();
+        expect(standardApi.viaHub).toContain("auth-files");
+
+        for (const override of [
+          {
+            launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://proxy.example/v1" } })}'`,
+          },
+          { extraEnv: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: "other-env-token" }] },
+          { userSettings: { env: { CLAUDE_CODE_OAUTH_TOKEN: "other-user-token" } } },
+          { managedSettings: { env: { CLAUDE_CODE_OAUTH_TOKEN: "other-managed-token" } } },
+        ]) {
+          const bypassed = yield* redeemClaudeReset({
+            usageSourceOnly: true,
+            ...override,
+            hub: { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] },
+          });
+          expect(bypassed.before.usageLimits?.unavailable).toMatchObject({
+            reason: "probeFailed",
+            message: "No usage source holds this Claude login.",
+          });
+          expect(bypassed.viaHub).toEqual([]);
+        }
       }),
   );
 });

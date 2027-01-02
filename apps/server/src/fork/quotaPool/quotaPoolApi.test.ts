@@ -208,6 +208,7 @@ const alwaysAllowBackground = Layer.succeed(BackgroundPolicy.BackgroundPolicy, {
     latestActivityAt: null,
   }),
   shouldRunScopeWork: () => Effect.succeed(true),
+  shouldRunHostWork: Effect.succeed(true),
   reportClientActivity: () => Effect.void,
   onClientConnected: () => Effect.void,
   onClientDisconnected: () => Effect.void,
@@ -1048,6 +1049,251 @@ describe("quotaPoolApi", () => {
           "Bearer token-acct-b",
           "Bearer token-acct-c",
         ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "preserves remembered pool IDs across temporary settings read failures and skips covered sources on refreshSkipping",
+    () =>
+      Effect.gen(function* () {
+        const coveredId = UsageLimitSourceId.make("pool-covered");
+        const separateId = UsageLimitSourceId.make("pool-separate");
+        let failSettings = false;
+        let failCovered = false;
+        const requestedUrls: string[] = [];
+
+        const httpLayer = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              requestedUrls.push(request.url);
+              if (request.url.includes(":8731")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  failCovered
+                    ? new Response("down", { status: 502 })
+                    : Response.json({
+                        ...SAMPLE_USAGE_PAYLOAD,
+                        pool_id: "pool-shared",
+                        visibility_scope: "scoped",
+                      }),
+                );
+              }
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  ...SAMPLE_USAGE_PAYLOAD,
+                  pool_id: "pool-other",
+                  visibility_scope: "full",
+                }),
+              );
+            }),
+          ),
+        );
+
+        const baseSettingsLayer = ServerSettings.layerTest({
+          usageLimitSources: {
+            [coveredId]: {
+              kind: "pool",
+              label: "Covered",
+              url: "http://127.0.0.1:8731",
+              managementKey: "secret-key",
+              enabled: true,
+            },
+            [separateId]: {
+              kind: "pool",
+              label: "Separate",
+              url: "http://127.0.0.1:8732",
+              managementKey: "secret-key",
+              enabled: true,
+            },
+          },
+        });
+        const realSettings = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.provide(baseSettingsLayer),
+        );
+        const flakySettingsLayer = Layer.succeed(ServerSettings.ServerSettingsService, {
+          ...realSettings,
+          getSettings: Effect.suspend(() =>
+            failSettings ? Effect.fail("settings read error" as never) : realSettings.getSettings,
+          ),
+        });
+
+        const testEnv = Layer.mergeAll(
+          httpLayer,
+          flakySettingsLayer,
+          emptySecretResolver,
+          alwaysAllowBackground,
+          serverConfigLayer,
+          Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
+        );
+
+        yield* Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.make;
+          yield* sources.refresh;
+          expect((yield* sources.current).find((s) => s.id === coveredId)?.poolId).toBe(
+            "pool-shared",
+          );
+
+          failSettings = true;
+          yield* sources.refresh;
+          expect((yield* sources.current).find((s) => s.id === coveredId)?.poolId).toBe(
+            "pool-shared",
+          );
+
+          failSettings = false;
+          failCovered = true;
+          requestedUrls.length = 0;
+          yield* sources.refreshSkipping(new Set([coveredId]));
+          expect(requestedUrls.some((url) => url.includes(":8731"))).toBe(false);
+          expect(requestedUrls.some((url) => url.includes(":8732"))).toBe(true);
+          expect((yield* sources.current).find((s) => s.id === coveredId)?.poolId).toBe(
+            "pool-shared",
+          );
+
+          yield* sources.refresh;
+          expect((yield* sources.current).find((s) => s.id === coveredId)).toMatchObject({
+            poolId: "pool-shared",
+            error: expect.any(String),
+          });
+        }).pipe(Effect.scoped, Effect.provide(testEnv));
+      }),
+  );
+
+  it.effect(
+    "caps short-window staleness, preserves negative end offsets, skips covered pools, and does not background-poll global resets",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_S * 1000);
+        const coveredId = UsageLimitSourceId.make("pool-covered");
+        const separateId = UsageLimitSourceId.make("pool-separate");
+        let separateCalls = 0;
+        let coveredCalls = 0;
+        let trackerCalls = 0;
+
+        const literalSettingsLayer = ServerSettings.layerTest({
+          usageLimitSources: {
+            [coveredId]: {
+              kind: "pool",
+              label: "Covered Pool",
+              url: "http://127.0.0.1:8731",
+              managementKey: "covered-key",
+              enabled: true,
+            },
+            [separateId]: {
+              kind: "pool",
+              label: "Separate Pool",
+              url: "http://127.0.0.1:8732",
+              managementKey: "separate-key",
+              enabled: true,
+            },
+          },
+        });
+        const httpLayer = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              if (request.url.includes("resets.com") || request.url.includes("claude-reset.com")) {
+                trackerCalls += 1;
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ data: { scheduled_reset: null } }),
+                );
+              }
+              if (request.url.includes(":8731")) {
+                coveredCalls += 1;
+                return HttpClientResponse.fromWeb(request, new Response("down", { status: 503 }));
+              }
+              separateCalls += 1;
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  ...SAMPLE_HISTORY_PAYLOAD,
+                  retention_days: separateCalls,
+                }),
+              );
+            }),
+          ),
+        );
+
+        const warmEnv = Layer.mergeAll(
+          httpLayer,
+          literalSettingsLayer,
+          emptySecretResolver,
+          alwaysAllowBackground,
+          serverConfigLayer,
+        );
+        const layer = QuotaForecastService.layer.pipe(Layer.provide(warmEnv));
+
+        yield* Effect.gen(function* () {
+          const forecast = yield* QuotaForecastService.QuotaForecastService;
+
+          const initial = yield* forecast.getHistory({
+            since: NOW_S - 660,
+            until: NOW_S - 60,
+            stepSeconds: 60,
+            skipSourceIds: [coveredId],
+          });
+          expect(initial.sources).toHaveLength(1);
+          expect(initial.sources[0]?.sourceId).toBe(separateId);
+          expect(initial.sources[0]?.retentionDays).toBe(1);
+          expect(coveredCalls).toBe(0);
+          expect(separateCalls).toBe(1);
+
+          yield* TestClock.adjust("2 minutes");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(coveredCalls).toBe(0);
+          expect(separateCalls).toBe(2);
+
+          const afterWarm = yield* forecast.getHistory({
+            since: NOW_S + 120 - 660,
+            until: NOW_S + 120 - 60,
+            stepSeconds: 60,
+            skipSourceIds: [coveredId],
+          });
+          expect(afterWarm.sources[0]?.retentionDays).toBe(2);
+          expect(separateCalls).toBe(2);
+
+          yield* forecast.getGlobalResets({});
+          expect(trackerCalls).toBe(3);
+
+          yield* TestClock.adjust("14 minutes");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(trackerCalls).toBe(3);
+        }).pipe(Effect.provide(layer));
+
+        const standaloneEnv = Layer.mergeAll(
+          httpLayer,
+          literalSettingsLayer,
+          emptySecretResolver,
+          alwaysAllowBackground,
+          serverConfigLayer,
+          Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
+        );
+        yield* Effect.gen(function* () {
+          const standaloneForecast = yield* QuotaForecastService.make;
+          const baseNow = NOW_S + 16 * 60;
+          const tenMinStart = yield* standaloneForecast.getHistory({
+            since: baseNow - 600,
+            until: baseNow,
+            stepSeconds: 60,
+            skipSourceIds: [coveredId],
+          });
+          const beforeFourteenMin = separateCalls;
+          yield* TestClock.adjust("14 minutes");
+          const tenMinAfterFourteenMin = yield* standaloneForecast.getHistory({
+            since: baseNow + 14 * 60 - 600,
+            until: baseNow + 14 * 60,
+            stepSeconds: 60,
+            skipSourceIds: [coveredId],
+          });
+          expect(tenMinAfterFourteenMin.sources[0]?.retentionDays).not.toBe(
+            tenMinStart.sources[0]?.retentionDays,
+          );
+          expect(separateCalls).toBe(beforeFourteenMin + 1);
+        }).pipe(Effect.scoped, Effect.provide(standaloneEnv));
       }).pipe(Effect.scoped),
   );
 });

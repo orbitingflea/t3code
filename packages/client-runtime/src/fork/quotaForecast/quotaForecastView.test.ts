@@ -845,7 +845,7 @@ describe("quotaForecastView", () => {
     const shown = environments(full);
     const alone = new Map([...shown].filter(([id]) => id === failing));
     const skipped: boolean[] = [];
-    for (const selected of [shown, shown, alone, alone, shown]) {
+    for (const selected of [shown, shown, alone, alone, shown, alone]) {
       await refreshUsageLimits(
         selected,
         failing,
@@ -853,7 +853,70 @@ describe("quotaForecastView", () => {
         true,
       );
     }
-    expect(skipped).toEqual([true, false]);
+    expect(skipped).toEqual([true, false, false]);
+
+    const mixedEnv = EnvironmentId.make("env-mixed");
+    const coveredId = UsageLimitSourceId.make("pool-covered");
+    const separateId = UsageLimitSourceId.make("pool-separate");
+    const mixedPresentation = makePresentation("Mixed", [], {}, [
+      { ...source("shared", { error: "covered refused" }), id: coveredId },
+      { ...source("separate", { accounts: [account] }), id: separateId },
+    ]);
+    const mixedWithHub = new Map([
+      [hub, makePresentation("Hub", [], {}, [source("shared", full)])],
+      [mixedEnv, mixedPresentation],
+    ]);
+    const mixedAlone = new Map([[mixedEnv, mixedPresentation]]);
+    expect(limitsRefreshInput(mixedWithHub, mixedEnv)).toMatchObject({
+      skipLimitSources: false,
+      skipLimitSourceIds: [coveredId],
+    });
+    expect(limitsRefreshInput(mixedAlone, mixedEnv).skipLimitSourceIds).toBeUndefined();
+    expect(limitsRefreshKey(mixedWithHub)).not.toBe(limitsRefreshKey(mixedAlone));
+
+    const staleCovered = new Map([
+      [
+        hub,
+        makePresentation("Hub", [], {}, [
+          source("shared", {
+            coversWholePool: true,
+            accounts: [
+              {
+                ...account,
+                email: "alice@example.com",
+                workspaceId: "ws-current",
+              },
+            ],
+          }),
+        ]),
+      ],
+      [
+        failing,
+        makePresentation(
+          "Failing",
+          [
+            {
+              ...makeProvider("codex", [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 50 }]),
+              auth: { status: "authenticated", email: "alice@example.com" },
+            },
+          ],
+          {},
+          [
+            source("shared", {
+              coversWholePool: false,
+              accounts: [
+                {
+                  ...account,
+                  email: "alice@example.com",
+                  workspaceId: "ws-stale",
+                },
+              ],
+            }),
+          ],
+        ),
+      ],
+    ]);
+    expect(collectLimitAccounts(staleCovered)).toHaveLength(1);
 
     // Hiding every provider of the complete source leaves its pool covered.
     const notices = collectLimitNotices(environments(full), undefined, () => false);

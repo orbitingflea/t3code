@@ -807,6 +807,16 @@ describe("quotaForecastQueries", () => {
             yield* Queue.take(online.saved);
             yield* Queue.take(online.saved);
             expect(seenInputs.slice(-2).every((entry) => entry.force === true)).toBe(true);
+
+            unmountShort();
+            online.queries.refreshHistory(registry, presentations, ENV_ID);
+            yield* Queue.take(online.saved);
+            expect(seenInputs.at(-1)?.force).toBe(true);
+
+            yield* TestClock.adjust("2 minutes");
+            yield* awaitAtomResult(registry, shortAtom, { refresh: true });
+            yield* Queue.take(online.saved);
+            expect(seenInputs.at(-1)?.force).not.toBe(true);
           } finally {
             unmountShort();
             unmountLong();
@@ -838,6 +848,124 @@ describe("quotaForecastQueries", () => {
           expect(expiredShortExit._tag).toBe("Failure");
         } finally {
           offlineSixRegistry.dispose();
+        }
+      }),
+  );
+
+  it.effect(
+    "skips covered pool sources when requesting history from an environment with a separate pool",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const hubEnvId = EnvironmentId.make("env-hub");
+        const seenInputs: Array<{ readonly skipSourceIds?: ReadonlyArray<string> }> = [];
+        const records = new Map<string, string>();
+        const online = yield* makeHarness(
+          (input) =>
+            Effect.sync(() => {
+              seenInputs.push((input ?? {}) as { readonly skipSourceIds?: ReadonlyArray<string> });
+              return {
+                now: NOW_SECONDS,
+                sources: [
+                  {
+                    sourceId: UsageLimitSourceId.make("pool-separate"),
+                    label: "Separate",
+                    truncated: false,
+                    points: [{ ts: NOW_SECONDS - 60, accounts: [] }],
+                  },
+                ],
+              };
+            }),
+          records,
+          "connected",
+        );
+        const mixed = {
+          entry: { target: { _tag: "PrimaryConnectionTarget", label: "Mixed Env" } },
+          connection: { phase: "connected" },
+          serverConfig: {
+            providers: [],
+            settings: {
+              usageLimitSources: {
+                "pool-covered": { kind: "pool", url: "http://covered.test", enabled: true },
+                "pool-separate": { kind: "pool", url: "http://separate.test", enabled: true },
+              },
+            },
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("pool-covered"),
+                kind: "pool" as const,
+                label: "Covered",
+                endpoint: "http://covered.test",
+                poolId: "shared-pool",
+                coversWholePool: false,
+                checkedAt: "2030-06-15T12:00:00.000Z",
+                accounts: [],
+              },
+              {
+                id: UsageLimitSourceId.make("pool-separate"),
+                kind: "pool" as const,
+                label: "Separate",
+                endpoint: "http://separate.test",
+                poolId: "separate-pool",
+                coversWholePool: true,
+                checkedAt: "2030-06-15T12:00:00.000Z",
+                accounts: [],
+              },
+            ],
+          },
+          refusedRouteIds: [],
+        } as unknown as EnvironmentPresentationWithProviders;
+        const hub = {
+          entry: { target: { _tag: "PrimaryConnectionTarget", label: "Hub Env" } },
+          connection: { phase: "connected" },
+          serverConfig: {
+            providers: [],
+            settings: {
+              usageLimitSources: {
+                "hub-pool": { kind: "pool", url: "http://hub.test", enabled: true },
+              },
+            },
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("hub-pool"),
+                kind: "pool" as const,
+                label: "Hub",
+                endpoint: "http://hub.test",
+                poolId: "shared-pool",
+                coversWholePool: true,
+                checkedAt: "2030-06-15T12:00:00.000Z",
+                accounts: [],
+              },
+            ],
+          },
+          refusedRouteIds: [],
+        } as unknown as EnvironmentPresentationWithProviders;
+
+        const withHub = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+          [ENV_ID, mixed],
+          [hubEnvId, hub],
+        ]);
+        const withoutHub = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+          [ENV_ID, mixed],
+        ]);
+
+        const registry = AtomRegistry.make();
+        try {
+          yield* awaitAtomResult(
+            registry,
+            online.queries.historyAtom(withHub, ENV_ID, QUERY_INPUT),
+          );
+          yield* Queue.take(online.saved);
+          expect(seenInputs.at(-1)?.skipSourceIds).toEqual(["pool-covered"]);
+
+          yield* awaitAtomResult(
+            registry,
+            online.queries.historyAtom(withoutHub, ENV_ID, QUERY_INPUT),
+          );
+          yield* Queue.take(online.saved);
+          expect(seenInputs.at(-1)?.skipSourceIds).toBeUndefined();
+        } finally {
+          registry.dispose();
         }
       }),
   );

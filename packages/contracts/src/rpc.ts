@@ -52,6 +52,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
   EnvironmentId,
   IsoDateTime,
@@ -905,6 +906,8 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
     limitsOnly: Schema.optional(Schema.Boolean),
     /** With `limitsOnly`: leave usage limit sources alone; another environment answers for them. */
     skipLimitSources: Schema.optional(Schema.Boolean),
+    /** With `limitsOnly`: leave these usage limit sources alone while still refreshing the rest. */
+    skipLimitSourceIds: Schema.optional(Schema.Array(UsageLimitSourceId)),
     /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
     reloadSecrets: Schema.optional(Schema.Boolean),
     /**

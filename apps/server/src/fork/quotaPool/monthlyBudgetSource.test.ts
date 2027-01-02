@@ -171,4 +171,18 @@ describe("monthlyBudgetSource", () => {
       expect(recovered.error).toBeUndefined();
     }).pipe(Effect.scoped),
   );
+
+  it.effect("drops expired cached budgets after 24 hours when a refresh fails", () =>
+    Effect.gen(function* () {
+      const { source } = yield* makeSource([ok(payload({ label: "Expired Period" })), fail(3)]);
+      yield* TestClock.setTime(Date.parse("2026-12-31T23:00:00.000Z"));
+      expect((yield* source.getBudgets({})).budgets[0]?.label).toBe("Expired Period");
+
+      yield* TestClock.setTime(Date.parse("2027-01-02T00:00:00.000Z"));
+      const afterExpiry = (yield* source.getBudgets({})).budgets[0]!;
+      expect(afterExpiry.id).toBe("monthly-budget");
+      expect(afterExpiry.label).toBe("Budget");
+      expect(afterExpiry.error).toContain("code 3");
+    }).pipe(Effect.scoped),
+  );
 });
