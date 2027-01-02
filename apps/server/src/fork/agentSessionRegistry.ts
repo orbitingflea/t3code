@@ -2,6 +2,7 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   OrchestrationV2TurnItemJson,
 } from "@t3tools/contracts/orchestrationV2";
@@ -23,7 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
-import { isScheduledFreshRun } from "../orchestration-v2/contextBoundary.ts";
+import { scheduledRunTaskId } from "../orchestration-v2/contextBoundary.ts";
 import type { StoredEventsCommitHook } from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
@@ -184,6 +185,39 @@ export const makeCommitHook = Effect.gen(function* () {
     return providerThreads.filter((candidate) => candidate.lastRunOrdinal !== null);
   });
 
+  const firstRunPrompt = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
+  ) {
+    const { turnItems: byMessage } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      firstUserMessageItemForMessageId: run.userMessageId,
+    });
+    if (
+      byMessage.some(
+        (item) =>
+          item.type === "user_message" &&
+          (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn"),
+      )
+    ) {
+      return byMessage;
+    }
+    const firstRunPromptRows = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json
+      FROM orchestration_v2_projection_turn_items
+        INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+      WHERE inline_work_output >= 0
+        AND run_id = ${run.id}
+        AND thread_id = ${threadId}
+        AND type = 'user_message'
+        AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+      ORDER BY ordinal ASC, turn_item_id ASC
+      LIMIT 1
+    `;
+    return firstRunPromptRows[0] === undefined
+      ? []
+      : [yield* decodeTurnItem(firstRunPromptRows[0].payload_json)];
+  });
+
   const isScheduledTurn = Effect.fnUntraced(function* (
     threadId: ThreadId,
     runOrdinal: number | null,
@@ -195,8 +229,13 @@ export const makeCommitHook = Effect.gen(function* () {
     const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
       messageRunIds: [run.id],
     });
+    if (messages.some(isPersonMessage)) return false;
     const starter = messages.find((message) => message.id === run.userMessageId);
-    return starter?.scheduledTaskId !== undefined && !messages.some(isPersonMessage);
+    if (messages.length <= 1) return starter?.scheduledTaskId !== undefined;
+    if (!messages.some((message) => message.scheduledTaskId !== undefined)) return false;
+    const promptItems = yield* firstRunPrompt(threadId, run);
+    if (promptItems.length > 0) return scheduledRunTaskId(run, promptItems) !== undefined;
+    return starter?.scheduledTaskId !== undefined;
   });
 
   // Untraced: runs inside the enclosing EventSink write span on the active transaction connection.
@@ -244,35 +283,10 @@ export const makeCommitHook = Effect.gen(function* () {
             return undefined;
           }
           if (run.freshContext !== true) {
-            return { scheduledFresh: isScheduledFreshRun(run, []), runId: undefined };
+            return { scheduledFresh: false, runId: undefined };
           }
-          const { turnItems: byMessage } = yield* projections.getThreadRecords(
-            threadId,
-            ["turnItems"],
-            {
-              firstUserMessageItemForMessageId: run.userMessageId,
-            },
-          );
-          if (isScheduledFreshRun(run, byMessage)) {
-            return { scheduledFresh: true, runId: run.id };
-          }
-          const firstRunPromptRows = yield* sql<{ readonly payload_json: string }>`
-          SELECT payload_json
-          FROM orchestration_v2_projection_turn_items
-            INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
-          WHERE inline_work_output >= 0
-            AND run_id = ${run.id}
-            AND thread_id = ${threadId}
-            AND type = 'user_message'
-            AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
-          ORDER BY ordinal ASC, turn_item_id ASC
-          LIMIT 1
-        `;
-          const firstRunPrompt =
-            firstRunPromptRows[0] === undefined
-              ? []
-              : [yield* decodeTurnItem(firstRunPromptRows[0].payload_json)];
-          const scheduledFresh = isScheduledFreshRun(run, firstRunPrompt);
+          const scheduledFresh =
+            scheduledRunTaskId(run, yield* firstRunPrompt(threadId, run)) !== undefined;
           return {
             scheduledFresh,
             runId: scheduledFresh ? run.id : undefined,
