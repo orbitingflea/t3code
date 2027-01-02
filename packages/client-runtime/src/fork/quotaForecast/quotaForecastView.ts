@@ -634,6 +634,7 @@ export function selectProviderLimitsQuery(input: {
     globalResetsEnabled: preferences.globalResetsEnabled,
     environmentIds: pools.primary,
     fallbackEnvironmentIds: pools.fallbacks,
+    coverageEnvironmentIds: [...presentations.keys()].sort(),
     families,
     family,
     familyMissing,

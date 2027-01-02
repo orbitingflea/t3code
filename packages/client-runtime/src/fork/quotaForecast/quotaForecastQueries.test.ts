@@ -135,7 +135,7 @@ function makeHarness(
       new Map<EnvironmentId, EnvironmentPresentationWithProviders>(),
     );
     const queries = createQuotaForecastQueries(runtime, presentationsAtom);
-    return { queries, saved };
+    return { queries, saved, presentationsAtom };
   });
 }
 
@@ -853,17 +853,25 @@ describe("quotaForecastQueries", () => {
   );
 
   it.effect(
-    "skips covered pool sources when requesting history from an environment with a separate pool",
+    "skips covered pool sources when requesting history from an environment with a separate pool and refreshes the visible query",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const hubEnvId = EnvironmentId.make("env-hub");
-        const seenInputs: Array<{ readonly skipSourceIds?: ReadonlyArray<string> }> = [];
+        const seenInputs: Array<{
+          readonly skipSourceIds?: ReadonlyArray<string>;
+          readonly force?: boolean;
+        }> = [];
         const records = new Map<string, string>();
         const online = yield* makeHarness(
           (input) =>
             Effect.sync(() => {
-              seenInputs.push((input ?? {}) as { readonly skipSourceIds?: ReadonlyArray<string> });
+              seenInputs.push(
+                (input ?? {}) as {
+                  readonly skipSourceIds?: ReadonlyArray<string>;
+                  readonly force?: boolean;
+                },
+              );
               return {
                 now: NOW_SECONDS,
                 sources: [
@@ -899,7 +907,14 @@ describe("quotaForecastQueries", () => {
                 poolId: "shared-pool",
                 coversWholePool: false,
                 checkedAt: "2030-06-15T12:00:00.000Z",
-                accounts: [],
+                accounts: [
+                  {
+                    id: "claude-1",
+                    label: "Claude 1",
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    usageLimits: { checkedAt: "2030-06-15T12:00:00.000Z", windows: [] },
+                  },
+                ],
               },
               {
                 id: UsageLimitSourceId.make("pool-separate"),
@@ -909,7 +924,14 @@ describe("quotaForecastQueries", () => {
                 poolId: "separate-pool",
                 coversWholePool: true,
                 checkedAt: "2030-06-15T12:00:00.000Z",
-                accounts: [],
+                accounts: [
+                  {
+                    id: "codex-1",
+                    label: "Codex 1",
+                    driver: ProviderDriverKind.make("codex"),
+                    usageLimits: { checkedAt: "2030-06-15T12:00:00.000Z", windows: [] },
+                  },
+                ],
               },
             ],
           },
@@ -934,7 +956,14 @@ describe("quotaForecastQueries", () => {
                 poolId: "shared-pool",
                 coversWholePool: true,
                 checkedAt: "2030-06-15T12:00:00.000Z",
-                accounts: [],
+                accounts: [
+                  {
+                    id: "claude-1",
+                    label: "Claude 1",
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    usageLimits: { checkedAt: "2030-06-15T12:00:00.000Z", windows: [] },
+                  },
+                ],
               },
             ],
           },
@@ -951,12 +980,29 @@ describe("quotaForecastQueries", () => {
 
         const registry = AtomRegistry.make();
         try {
-          yield* awaitAtomResult(
-            registry,
-            online.queries.historyAtom(withHub, ENV_ID, QUERY_INPUT),
+          registry.set(online.presentationsAtom, withHub);
+          const resultsAtom = online.queries.historyResultsAtom(
+            [ENV_ID],
+            QUERY_INPUT,
+            [],
+            "codex",
+            [ENV_ID, hubEnvId],
           );
-          yield* Queue.take(online.saved);
-          expect(seenInputs.at(-1)?.skipSourceIds).toEqual(["pool-covered"]);
+          const unmount = registry.mount(resultsAtom);
+          try {
+            yield* Queue.take(online.saved);
+            expect(seenInputs.at(-1)).toMatchObject({ skipSourceIds: ["pool-covered"] });
+            expect(seenInputs.at(-1)?.force).not.toBe(true);
+
+            online.queries.refreshHistory(registry, withHub, ENV_ID);
+            yield* Queue.take(online.saved);
+            expect(seenInputs.at(-1)).toMatchObject({
+              skipSourceIds: ["pool-covered"],
+              force: true,
+            });
+          } finally {
+            unmount();
+          }
 
           yield* awaitAtomResult(
             registry,

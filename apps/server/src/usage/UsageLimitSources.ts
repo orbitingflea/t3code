@@ -205,6 +205,24 @@ export const make = Effect.gen(function* () {
     PubSub.shutdown,
   );
 
+  const sourceEndpoint = (config: UsageLimitSourceConfig): string | undefined => {
+    const url = URL.parse(config.url);
+    if (config.kind === "cliproxy") {
+      return url && /^https?:$/.test(url.protocol)
+        ? `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`
+        : undefined;
+    }
+    if (config.kind === "pool") {
+      const endpoint = api.endpoint(config);
+      return "endpoint" in endpoint && typeof endpoint.endpoint === "string"
+        ? endpoint.endpoint
+        : undefined;
+    }
+    return url && /^https?:$/.test(url.protocol) && !url.search && config.managementKey === ""
+      ? `${url.origin}${url.pathname}`
+      : undefined;
+  };
+
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
@@ -305,7 +323,13 @@ export const make = Effect.gen(function* () {
         ([id, config]) => {
           const sourceId = id as UsageLimitSourceId;
           if (skipSourceIds?.has(sourceId)) {
-            return Effect.succeed(previous.find((source) => source.id === sourceId));
+            const unchanged = previous.find(
+              (source) =>
+                source.id === sourceId &&
+                source.kind === config.kind &&
+                source.endpoint === sourceEndpoint(config),
+            );
+            if (unchanged !== undefined) return Effect.succeed(unchanged);
           }
           const last =
             automatic && config.kind === "cliproxy"

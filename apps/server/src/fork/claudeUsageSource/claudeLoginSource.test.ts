@@ -141,8 +141,8 @@ const redeemClaudeReset = (claim: {
       ...fs,
       readFileString: (filePath: string, encoding?: string) =>
         Effect.suspend(() => {
-          if (claim.managedSettings && filePath === "/etc/claude-code/managed-settings.json") {
-            return Effect.succeed(JSON.stringify(claim.managedSettings));
+          if (filePath === "/etc/claude-code/managed-settings.json") {
+            return Effect.succeed(JSON.stringify(claim.managedSettings ?? {}));
           }
           if (filePath === accountConfigFile) accountConfigReads += 1;
           return fs.readFileString(filePath, encoding);
@@ -217,6 +217,10 @@ const redeemClaudeReset = (claim: {
       ...(claim.noUsageAccess ? {} : { usageAccess: "allowed" as const }),
       environment: [
         { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
+        { name: "CLAUDE_CODE_OAUTH_TOKEN", value: "", sensitive: false },
+        { name: "ANTHROPIC_BASE_URL", value: "", sensitive: false },
+        { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+        { name: "ANTHROPIC_AUTH_TOKEN", value: "", sensitive: false },
         ...(claim.usageSourceOnly
           ? [{ name: "T3CODE_CLAUDE_USAGE_SOURCE_ONLY", value: "1", sensitive: false }]
           : []),
@@ -462,6 +466,10 @@ describe("Claude logins held by a usage source", () => {
         for (const override of [
           {
             launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://proxy.example/v1" } })}'`,
+          },
+          {
+            launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } })}'`,
+            extraEnv: [{ name: "ANTHROPIC_API_KEY", value: "sk-ant-override-test" }],
           },
           { extraEnv: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: "other-env-token" }] },
           { userSettings: { env: { CLAUDE_CODE_OAUTH_TOKEN: "other-user-token" } } },

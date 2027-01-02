@@ -2,8 +2,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -873,6 +875,7 @@ describe("quotaPoolApi", () => {
           emptySecretResolver,
           policyLayer,
           serverConfigLayer,
+          Layer.succeed(HostProcess.Environment, {}),
         );
 
         const layer = QuotaForecastService.layer.pipe(Layer.provide(testEnv));
@@ -1115,7 +1118,15 @@ describe("quotaPoolApi", () => {
         const flakySettingsLayer = Layer.succeed(ServerSettings.ServerSettingsService, {
           ...realSettings,
           getSettings: Effect.suspend(() =>
-            failSettings ? Effect.fail("settings read error" as never) : realSettings.getSettings,
+            failSettings
+              ? Effect.fail(
+                  new ServerSettingsError({
+                    settingsPath: "<memory>",
+                    operation: "read-file",
+                    cause: new Error("temporary settings read failure"),
+                  }),
+                )
+              : realSettings.getSettings,
           ),
         });
 
@@ -1170,6 +1181,7 @@ describe("quotaPoolApi", () => {
         let separateCalls = 0;
         let coveredCalls = 0;
         let trackerCalls = 0;
+        const separateSpans: number[] = [];
 
         const literalSettingsLayer = ServerSettings.layerTest({
           usageLimitSources: {
@@ -1205,6 +1217,12 @@ describe("quotaPoolApi", () => {
                 return HttpClientResponse.fromWeb(request, new Response("down", { status: 503 }));
               }
               separateCalls += 1;
+              const url = new URL(request.url);
+              const since = Number(url.searchParams.get("since"));
+              const until = Number(url.searchParams.get("until"));
+              if (Number.isFinite(since) && Number.isFinite(until)) {
+                separateSpans.push(until - since);
+              }
               return HttpClientResponse.fromWeb(
                 request,
                 Response.json({
@@ -1222,6 +1240,7 @@ describe("quotaPoolApi", () => {
           emptySecretResolver,
           alwaysAllowBackground,
           serverConfigLayer,
+          Layer.succeed(HostProcess.Environment, {}),
         );
         const layer = QuotaForecastService.layer.pipe(Layer.provide(warmEnv));
 
@@ -1229,7 +1248,7 @@ describe("quotaPoolApi", () => {
           const forecast = yield* QuotaForecastService.QuotaForecastService;
 
           const initial = yield* forecast.getHistory({
-            since: NOW_S - 660,
+            since: NOW_S - 689,
             until: NOW_S - 60,
             stepSeconds: 60,
             skipSourceIds: [coveredId],
@@ -1239,15 +1258,17 @@ describe("quotaPoolApi", () => {
           expect(initial.sources[0]?.retentionDays).toBe(1);
           expect(coveredCalls).toBe(0);
           expect(separateCalls).toBe(1);
+          expect(separateSpans).toEqual([629]);
 
           yield* TestClock.adjust("2 minutes");
           yield* Effect.yieldNow;
           yield* Effect.yieldNow;
           expect(coveredCalls).toBe(0);
           expect(separateCalls).toBe(2);
+          expect(separateSpans).toEqual([629, 629]);
 
           const afterWarm = yield* forecast.getHistory({
-            since: NOW_S + 120 - 660,
+            since: NOW_S + 120 - 689,
             until: NOW_S + 120 - 60,
             stepSeconds: 60,
             skipSourceIds: [coveredId],

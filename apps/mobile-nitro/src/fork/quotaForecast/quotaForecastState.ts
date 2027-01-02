@@ -106,8 +106,17 @@ export function useQuotaForecastHistories(
   input: QuotaForecastHistoryQueryKey,
   fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
   driver?: string,
+  coverageEnvironmentIds?: ReadonlyArray<EnvironmentId>,
 ) {
-  return useAtomValue(queries.historiesAtom(environmentIds, input, fallbackEnvironmentIds, driver));
+  return useAtomValue(
+    queries.historiesAtom(
+      environmentIds,
+      input,
+      fallbackEnvironmentIds,
+      driver,
+      coverageEnvironmentIds,
+    ),
+  );
 }
 
 export function useQuotaForecastBudgets(

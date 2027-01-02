@@ -79,7 +79,7 @@ const ACTIVE_HISTORY_WARM_WINDOW_MS = 24 * 60 * 60_000;
 const BACKGROUND_WARM_INTERVAL_MS = 2 * 60_000;
 
 interface RecentRollingQuery {
-  readonly spanSeconds: number;
+  readonly durationSeconds: number;
   readonly untilOffsetSeconds: number;
   readonly provider: GetQuotaForecastHistoryInput["provider"];
   readonly stepSeconds: GetQuotaForecastHistoryInput["stepSeconds"];
@@ -143,7 +143,6 @@ const makeInternal = Effect.gen(function* () {
 
   const recordRollingQuery = (
     cacheKey: string,
-    spanSeconds: number,
     input: GetQuotaForecastHistoryInput,
     nowMs: number,
   ) => {
@@ -154,9 +153,10 @@ const makeInternal = Effect.gen(function* () {
       -ROLLING_WINDOW_TOLERANCE_SECONDS,
       Math.min(ROLLING_WINDOW_TOLERANCE_SECONDS, Math.round(until - nowSeconds)),
     );
+    const durationSeconds = Math.max(60, Math.round(until - input.since));
     recentRollingQueries.delete(cacheKey);
     recentRollingQueries.set(cacheKey, {
-      spanSeconds,
+      durationSeconds,
       untilOffsetSeconds,
       provider: input.provider,
       stepSeconds: input.stepSeconds,
@@ -246,7 +246,7 @@ const makeInternal = Effect.gen(function* () {
       return yield* fetchSources(poolSources, input);
     }
 
-    recordRollingQuery(rolling.key, rolling.spanSeconds, input, nowMs);
+    recordRollingQuery(rolling.key, input, nowMs);
     const staleMaxAgeMs = Math.min(
       HISTORY_STALE_MAX_AGE_MS,
       Math.floor((rolling.spanSeconds * 1000) / 2),
@@ -301,7 +301,7 @@ const makeInternal = Effect.gen(function* () {
           const currentSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
           const until = currentSeconds + query.untilOffsetSeconds;
           const input: GetQuotaForecastHistoryInput = {
-            since: until - query.spanSeconds,
+            since: until - query.durationSeconds,
             until,
             ...(query.provider !== undefined ? { provider: query.provider } : {}),
             ...(query.stepSeconds !== undefined ? { stepSeconds: query.stepSeconds } : {}),
