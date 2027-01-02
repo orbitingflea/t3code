@@ -11667,3 +11667,220 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
     }),
   );
 });
+
+it.layer(layerTest)("in-process index inspection and worktree command reduction", (it) => {
+  it.effect(
+    "removeWorktree combines rev-parse lookups and skips ls-files on standard indexes without gitlinks",
+    () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const cwd = yield* makeTmpDir("git-remove-fast-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "clean");
+        const spawned: Array<ReadonlyArray<string>> = [];
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) {
+            spawned.push(command.args.map(String));
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/fast-remove",
+        });
+        spawned.length = 0;
+
+        yield* driver.removeWorktree({ cwd, path: worktreePath });
+
+        assert.isFalse(spawned.some((args) => args.includes("ls-files")));
+        assert.isTrue(
+          spawned.some(
+            (args) =>
+              args.includes("rev-parse") &&
+              args.includes("--absolute-git-dir") &&
+              args.includes("--git-common-dir"),
+          ),
+        );
+        assert.isFalse(
+          spawned.some(
+            (args) =>
+              args.includes("rev-parse") &&
+              args.includes("--absolute-git-dir") &&
+              !args.includes("--git-common-dir"),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "removeWorktree falls back to ls-files for index v4 and still refuses populated submodules",
+    () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const cwd = yield* makeTmpDir("git-remove-fallback-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const worktreeV4 = pathService.join(yield* makeTmpDir("git-worktrees-"), "v4");
+        const spawned: Array<ReadonlyArray<string>> = [];
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) {
+            spawned.push(command.args.map(String));
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreeV4,
+          refName: initialBranch,
+          newRefName: "feature/index-v4",
+        });
+        yield* git(worktreeV4, ["update-index", "--index-version", "4"]);
+        spawned.length = 0;
+
+        yield* driver.removeWorktree({ cwd, path: worktreeV4 });
+        assert.isTrue(
+          spawned.some((args) => args.includes("ls-files") && args.includes("--stage")),
+        );
+
+        const headSha = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+        yield* git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${headSha},nested`]);
+        yield* git(cwd, ["commit", "-m", "add gitlink"]);
+        const worktreeSub = pathService.join(yield* makeTmpDir("git-worktrees-"), "with-sub");
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreeSub,
+          refName: initialBranch,
+          newRefName: "feature/with-sub",
+        });
+        yield* git(pathService.join(worktreeSub, "nested"), ["init"]);
+        spawned.length = 0;
+
+        const error = yield* driver.removeWorktree({ cwd, path: worktreeSub }).pipe(Effect.flip);
+        assert.include(error.detail, "submodules");
+        assert.isTrue(
+          spawned.some((args) => args.includes("ls-files") && args.includes("--stage")),
+        );
+      }),
+  );
+
+  it.effect(
+    "createWorktree caches lock-reason capability instead of running git worktree add -h",
+    () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const cwd = yield* makeTmpDir("git-create-cap-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const folder = yield* makeTmpDir("git-worktrees-");
+        const spawned: Array<ReadonlyArray<string>> = [];
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) {
+            spawned.push(command.args.map(String));
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        yield* driver.createWorktree({
+          cwd,
+          path: pathService.join(folder, "first"),
+          refName: initialBranch,
+          newRefName: "feature/first",
+        });
+        yield* driver.createWorktree({
+          cwd,
+          path: pathService.join(folder, "second"),
+          refName: initialBranch,
+          newRefName: "feature/second",
+        });
+
+        assert.isFalse(
+          spawned.some(
+            (args) => args.includes("worktree") && args.includes("add") && args.includes("-h"),
+          ),
+        );
+        const versionCalls = spawned.filter((args) => args.at(-1) === "version");
+        assert.lengthOf(versionCalls, 1);
+      }),
+  );
+
+  it.effect.skipIf(!gitAtLeast(37))(
+    "statusDetailsLocal inspects gitlinks in-process when core.untrackedCache is enabled",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir("git-status-gitlinks-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["config", "core.untrackedCache", "true"]);
+        const spawned: Array<ReadonlyArray<string>> = [];
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) {
+            spawned.push(command.args.map(String));
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        const cleanStatus = yield* driver.statusDetailsLocal(cwd, {
+          includeBranchChanges: false,
+          includeDivergence: false,
+        });
+        assert.isFalse(cleanStatus.hasWorkingTreeChanges);
+        assert.isFalse(spawned.some((args) => args.includes("ls-files")));
+        assert.isTrue(
+          spawned.some(
+            (args) => args.includes("status") && args.includes("core.untrackedCache=true"),
+          ),
+        );
+
+        yield* git(cwd, ["update-index", "--index-version", "4"]);
+        spawned.length = 0;
+
+        yield* driver.statusDetailsLocal(cwd, {
+          includeBranchChanges: false,
+          includeDivergence: false,
+        });
+        assert.isTrue(spawned.some((args) => args.includes("ls-files")));
+        assert.isTrue(
+          spawned.some(
+            (args) => args.includes("status") && args.includes("core.untrackedCache=true"),
+          ),
+        );
+
+        yield* git(cwd, ["update-index", "--index-version", "2"]);
+        const headSha = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+        yield* git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${headSha},nested`]);
+        spawned.length = 0;
+
+        yield* driver.statusDetailsLocal(cwd, {
+          includeBranchChanges: false,
+          includeDivergence: false,
+        });
+        assert.isFalse(spawned.some((args) => args.includes("ls-files")));
+        assert.isTrue(
+          spawned.some(
+            (args) => args.includes("status") && args.includes("core.untrackedCache=false"),
+          ),
+        );
+      }),
+  );
+});

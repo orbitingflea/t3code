@@ -67,6 +67,7 @@ import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.
 import { gitBool } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCopyPath, removeIndexRefreshCopy } from "./gitIndexRefreshCopy.ts";
+import { IN_PROCESS_INDEX_MAX_BYTES, inspectIndex } from "./gitIndexStat.ts";
 import { EXCLUDE_NUL_FILES, isNulFile, isNulFileFailure } from "./gitNulFiles.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
@@ -5235,8 +5236,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Nested status inherits -c even if the submodule opted out. A gitlink can outlive
   // .gitmodules, so check modes once per index version across the whole worktree.
   const indexWithoutGitlinks = yield* Cache.makeWith(
-    ({ root, modesOnly }: { root: string; stamp: string; modesOnly: boolean }) =>
-      executeGit(
+    Effect.fnUntraced(function* ({
+      root,
+      index,
+      modesOnly,
+    }: {
+      root: string;
+      index: string;
+      stamp: string;
+      modesOnly: boolean;
+    }) {
+      const metadata = yield* fileSystem.lstat(index).pipe(
+        Effect.flatMap((info) =>
+          info.type === "File" && info.size <= IN_PROCESS_INDEX_MAX_BYTES
+            ? fileSystem.readFile(index).pipe(Effect.map(inspectIndex))
+            : Effect.succeed(null),
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+      if (metadata !== null) return !metadata.hasGitlinks;
+      return yield* executeGit(
         "GitVcsDriver.statusDetails.gitlinks",
         root,
         [
@@ -5255,7 +5274,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           (error) => error.outputLength !== undefined,
           () => Effect.succeed(false),
         ),
-      ),
+      );
+    }),
     {
       capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
@@ -5543,7 +5563,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Git 2.38 added --format, avoiding paths and hashes in the bounded listing.
       const modesOnly = gitVersionAtLeast(version.stdout, 38);
       const stamp = yield* readIndexStamp(cwd, index);
-      const eligible = yield* Cache.get(indexWithoutGitlinks, { root, stamp, modesOnly });
+      const eligible = yield* Cache.get(indexWithoutGitlinks, { root, index, stamp, modesOnly });
       if (!eligible || (yield* readIndexStamp(cwd, index)) !== stamp) {
         return hardenedStatusConfig;
       }
@@ -11615,25 +11635,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const newRefName = input.newRefName;
     // Read sparse patterns before the branch exists so a missing pattern file leaves nothing behind.
     // Older Git still creates worktrees normally, but cannot prove ownership for cancellation.
-    const { rawWorktreePath, sparsePatterns, addHelp } = yield* Effect.all(
-      {
-        rawWorktreePath: resolveWorktreePath,
-        sparsePatterns: readWorktreeSparsePatterns(input.cwd, input.refName),
-        addHelp: newRefName
-          ? executeGit(
-              "GitVcsDriver.createWorktree.capabilities",
-              input.cwd,
-              ["worktree", "add", "-h"],
-              { allowNonZeroExit: true },
-            )
-          : Effect.succeed(null),
-      },
-      { concurrency: "unbounded" },
-    );
-    const lockReason =
-      addHelp && `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason")
-        ? `t3-create-${yield* random.uuidV4()}`
-        : undefined;
+    const { rawWorktreePath, sparsePatterns, supportsLockReason, configuredCheckoutWorkers, base } =
+      yield* Effect.all(
+        {
+          rawWorktreePath: resolveWorktreePath,
+          sparsePatterns: readWorktreeSparsePatterns(input.cwd, input.refName),
+          supportsLockReason: newRefName ? gitAtLeast(input.cwd, 33) : Effect.succeed(false),
+          configuredCheckoutWorkers: readConfigValue(input.cwd, "checkout.workers"),
+          base:
+            newRefName && input.baseRefName
+              ? resolveBranchBase(input.cwd, input.baseRefName)
+              : Effect.succeed(null),
+        },
+        { concurrency: "unbounded" },
+      );
+    const lockReason = supportsLockReason ? `t3-create-${yield* random.uuidV4()}` : undefined;
 
     const checkoutRef = newRefName ?? input.refName;
     const progress = options?.progress;
@@ -11652,16 +11668,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       : {};
 
-    // Both reads leave the repository alone, so they share one round trip before the checkout.
-    const [configuredCheckoutWorkers, base] = yield* Effect.all(
-      [
-        readConfigValue(input.cwd, "checkout.workers"),
-        input.newRefName && input.baseRefName
-          ? resolveBranchBase(input.cwd, input.baseRefName)
-          : Effect.succeed(null),
-      ],
-      { concurrency: "unbounded" },
-    );
     const checkoutWorkers = configuredCheckoutWorkers ?? defaultCheckoutWorkers(hostPlatform);
     // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
     const checkoutCache =
