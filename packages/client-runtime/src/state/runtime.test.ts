@@ -99,6 +99,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     refreshTrigger,
     refreshIntervalMs,
     refreshOnlyInView,
+    reconnectOnlyInUse,
     idleTtlMs,
     persistence,
     initialState,
@@ -109,6 +110,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     readonly refreshTrigger?: Atom.Atom<unknown>;
     readonly refreshIntervalMs?: number;
     readonly refreshOnlyInView?: boolean;
+    readonly reconnectOnlyInUse?: boolean;
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
     readonly isFinal?: (value: A) => boolean;
     readonly idleTtlMs?: number;
@@ -177,6 +179,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     ...(refreshTrigger === undefined ? {} : { refreshTrigger: () => refreshTrigger }),
     ...(refreshIntervalMs === undefined ? {} : { refreshIntervalMs }),
     ...(refreshOnlyInView === undefined ? {} : { refreshOnlyInView }),
+    ...(reconnectOnlyInUse === undefined ? {} : { reconnectOnlyInUse }),
     ...(idleTtlMs === undefined ? {} : { idleTtlMs }),
     ...(isFinal === undefined ? {} : { isFinal }),
     ...(onAnswer === undefined ? {} : { onAnswer }),
@@ -2387,6 +2390,136 @@ describe("environment query lifecycle", () => {
       vi.advanceTimersByTime(1_000);
       expect(yield* read).toBe(4);
     }),
+  );
+
+  it.effect(
+    "keeps a failed refresh as a failure across reconnects while the environment is unused",
+    () =>
+      Effect.gen(function* () {
+        let viewed = QUERY_ENVIRONMENT.environmentId;
+        registerScreenUse({ viewedEnvironmentId: () => viewed });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+        );
+        const refused = new TestQueryError({ message: "Asset refused." });
+        let executions = 0;
+        const harness = yield* makeEnvironmentQueryHarness(
+          Effect.suspend(() => {
+            executions += 1;
+            if (executions === 1) return Effect.succeed("url-1");
+            if (executions === 2) return Effect.fail(refused);
+            if (executions === 3) return Effect.succeed("url-2");
+            return Effect.succeed("url-3");
+          }),
+          { reconnectOnlyInUse: true },
+        );
+        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+          Effect.sync(() => value.dispose()),
+        );
+        const results = yield* Queue.unbounded<AsyncResult.AsyncResult<string, unknown>>();
+        const unsubscribe = registry.subscribe(
+          harness.atom,
+          (result) => Queue.offerUnsafe(results, result),
+          { immediate: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        const nextSettled = Effect.fnUntraced(function* () {
+          for (;;) {
+            const result = yield* Queue.take(results);
+            if (!AsyncResult.isInitial(result) && !result.waiting) return result;
+          }
+        });
+        const nextWaiting = Effect.fnUntraced(function* () {
+          for (;;) {
+            const result = yield* Queue.take(results);
+            if (result.waiting) return result;
+          }
+        });
+
+        expect(yield* nextSettled()).toMatchObject({ _tag: "Success", value: "url-1" });
+        expect(executions).toBe(1);
+
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 2 }),
+        );
+        const afterRefusal = yield* nextSettled();
+        expect(afterRefusal._tag).toBe("Failure");
+        if (afterRefusal._tag === "Failure") {
+          expect(Cause.squash(afterRefusal.cause)).toEqual(refused);
+          expect(Option.map(afterRefusal.previousSuccess, (success) => success.value)).toEqual(
+            Option.some("url-1"),
+          );
+        }
+        expect(executions).toBe(2);
+
+        viewed = EnvironmentId.make("another-host");
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 3 }),
+        );
+        const afterFirstAwayReconnect = yield* nextSettled();
+        expect(executions).toBe(2);
+        expect(afterFirstAwayReconnect._tag).toBe("Failure");
+        if (afterFirstAwayReconnect._tag === "Failure") {
+          expect(Cause.squash(afterFirstAwayReconnect.cause)).toEqual(refused);
+        }
+
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ phase: "connecting", stage: "opening", generation: 3 }),
+        );
+        expect((yield* nextWaiting())._tag).toBe("Failure");
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 4 }),
+        );
+        const afterConnectingReconnect = yield* nextSettled();
+        expect(executions).toBe(2);
+        expect(afterConnectingReconnect._tag).toBe("Failure");
+        if (afterConnectingReconnect._tag === "Failure") {
+          expect(Cause.squash(afterConnectingReconnect.cause)).toEqual(refused);
+        }
+
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ phase: "offline", network: "offline", generation: 4 }),
+        );
+        expect((yield* nextSettled())._tag).toBe("Failure");
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 5 }),
+        );
+        const afterOfflineRefusalReconnect = yield* nextSettled();
+        expect(executions).toBe(2);
+        expect(afterOfflineRefusalReconnect._tag).toBe("Failure");
+        if (afterOfflineRefusalReconnect._tag === "Failure") {
+          expect(Cause.squash(afterOfflineRefusalReconnect.cause)).toEqual(refused);
+        }
+
+        viewed = QUERY_ENVIRONMENT.environmentId;
+        screenUseChanged();
+        expect(yield* nextSettled()).toMatchObject({ _tag: "Success", value: "url-2" });
+        expect(executions).toBe(3);
+
+        viewed = EnvironmentId.make("another-host");
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ phase: "offline", network: "offline", generation: 5 }),
+        );
+        expect((yield* nextSettled())._tag).toBe("Failure");
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 6 }),
+        );
+        expect(yield* nextSettled()).toMatchObject({ _tag: "Success", value: "url-2" });
+        expect(executions).toBe(3);
+
+        viewed = QUERY_ENVIRONMENT.environmentId;
+        screenUseChanged();
+        expect(yield* nextSettled()).toMatchObject({ _tag: "Success", value: "url-3" });
+        expect(executions).toBe(4);
+      }),
   );
 
   it.effect("stops interval polling and reconnect refetches while unmounted", () =>
