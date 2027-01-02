@@ -13,17 +13,12 @@ import {
 const makeRequest = (
   peer: string,
   headers: Record<string, string> = {},
-): HttpServerRequest.HttpServerRequest => {
-  const base = HttpServerRequest.fromWeb(new Request("http://127.0.0.1/")).modify({
+): HttpServerRequest.HttpServerRequest =>
+  HttpServerRequest.fromWeb(
+    Object.assign(new Request("http://127.0.0.1/"), { remoteAddress: peer }),
+  ).modify({
     headers: Headers.fromInput(headers),
   });
-  return new Proxy(base, {
-    get(target, prop, receiver) {
-      if (prop === "source") return { remoteAddress: peer };
-      return Reflect.get(target, prop, receiver);
-    },
-  });
-};
 
 describe("directLargeAttachments", () => {
   it.effect("keeps upstream behavior when T3CODE_ALLOW_PUBLIC_DIRECT_UPLOADS is unset", () =>
@@ -31,6 +26,9 @@ describe("directLargeAttachments", () => {
       const publicProxied = makeRequest("127.0.0.1", { "x-forwarded-for": "203.0.113.7" });
       const tailscalePeer = makeRequest("100.101.102.103");
       const loopback = makeRequest("127.0.0.1");
+
+      expect(loopback.method).toBe("GET");
+      expect(loopback.originalUrl).toBe("http://127.0.0.1/");
 
       expect(yield* allowsDirectLargeAttachmentUpload(publicProxied)).toBe(false);
       expect(yield* resolveDirectFileAttachmentCapabilities(publicProxied)).toBeUndefined();
