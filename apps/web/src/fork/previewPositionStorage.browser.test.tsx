@@ -598,4 +598,166 @@ describe("code preview persisted line-link reveal behavior", () => {
       },
     );
   });
+
+  it("retries a clamped deferred streamed restore when reducing preview height makes the saved line reachable", async () => {
+    using _env = setup();
+    const relativePath = "logs/streamed-height-shrink.log";
+    const lines = Array.from({ length: 500 }, (_, i) => `log line ${i + 1}`);
+    const fullText = lines.join("\n");
+    const encoder = new TextEncoder();
+    const savedLine = 210;
+    const partialLineCount = savedLine + 12;
+    const prefix = `${lines.slice(0, partialLineCount).join("\n")}\n`;
+
+    saveCodeScrollBeforeClose(
+      previewPositionKey(environmentId, threadRef.threadId, "/workspace", relativePath),
+      { line: savedLine, offset: 4 },
+      null,
+      0,
+    );
+
+    const streamUrl = "http://stream.test/streamed-height-shrink.log";
+    state.file = { relativePath, contents: prefix, byteLength: fullText.length, truncated: true };
+    state.assetUrl = {
+      _tag: "Success",
+      url: streamUrl,
+      expiresAt: 1_800_000_000_000,
+      waiting: false,
+    };
+
+    const origFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!url.startsWith(streamUrl)) return origFetch(input, init);
+      const stream = new ReadableStream<Uint8Array>({
+        start: (c) => c.enqueue(encoder.encode(prefix)),
+      });
+      return Promise.resolve(new Response(stream, { status: 200 }));
+    });
+
+    await using screen = await render(renderPanel(relativePath, null, undefined, 500));
+    await vi.waitFor(() => {
+      expect(scroller()?.scrollTop).toBeGreaterThan(0);
+      expect(scroller()?.style.opacity).toBe("");
+      const row = revealedRow(savedLine);
+      expect(row).not.toBeNull();
+      const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
+      expect(distance).toBeGreaterThan(150);
+    });
+
+    const wrapper = screen.container.firstElementChild as HTMLElement;
+    let previousTop = scroller()!.scrollTop;
+    for (const height of [420, 340, 260]) {
+      wrapper.style.height = `${height}px`;
+      await vi.waitFor(
+        () => {
+          expect(scroller()?.style.opacity).toBe("");
+          expect(scroller()!.scrollTop).toBeGreaterThan(previousTop);
+          const row = revealedRow(savedLine);
+          expect(row).not.toBeNull();
+          const viewport = scroller()!.getBoundingClientRect();
+          const box = row!.getBoundingClientRect();
+          expect(box.bottom).toBeGreaterThan(viewport.top);
+          expect(box.top).toBeLessThan(viewport.bottom);
+        },
+        {
+          timeout: 5000,
+        },
+      );
+      previousTop = scroller()!.scrollTop;
+    }
+
+    wrapper.style.height = "180px";
+    await vi.waitFor(
+      () => {
+        expect(scroller()?.style.opacity).toBe("");
+        const row = revealedRow(savedLine);
+        expect(row).not.toBeNull();
+        const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
+        expect(Math.abs(distance + 4)).toBeLessThanOrEqual(24);
+      },
+      {
+        timeout: 5000,
+      },
+    );
+  });
+
+  it("does not overwrite a newer cross-tab position when closing a dialog while a restore is deferred", async () => {
+    using _env = setup();
+    const relativePath = "logs/streamed-dialog-close-cross-tab.log";
+    const lines = Array.from({ length: 500 }, (_, i) => `log line ${i + 1}`);
+    const fullText = lines.join("\n");
+    const encoder = new TextEncoder();
+    const savedLine = 210;
+    const partialLineCount = savedLine + 2;
+    const prefix = `${lines.slice(0, partialLineCount).join("\n")}\n`;
+    const entryKey = codeEntryKey(relativePath);
+
+    let clock = 1_700_000_200_000;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+
+    const positionKey = previewPositionKey(
+      environmentId,
+      threadRef.threadId,
+      "/workspace",
+      relativePath,
+    );
+    saveCodeScrollBeforeClose(positionKey, { line: savedLine, offset: 17 }, null, 0);
+    flushAllPersistedPreviewPositions();
+
+    const streamUrl = "http://stream.test/streamed-dialog-close-cross-tab.log";
+    state.file = { relativePath, contents: prefix, byteLength: fullText.length, truncated: true };
+    state.assetUrl = {
+      _tag: "Success",
+      url: streamUrl,
+      expiresAt: 1_800_000_000_000,
+      waiting: false,
+    };
+
+    const origFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!url.startsWith(streamUrl)) return origFetch(input, init);
+      const stream = new ReadableStream<Uint8Array>({
+        start: (c) => c.enqueue(encoder.encode(prefix)),
+      });
+      return Promise.resolve(new Response(stream, { status: 200 }));
+    });
+
+    const savePosition: RefObject<(() => void) | null> = { current: null };
+    const newerTimestamp = clock + 5_000;
+    {
+      await using _screen = await render(
+        renderPanel(relativePath, { line: null, requestId: 5 }, savePosition),
+      );
+      await vi.waitFor(() => {
+        expect(savePosition.current).not.toBeNull();
+        expect(scroller()?.scrollTop).toBeGreaterThan(0);
+        expect(scroller()?.style.opacity).toBe("");
+        expect(revealedRow(savedLine)).not.toBeNull();
+      });
+
+      clock = newerTimestamp;
+      localStorage.setItem(
+        entryKey,
+        JSON.stringify({ v: { line: 420, offset: 9 }, t: newerTimestamp }),
+      );
+
+      clock += 5_000;
+      savePosition.current?.();
+      expect(restoreCodeScroll(positionKey, null, 5)).toEqual({
+        handledRequestId: 5,
+        latestRequestId: 5,
+        position: { line: savedLine, offset: 17 },
+      });
+      scroller()!.scrollTop = 0;
+    }
+
+    flushAllPersistedPreviewPositions();
+    expect(readSavedCodeEntry(relativePath)).toEqual({
+      scrollTop: undefined,
+      position: { line: 420, offset: 9 },
+      t: newerTimestamp,
+    });
+  });
 });
