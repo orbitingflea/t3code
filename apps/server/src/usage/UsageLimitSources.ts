@@ -303,7 +303,7 @@ export const make = Effect.gen(function* () {
       );
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const snapshots = (yield* Effect.forEach(
+      const snapshots = yield* Effect.forEach(
         entries,
         ([id, config]) => {
           const sourceId = id as UsageLimitSourceId;
@@ -330,7 +330,7 @@ export const make = Effect.gen(function* () {
             : readSource(sourceId, config);
         },
         { concurrency: "unbounded" },
-      )).filter((snapshot): snapshot is UsageLimitSourceSnapshot => snapshot !== undefined);
+      );
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
     },
     refreshLock.withPermits(1),

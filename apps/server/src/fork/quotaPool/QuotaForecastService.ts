@@ -97,8 +97,13 @@ interface ResolvedPoolSource {
   readonly keyDigest: string;
 }
 
-function isCacheableSource(source: QuotaForecastHistorySource): boolean {
-  return source.error === undefined;
+interface CachedHistorySource {
+  readonly fetchedAtSeconds: number;
+  readonly source: QuotaForecastHistorySource;
+}
+
+function isCacheableSource(entry: CachedHistorySource): boolean {
+  return entry.source.error === undefined;
 }
 
 function rollingQueryShape(
@@ -140,7 +145,7 @@ const makeInternal = Effect.gen(function* () {
   const secrets = yield* SecretResolver.SecretResolver;
   const digest = yield* Digest.Digest;
   const textEncoder = new TextEncoder();
-  const historyCache = yield* makeSwrCache<QuotaForecastHistorySource>({
+  const historyCache = yield* makeSwrCache<CachedHistorySource>({
     ttlMs: HISTORY_CACHE_TTL_MS,
     staleMaxAgeMs: HISTORY_STALE_MAX_AGE_MS,
     retryCooldownMs: HISTORY_RETRY_COOLDOWN_MS,
@@ -212,15 +217,19 @@ const makeInternal = Effect.gen(function* () {
   const fetchSource = Effect.fnUntraced(function* (
     { id: rawId, config, bearerKey }: ResolvedPoolSource,
     input: GetQuotaForecastHistoryInput,
-  ): Effect.fn.Return<QuotaForecastHistorySource> {
+  ): Effect.fn.Return<CachedHistorySource> {
     const sourceId = rawId as UsageLimitSourceId;
     const label = sourceLabel(rawId, config);
-    const unread = (error: string) => ({
-      sourceId,
-      label,
-      truncated: false,
-      points: [],
-      error,
+    const fetchedAtSeconds = (yield* Clock.currentTimeMillis) / 1000;
+    const unread = (error: string): CachedHistorySource => ({
+      fetchedAtSeconds,
+      source: {
+        sourceId,
+        label,
+        truncated: false,
+        points: [],
+        error,
+      },
     });
     if (bearerKey.length === 0) {
       return unread(
@@ -230,7 +239,7 @@ const makeInternal = Effect.gen(function* () {
       );
     }
     return yield* poolApi.readHistory({ url: config.url, bearerKey }, input).pipe(
-      Effect.map((history) => ({ sourceId, label, ...history })),
+      Effect.map((history) => ({ fetchedAtSeconds, source: { sourceId, label, ...history } })),
       Effect.catch(({ detail }) => Effect.succeed(unread(detail))),
     );
   });
@@ -243,10 +252,10 @@ const makeInternal = Effect.gen(function* () {
 
     const rolling = rollingQueryShape(input, nowSeconds);
     if (rolling === null) {
-      const sources = yield* Effect.forEach(poolSources, (source) => fetchSource(source, input), {
+      const entries = yield* Effect.forEach(poolSources, (source) => fetchSource(source, input), {
         concurrency: "unbounded",
       });
-      return { now: nowSeconds, sources };
+      return { now: nowSeconds, sources: entries.map((entry) => entry.source) };
     }
 
     recordRollingQuery(rolling.shapeKey, input, nowMs);
@@ -254,7 +263,7 @@ const makeInternal = Effect.gen(function* () {
       HISTORY_STALE_MAX_AGE_MS,
       Math.floor((rolling.durationSeconds * 1000) / 2),
     );
-    const sources = yield* Effect.forEach(
+    const entries = yield* Effect.forEach(
       poolSources,
       (source) =>
         historyCache.get(sourceCacheKey(source, rolling.shapeKey), fetchSource(source, input), {
@@ -263,7 +272,10 @@ const makeInternal = Effect.gen(function* () {
         }),
       { concurrency: "unbounded" },
     );
-    return { now: nowSeconds, sources };
+    return {
+      now: Math.min(...entries.map((entry) => entry.fetchedAtSeconds)),
+      sources: entries.map((entry) => entry.source),
+    };
   });
 
   const warmHistory = Effect.gen(function* () {

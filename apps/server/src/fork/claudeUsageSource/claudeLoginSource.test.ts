@@ -471,6 +471,14 @@ describe("Claude logins held by a usage source", () => {
             launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } })}'`,
             extraEnv: [{ name: "ANTHROPIC_API_KEY", value: "sk-ant-override-test" }],
           },
+          {
+            launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } })}'`,
+            userSettings: { env: { ANTHROPIC_AUTH_TOKEN: "user-auth-token" } },
+          },
+          {
+            launchArgs: `--settings '${JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } })}'`,
+            managedSettings: { env: { ANTHROPIC_API_KEY: "managed-api-key" } },
+          },
           { extraEnv: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: "other-env-token" }] },
           { userSettings: { env: { CLAUDE_CODE_OAUTH_TOKEN: "other-user-token" } } },
           { managedSettings: { env: { CLAUDE_CODE_OAUTH_TOKEN: "other-managed-token" } } },

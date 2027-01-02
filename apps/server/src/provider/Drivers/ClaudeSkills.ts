@@ -941,6 +941,8 @@ const SettingsEnv = Schema.Struct({
   CLAUDE_CODE_PLUGIN_DIRS: Schema.optional(Schema.String),
   // Values that are not strings must not fail the decode and drop ANTHROPIC_BASE_URL with them.
   CLAUDE_CODE_OAUTH_TOKEN: Schema.optional(Schema.Unknown),
+  ANTHROPIC_API_KEY: Schema.optional(Schema.Unknown),
+  ANTHROPIC_AUTH_TOKEN: Schema.optional(Schema.Unknown),
   CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: Schema.optional(Schema.Unknown),
   CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: Schema.optional(Schema.Unknown),
 });

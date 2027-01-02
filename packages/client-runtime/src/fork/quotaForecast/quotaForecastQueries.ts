@@ -68,17 +68,18 @@ function persistRecent<A extends { readonly now: number }, I, Input = unknown>(
   schema: Schema.Codec<A, I>,
   isComplete: (value: A) => boolean,
   maxAgeSecondsForInput: (input: Input | undefined) => number = () => PERSIST_MAX_AGE_SECONDS,
+  storageKeyFor: (key: string, input: Input | undefined) => string = (key) => key,
 ): QueryPersistence<A, Input> {
   const base = persistQuery(schema);
   return {
     load: Effect.fn("quotaForecastPersistence.load")(function* (environmentId, key, input) {
-      const stored = yield* base.load(environmentId, key);
+      const stored = yield* base.load(environmentId, storageKeyFor(key, input));
       const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
       const maxAgeSeconds = maxAgeSecondsForInput(input);
       return Option.filter(stored, (value) => Math.abs(nowSeconds - value.now) <= maxAgeSeconds);
     }),
-    save: (environmentId, key, value) =>
-      isComplete(value) ? base.save(environmentId, key, value) : Effect.void,
+    save: (environmentId, key, value, input) =>
+      isComplete(value) ? base.save(environmentId, storageKeyFor(key, input), value) : Effect.void,
   };
 }
 
@@ -95,44 +96,6 @@ function historyPersistenceKey(key: string, input: HistoryQueryAtomInput | undef
         poolSources: input.poolSources,
       })
     : key;
-}
-
-function persistHistory(): QueryPersistence<GetQuotaForecastHistoryResult, HistoryQueryAtomInput> {
-  const base = persistQuery(GetQuotaForecastHistoryResult);
-  const maxAgeFor = (input: HistoryQueryAtomInput | undefined) =>
-    input === undefined
-      ? PERSIST_MAX_AGE_SECONDS
-      : Math.min(PERSIST_MAX_AGE_SECONDS, Math.floor(input.lookbackSeconds / 2));
-  return {
-    load: Effect.fn("quotaForecastPersistence.load")(function* (environmentId, key, input) {
-      const stored = yield* base.load(environmentId, historyPersistenceKey(key, input));
-      const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
-      const maxAgeSeconds = maxAgeFor(input);
-      return Option.filter(stored, (value) => Math.abs(nowSeconds - value.now) <= maxAgeSeconds);
-    }),
-    save: Effect.fn("quotaForecastPersistence.save")(function* (environmentId, key, value, input) {
-      if (!value.sources.every((source) => source.error === undefined)) return;
-      const storageKey = historyPersistenceKey(key, input);
-      if (!input?.skipSourceIds?.length) {
-        yield* base.save(environmentId, storageKey, value);
-        return;
-      }
-      const skipped = new Set<string>(input.skipSourceIds);
-      const maxAgeSeconds = maxAgeFor(input);
-      const existing = yield* base.load(environmentId, storageKey);
-      const preserved = Option.match(existing, {
-        onNone: () => [],
-        onSome: (previous) =>
-          Math.abs(value.now - previous.now) <= maxAgeSeconds
-            ? previous.sources.filter((source) => skipped.has(source.sourceId))
-            : [],
-      });
-      yield* base.save(environmentId, storageKey, {
-        ...value,
-        sources: [...value.sources, ...preserved],
-      });
-    }),
-  };
 }
 
 export function poolSourceMatchesDriver(
@@ -218,7 +181,15 @@ export function createQuotaForecastQueries<R, ER>(
 
   const historyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: HISTORY_QUERY_LABEL,
-    persistence: persistHistory(),
+    persistence: persistRecent(
+      GetQuotaForecastHistoryResult,
+      (value) => value.sources.every((source) => source.error === undefined),
+      (input: HistoryQueryAtomInput | undefined) =>
+        input === undefined
+          ? PERSIST_MAX_AGE_SECONDS
+          : Math.min(PERSIST_MAX_AGE_SECONDS, Math.floor(input.lookbackSeconds / 2)),
+      historyPersistenceKey,
+    ),
     staleTimeMs: HISTORY_STALE_TIME_MS,
     idleTtlMs: IDLE_TTL_MS,
     refreshIntervalMs: REFRESH_INTERVAL_MS,
