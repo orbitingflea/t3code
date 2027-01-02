@@ -159,6 +159,7 @@ export const layer: Layer.Layer<
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
+    const serviceScope = yield* Effect.scope;
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
@@ -456,9 +457,54 @@ export const layer: Layer.Layer<
       Effect.asVoid,
     );
 
+    const recordMovesTold = (
+      message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">,
+      moves: Effect.Success<ReturnType<typeof readUntoldMoves>>,
+    ) =>
+      moves.length === 0
+        ? Effect.void
+        : markMovesTold(projections, message, moves).pipe(
+            Effect.flatMap((events) =>
+              events.length === 0 ? Effect.void : eventSink.write({ events }),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not record what a captain was told", {
+                threadId: message.threadId,
+                cause,
+              }),
+            ),
+          );
+
+    const trackMovesToldOnReceipt = (
+      input: SteerInput,
+      message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">,
+      moves: Effect.Success<ReturnType<typeof readUntoldMoves>>,
+    ) => {
+      if (moves.length === 0) return Effect.void;
+      const release = quiescence.enqueue();
+      return Effect.forkIn(
+        quiescence
+          .busy(
+            Effect.sync(release).pipe(
+              Effect.andThen(awaitSteerReadOrOver(input)),
+              Effect.flatMap((reached) =>
+                reached === "read" ? recordMovesTold(message, moves) : Effect.void,
+              ),
+            ),
+          )
+          .pipe(Effect.ensuring(Effect.sync(release)), Effect.ignoreCause),
+        serviceScope,
+      ).pipe(Effect.asVoid);
+    };
+
     /** Gives the message to the turn, and returns whether a receipt says later that it was read. */
     const deliver = Effect.fn("ProviderTurnControlService.deliverSteer")(function* (
       input: SteerInput,
+      onSentUntoldMoves?: (sent: {
+        readonly message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">;
+        readonly moves: Effect.Success<ReturnType<typeof readUntoldMoves>>;
+        readonly awaitsReceipt: boolean;
+      }) => void,
     ) {
       const context = yield* projections.getProviderControlContext(input.threadId, input);
       if (yield* stopDropsResult(context)) {
@@ -573,6 +619,17 @@ export const layer: Layer.Layer<
       if (settled !== undefined) {
         return { _tag: "settled", outcome: settled } as const;
       }
+      const receiptFollows = awaitsReceipt(
+        loaded.session.value.reportsSteerAcceptance === true ||
+          (requeuedIfUnread && loaded.session.value.reportsLaunchNoticeReads === true),
+      );
+      if (untoldMoves.length > 0) {
+        onSentUntoldMoves?.({
+          message: deliveryMessage,
+          moves: untoldMoves,
+          awaitsReceipt: receiptFollows,
+        });
+      }
       yield* loaded.session.value.steerTurn(steerInput).pipe(
         Effect.catchTags({
           ProviderAdapterSteerDeclinedError: (cause) =>
@@ -599,26 +656,9 @@ export const layer: Layer.Layer<
             ),
         ),
       );
-      if (untoldMoves.length > 0) {
-        // The message is out. Saying it twice is better than sending the message again.
-        yield* markMovesTold(projections, deliveryMessage, untoldMoves).pipe(
-          Effect.flatMap((events) =>
-            events.length === 0 ? Effect.void : eventSink.write({ events }),
-          ),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Could not record what a captain was told", {
-              threadId: input.threadId,
-              cause,
-            }),
-          ),
-        );
-      }
       return {
         _tag: "delivered",
-        awaitsReceipt: awaitsReceipt(
-          loaded.session.value.reportsSteerAcceptance === true ||
-            (requeuedIfUnread && loaded.session.value.reportsLaunchNoticeReads === true),
-        ),
+        awaitsReceipt: receiptFollows,
       } as const;
     });
 
@@ -817,8 +857,19 @@ export const layer: Layer.Layer<
           if (ownership !== undefined && !(yield* isOwed(input, ownership))) {
             return "run-end-returns";
           }
+          let sentUntoldMoves:
+            | {
+                readonly message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">;
+                readonly moves: Effect.Success<ReturnType<typeof readUntoldMoves>>;
+                readonly awaitsReceipt: boolean;
+              }
+            | undefined;
           const answered = Effect.gen(function* () {
-            const answer = yield* Effect.result(deliver(input));
+            const answer = yield* Effect.result(
+              deliver(input, (sent) => {
+                sentUntoldMoves = sent;
+              }),
+            );
             if (Result.isSuccess(answer) && answer.success._tag === "settled") {
               return answer.success.outcome;
             }
@@ -862,7 +913,18 @@ export const layer: Layer.Layer<
             ),
             Effect.repeat({ until: isSteerOutcome }),
           );
-          return yield* Effect.raceFirst(answered, unanswered);
+          const outcome = yield* Effect.raceFirst(answered, unanswered);
+          if (outcome === "taken" && sentUntoldMoves !== undefined) {
+            const currentSteerItem = sentUntoldMoves.awaitsReceipt
+              ? yield* steeredItem(input).pipe(Effect.orElseSucceed(() => undefined))
+              : undefined;
+            if (!sentUntoldMoves.awaitsReceipt || currentSteerItem?.status === "completed") {
+              yield* recordMovesTold(sentUntoldMoves.message, sentUntoldMoves.moves);
+            } else {
+              yield* trackMovesToldOnReceipt(input, sentUntoldMoves.message, sentUntoldMoves.moves);
+            }
+          }
+          return outcome;
         },
         (effect, input) =>
           effect.pipe(

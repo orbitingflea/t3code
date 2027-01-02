@@ -14994,6 +14994,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         item.captainThread.said === undefined &&
         item.status !== "cancelled",
     );
+    let canCancel =
+      last?.type === "system_notice" &&
+      last.captainThread?.told === false &&
+      last.captainThread.taken !== taken;
+    if (canCancel) {
+      const pending = yield* projectionStore
+        .getThreadRecords(captainThreadId, ["turnItems"], {
+          turnItemTypes: ["user_message", "notification"],
+          turnItemStatuses: ["pending"],
+        })
+        .pipe(mapDispatchError(command));
+      // A pending steer may have already sent `last` to the provider while awaiting a read receipt.
+      if (
+        pending.turnItems.some(
+          (item) =>
+            (item.type === "notification" && item.providerTurnId !== null) ||
+            (item.type === "user_message" &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")),
+        )
+      ) {
+        canCancel = false;
+      }
+    }
     yield* emit(
       events,
       command,
@@ -15002,9 +15025,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: captainThreadId,
       occurredAt: now,
       payload:
-        last?.type === "system_notice" &&
-        last.captainThread?.told === false &&
-        last.captainThread.taken !== taken
+        canCancel && last?.type === "system_notice"
           ? { ...last, status: "cancelled", updatedAt: now }
           : captainThreadNotice(command, captainThreadId, thread, taken, now),
     });

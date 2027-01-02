@@ -14,6 +14,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   awaitsCaptainReply,
+  isCompactCommand,
   isListedThreadLineage,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -437,15 +438,21 @@ export function hasUnansweredUserMessage(
   items: ReadonlyArray<OrchestrationV2TurnItem | OrchestrationV2ProjectedTurnItem["item"]>,
 ): boolean {
   let asked = -1;
+  let compactAsked = -1;
   let answered = -1;
+  let compacted = -1;
   for (const item of items) {
     if (item.type === "user_message") {
       // One the turn never read is still pending, or was cancelled. It is not this turn's to answer.
-      if (awaitsCaptainReply(item) && item.status === "completed")
-        asked = Math.max(asked, item.ordinal);
+      if (awaitsCaptainReply(item) && item.status === "completed") {
+        if (isCompactCommand(item)) compactAsked = Math.max(compactAsked, item.ordinal);
+        else asked = Math.max(asked, item.ordinal);
+      }
     } else if (item.type === "dynamic_tool" && sentMessageFromToolItem(item) !== undefined) {
       answered = Math.max(answered, item.ordinal);
+    } else if (item.type === "compaction" && item.status === "completed") {
+      compacted = Math.max(compacted, item.ordinal);
     }
   }
-  return asked > answered;
+  return asked > answered || compactAsked > Math.max(answered, compacted);
 }

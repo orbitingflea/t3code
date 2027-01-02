@@ -115,7 +115,7 @@ const make = Effect.gen(function* () {
       }
       const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
         turnItemRunIds: runIds,
-        turnItemTypes: ["user_message", "dynamic_tool"],
+        turnItemTypes: ["user_message", "dynamic_tool", "compaction"],
       });
       if (!hasUnansweredUserMessage(turnItems)) return;
       yield* engine.dispatch(

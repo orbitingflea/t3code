@@ -855,10 +855,9 @@ function isNativeMaintenanceCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<unknown>;
 }): boolean {
-  return (
-    message.attachments.length === 0 &&
-    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
-  );
+  if (message.attachments.length > 0) return false;
+  const text = message.text.trim().toLowerCase();
+  return text === "/compact" || text === "/logout";
 }
 
 /** Whether a captain owes this message an answer: the user wrote it now, and to the agent. */

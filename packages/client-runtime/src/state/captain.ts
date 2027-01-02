@@ -2,6 +2,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   awaitsCaptainReply,
+  isCompactCommand,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ProjectedTurnItem,
@@ -397,15 +398,28 @@ export function selectCaptainConversation(
   return shown;
 }
 
+function isCompactedCommand(rows: ReadonlyArray<Row>, message: Row["item"]): boolean {
+  if (message.type !== "user_message" || !isCompactCommand(message)) return false;
+  return rows.some(
+    ({ item }) =>
+      item.type === "compaction" &&
+      item.status === "completed" &&
+      item.runId === message.runId &&
+      item.ordinal > message.ordinal,
+  );
+}
+
 /**
  * Whether the user's last message still has no answer below it. One from before the promotion
  * was not the captain's to answer, so the marker of a role change ends the search too. Schedules
  * and commands such as /compact want no answer.
  */
-function awaitsReply(shown: ReadonlyArray<Row>): boolean {
+function awaitsReply(shown: ReadonlyArray<Row>, rows: ReadonlyArray<Row>): boolean {
   const last = shown.findLast(
     ({ item }) =>
-      (item.type === "user_message" && awaitsCaptainReply(item)) ||
+      (item.type === "user_message" &&
+        awaitsCaptainReply(item) &&
+        !isCompactedCommand(rows, item)) ||
       item.type === "dynamic_tool" ||
       (item.type === "system_notice" && item.captainThread === undefined),
   );
@@ -474,7 +488,7 @@ export function captainStatus(
   },
   resolve: M,
 ): CaptainStatus | null {
-  const awaiting = input.sending || awaitsReply(input.shown);
+  const awaiting = input.sending || awaitsReply(input.shown, input.rows);
   if (input.working) {
     const activity = input.sending ? null : captainActivity(input.rows, resolve);
     return { kind: "working", label: activity ?? (awaiting ? null : resolve(msg("Working"))) };
