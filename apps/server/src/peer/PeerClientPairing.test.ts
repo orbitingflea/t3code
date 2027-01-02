@@ -18,10 +18,14 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as TestClock from "effect/testing/TestClock";
 import * as Toolkit from "effect/ai/Toolkit";
 
@@ -33,6 +37,7 @@ import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerNameLookup from "./PeerNameLookup.ts";
 import {
   descriptorOf,
   layerEnvironmentAuth,
@@ -40,6 +45,7 @@ import {
   linkTo,
   type ServedPeer,
   servePeer,
+  serveRaw,
 } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
@@ -49,10 +55,14 @@ const box = descriptorOf("environment-box", "Box", {
 });
 const NoTools = Toolkit.make();
 
-const serveBox = (descriptor: ExecutionEnvironmentDescriptor = box) =>
+const serveBox = (
+  descriptor: ExecutionEnvironmentDescriptor = box,
+  routes: Layer.Layer<never, never, HttpRouter.HttpRouter> = Layer.empty,
+) =>
   servePeer(
     descriptor,
     McpHttpServer.toolkitRegistration(NoTools, McpToolAccess.toLayer(NoTools, {})),
+    routes,
   );
 
 /** The laptop: its links, its own clients, and what answers a client asking to pair with a link. */
@@ -63,11 +73,11 @@ const makeLaptop = Effect.gen(function* () {
   const pairing = yield* PeerClientPairing.layer.pipe(
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
-    Layer.provide(FetchHttpClient.layer),
     Layer.build,
   );
   return {
     links: Context.get(linking, PeerLinks.PeerLinks),
+    sql: Context.get(linking, SqlClient.SqlClient),
     settings: Context.get(linking, ServerSettings.ServerSettingsService),
     pairing: Context.get(pairing, PeerClientPairing.PeerClientPairing),
     /** A client paired with the laptop, such as a phone. */
@@ -248,6 +258,62 @@ it.effect("a linked environment from before link pairing is never asked for one"
         ),
       ).toMatchObject({ type: "unsupported", reason: "version" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("uses PeerNameLookup and refuses redirects when asking for a client pairing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const received = yield* Ref.make<ReadonlyArray<string>>([]);
+      const redirectTo = yield* Ref.make<string | null>(null);
+      const elsewhere = yield* serveRaw((request) =>
+        Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
+          Effect.as(HttpServerResponse.empty({ status: 404 })),
+        ),
+      );
+      const redirectMiddleware = HttpRouter.middleware(
+        (httpEffect) =>
+          Effect.gen(function* () {
+            const target = yield* Ref.get(redirectTo);
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            if (target !== null && request.url.startsWith("/api/peer-link/client-pairing")) {
+              return HttpServerResponse.empty({
+                status: 307,
+                headers: { location: `${target}${request.url}` },
+              });
+            }
+            return yield* httpEffect;
+          }),
+        { global: true },
+      );
+      const b = yield* serveBox(box, redirectMiddleware);
+      const lookedUp: Array<string> = [];
+      const a = yield* makeLaptop.pipe(
+        Effect.provideService(PeerNameLookup.Resolver, {
+          concurrent: 4,
+          lookup: (host) => {
+            lookedUp.push(host);
+            return Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
+          },
+        }),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      const aliasUrl = b.url.replace("127.0.0.1", "box-pairing.tailnet.ts.net");
+      yield* a.sql`
+        UPDATE peer_environment_links SET urls_json = ${JSON.stringify([aliasUrl])}
+      `;
+      const phone = yield* a.client(AuthStandardClientScopes);
+      expect(yield* a.pairing.request({ environmentId: box.environmentId }, phone)).toMatchObject({
+        type: "credential",
+      });
+      expect(lookedUp).toContain("box-pairing.tailnet.ts.net");
+
+      yield* Ref.set(redirectTo, elsewhere);
+      expect(yield* a.pairing.request({ environmentId: box.environmentId }, phone)).toMatchObject({
+        type: "unsupported",
+      });
+      expect(yield* Ref.get(received)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

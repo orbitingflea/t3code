@@ -185,13 +185,24 @@ export function prepareOutboundHttpForInput(
   }
 }
 
+const defaultOutboundFetches = new WeakSet<typeof globalThis.fetch>();
+
+/** Whether `fetch` is the process default (`globalThis.fetch` or `createOutboundFetch()`) rather than an override. */
+export function isDefaultOutboundFetch(fetch: typeof globalThis.fetch | undefined): boolean {
+  return fetch === undefined || fetch === globalThis.fetch || defaultOutboundFetches.has(fetch);
+}
+
 /** Fetch wrapper that defers outbound HTTP/TLS setup until a non-loopback or HTTPS request runs. */
 export function createOutboundFetch(
   prepare: () => void = prepareOutboundHttp,
   baseFetch?: typeof globalThis.fetch,
 ): typeof globalThis.fetch {
-  return (input, init) => {
+  const outboundFetch: typeof globalThis.fetch = (input, init) => {
     prepareOutboundHttpForInput(input, prepare);
     return (baseFetch ?? globalThis.fetch)(input, init);
   };
+  if (prepare === prepareOutboundHttp && baseFetch === undefined) {
+    defaultOutboundFetches.add(outboundFetch);
+  }
+  return outboundFetch;
 }

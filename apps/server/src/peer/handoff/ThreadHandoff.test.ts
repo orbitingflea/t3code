@@ -42,6 +42,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -72,7 +75,13 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
-import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
+import {
+  descriptorOf,
+  layerLinkingEnvironment,
+  linkTo,
+  servePeer,
+  serveRaw,
+} from "../PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
@@ -258,6 +267,7 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   descriptor = box,
+  extraRoutes: Layer.Layer<never, never, HttpRouter.HttpRouter> = Layer.empty,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -315,9 +325,11 @@ const serveBox = (
       Layer.provide(layerUploads),
       Layer.provide(NodeCrypto.layer),
     );
-    const served = yield* servePeer(descriptor, tools, ServerHttp.layerAttachmentUploadRoute).pipe(
-      Effect.provide(Layer.merge(layerCore, layerUploads)),
-    );
+    const served = yield* servePeer(
+      descriptor,
+      tools,
+      Layer.merge(ServerHttp.layerAttachmentUploadRoute, extraRoutes),
+    ).pipe(Effect.provide(Layer.merge(layerCore, layerUploads)));
     return {
       ...served,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
@@ -472,8 +484,6 @@ const makeLaptop = (
       Layer.provide(Layer.succeedContext(core)),
       Layer.provide(VcsProcess.layer),
       Layer.provide(NodeCrypto.layer),
-      // Uploads go to the box's own address, not the test server's.
-      Layer.provide(FetchHttpClient.layer),
       Layer.provideMerge(NodeServices.layer),
       Layer.fresh,
     );
@@ -2414,6 +2424,54 @@ it.live("moves a thread whose title is longer than the import accepts", () =>
       if (moved.state !== "departed") return;
       const there = yield* idle(b.orchestrator, moved.threadId);
       expect(there.thread.title).toBe("a".repeat(509));
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("never follows a peer's redirect when uploading a handoff bundle", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const received = yield* Ref.make<ReadonlyArray<string>>([]);
+      const elsewhere = yield* serveRaw((request) =>
+        Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
+          Effect.as(HttpServerResponse.empty({ status: 404 })),
+        ),
+      );
+      const redirectUploads = HttpRouter.middleware(
+        (httpEffect) =>
+          Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+            request.url.startsWith(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`)
+              ? Effect.succeed(
+                  HttpServerResponse.empty({
+                    status: 307,
+                    headers: { location: `${elsewhere}${request.url}` },
+                  }),
+                )
+              : httpEffect,
+          ),
+        { global: true },
+      );
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        box,
+        redirectUploads,
+      );
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      const failed = yield* Effect.flip(
+        a.handoff.start({ threadId, environmentId: box.environmentId }),
+      );
+      expect(failed.reason).toBe("failed");
+      expect(failed.message).toContain("HTTP 307");
+      expect(yield* Ref.get(received)).toEqual([]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
