@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -462,41 +463,43 @@ describe("quotaPoolApi", () => {
         Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
       );
 
-      const sources = yield* UsageLimitSources.make.pipe(Effect.provide(testEnv));
-      yield* sources.refresh;
-      const snapshots = yield* sources.current;
-      const mainSnap = snapshots.find((s) => s.id === "pool-main");
-      expect(mainSnap?.kind).toBe("pool");
-      expect(mainSnap?.accounts.length).toBe(5);
+      yield* Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.make;
+        yield* sources.refresh;
+        const snapshots = yield* sources.current;
+        const mainSnap = snapshots.find((s) => s.id === "pool-main");
+        expect(mainSnap?.kind).toBe("pool");
+        expect(mainSnap?.accounts.length).toBe(5);
 
-      const beforeRedeemCalls = usageCalls;
-      const redeem = yield* sources.consumeResetCredit({
-        sourceId: UsageLimitSourceId.make("pool-main"),
-        accountId: "codex-beta",
-        creditId: "cred-codex-1",
-      });
-      expect(redeem).toEqual({ outcome: "reset" });
-      expect(usageCalls).toBeGreaterThan(beforeRedeemCalls);
+        const beforeRedeemCalls = usageCalls;
+        const redeem = yield* sources.consumeResetCredit({
+          sourceId: UsageLimitSourceId.make("pool-main"),
+          accountId: "codex-beta",
+          creditId: "cred-codex-1",
+        });
+        expect(redeem).toEqual({ outcome: "reset" });
+        expect(usageCalls).toBeGreaterThan(beforeRedeemCalls);
 
-      const forecast = yield* QuotaForecastService.make.pipe(Effect.provide(testEnv));
-      const history = yield* forecast.getHistory({
-        since: NOW_S - 3_600,
-        until: NOW_S,
-        provider: "claude",
-        stepSeconds: 60,
-        limit: 500,
-      });
+        const forecast = yield* QuotaForecastService.make;
+        const history = yield* forecast.getHistory({
+          since: NOW_S - 3_600,
+          until: NOW_S,
+          provider: "claude",
+          stepSeconds: 60,
+          limit: 500,
+        });
 
-      expect(seenHistoryUrls[0]).toContain("provider=claude");
-      expect(seenHistoryUrls[0]).toContain("step_s=60");
-      expect(seenHistoryUrls[0]).toContain("limit=500");
-      expect(history.sources).toHaveLength(2);
-      const okSource = history.sources.find((s) => s.sourceId === "pool-main");
-      const errSource = history.sources.find((s) => s.sourceId === "pool-broken");
-      expect(okSource?.points).toHaveLength(2);
-      expect(okSource?.intervalSeconds).toBe(60);
-      expect(okSource?.retentionDays).toBe(14);
-      expect(errSource?.error).toContain("HTTP 503");
+        expect(seenHistoryUrls[0]).toContain("provider=claude");
+        expect(seenHistoryUrls[0]).toContain("step_s=60");
+        expect(seenHistoryUrls[0]).toContain("limit=500");
+        expect(history.sources).toHaveLength(2);
+        const okSource = history.sources.find((s) => s.sourceId === "pool-main");
+        const errSource = history.sources.find((s) => s.sourceId === "pool-broken");
+        expect(okSource?.points).toHaveLength(2);
+        expect(okSource?.intervalSeconds).toBe(60);
+        expect(okSource?.retentionDays).toBe(14);
+        expect(errSource?.error).toContain("HTTP 503");
+      }).pipe(Effect.scoped, Effect.provide(testEnv));
     }),
   );
 
@@ -524,6 +527,7 @@ describe("quotaPoolApi", () => {
       const read = UsageLimitSources.make.pipe(
         Effect.flatMap((sources) => Effect.andThen(sources.refresh, sources.current)),
         Effect.map(([source]) => source),
+        Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
             flakySettings,
@@ -543,7 +547,6 @@ describe("quotaPoolApi", () => {
             Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
           ),
         ),
-        Effect.scoped,
       );
 
       expect(yield* read).toMatchObject({ poolId: "pool-a", coversWholePool: true });
@@ -594,60 +597,63 @@ describe("quotaPoolApi", () => {
       const localId = UsageLimitSourceId.make("pool-local");
       const requestedUrls: string[] = [];
 
-      const sources = yield* UsageLimitSources.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                Effect.sync(() => {
-                  requestedUrls.push(request.url);
-                  const poolId = request.url.includes("8731") ? "shared-pool" : "local-pool";
-                  return HttpClientResponse.fromWeb(
-                    request,
-                    Response.json({
-                      ...SAMPLE_USAGE_PAYLOAD,
-                      pool_id: poolId,
-                      visibility_scope: "scoped",
-                    }),
-                  );
+      const testEnv = Layer.mergeAll(
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              requestedUrls.push(request.url);
+              const poolId = request.url.includes("8731") ? "shared-pool" : "local-pool";
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  ...SAMPLE_USAGE_PAYLOAD,
+                  pool_id: poolId,
+                  visibility_scope: "scoped",
                 }),
-              ),
-            ),
-            ServerSettings.layerTest({
-              usageLimitSources: {
-                [coveredId]: {
-                  kind: "pool",
-                  label: "Covered Pool",
-                  url: "http://127.0.0.1:8731",
-                  managementKey: "secret-key",
-                  enabled: true,
-                },
-                [localId]: {
-                  kind: "pool",
-                  label: "Local Pool",
-                  url: "http://127.0.0.1:8732",
-                  managementKey: "secret-key",
-                  enabled: true,
-                },
-              },
+              );
             }),
-            emptySecretResolver,
-            alwaysAllowBackground,
-            serverConfigLayer,
-            Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
           ),
         ),
+        ServerSettings.layerTest({
+          usageLimitSources: {
+            [coveredId]: {
+              kind: "pool",
+              label: "Covered Pool",
+              url: "http://127.0.0.1:8731",
+              managementKey: "secret-key",
+              enabled: true,
+            },
+            [localId]: {
+              kind: "pool",
+              label: "Local Pool",
+              url: "http://127.0.0.1:8732",
+              managementKey: "secret-key",
+              enabled: true,
+            },
+          },
+        }),
+        emptySecretResolver,
+        alwaysAllowBackground,
+        serverConfigLayer,
+        Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
       );
 
-      yield* sources.refresh;
-      requestedUrls.length = 0;
+      yield* Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.make;
 
-      yield* sources.refreshExcept(new Set([coveredId]));
-      expect(requestedUrls).toEqual(["http://127.0.0.1:8732/v1/usage"]);
-      const snapshots = yield* sources.current;
-      expect(snapshots.find((s) => s.id === coveredId)?.poolId).toBe("shared-pool");
-      expect(snapshots.find((s) => s.id === localId)?.poolId).toBe("local-pool");
+        yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+        );
+        requestedUrls.length = 0;
+
+        yield* sources.refreshExcept(new Set([coveredId]));
+        expect(requestedUrls).toEqual(["http://127.0.0.1:8732/v1/usage"]);
+        const snapshots = yield* sources.current;
+        expect(snapshots.find((s) => s.id === coveredId)?.poolId).toBe("shared-pool");
+        expect(snapshots.find((s) => s.id === localId)?.poolId).toBe("local-pool");
+      }).pipe(Effect.scoped, Effect.provide(testEnv));
     }),
   );
 
@@ -728,41 +734,47 @@ describe("quotaPoolApi", () => {
         );
 
         const query = { since: NOW_S - 3_600, until: NOW_S, stepSeconds: 60, limit: 2_000 };
-        const forecast = yield* QuotaForecastService.make.pipe(Effect.provide(testEnv));
+        yield* Effect.gen(function* () {
+          const forecast = yield* QuotaForecastService.make;
 
-        const merged = yield* forecast.getHistory(query);
-        expect(merged.sources[0]?.error).toBeUndefined();
-        expect(merged.sources[0]?.intervalSeconds).toBe(60);
-        expect(merged.sources[0]?.retentionDays).toBe(14);
-        expect(merged.sources[0]?.truncated).toBe(true);
-        expect(merged.sources[0]?.points.map((p) => [p.ts, p.accounts.map((a) => a.id)])).toEqual([
-          [NOW_S - 120, ["claude-acct", "codex-acct"]],
-          [NOW_S - 60, ["agy-acct"]],
-        ]);
-        expect(seenProviders).toEqual([null, "claude", "codex", "agy"]);
+          const merged = yield* forecast.getHistory(query);
+          expect(merged.sources[0]?.error).toBeUndefined();
+          expect(merged.sources[0]?.intervalSeconds).toBe(60);
+          expect(merged.sources[0]?.retentionDays).toBe(14);
+          expect(merged.sources[0]?.truncated).toBe(true);
+          expect(merged.sources[0]?.points.map((p) => [p.ts, p.accounts.map((a) => a.id)])).toEqual(
+            [
+              [NOW_S - 120, ["claude-acct", "codex-acct"]],
+              [NOW_S - 60, ["agy-acct"]],
+            ],
+          );
+          expect(seenProviders).toEqual([null, "claude", "codex", "agy"]);
 
-        oversizeClaude = true;
-        const partial = yield* forecast.getHistory(query);
-        expect(partial.sources[0]?.error).toContain("claude");
-        expect(partial.sources[0]?.error).toContain("4 MiB");
-        expect(partial.sources[0]?.points.map((p) => [p.ts, p.accounts.map((a) => a.id)])).toEqual([
-          [NOW_S - 120, ["codex-acct"]],
-          [NOW_S - 60, ["agy-acct"]],
-        ]);
+          oversizeClaude = true;
+          const partial = yield* forecast.getHistory(query);
+          expect(partial.sources[0]?.error).toContain("claude");
+          expect(partial.sources[0]?.error).toContain("4 MiB");
+          expect(
+            partial.sources[0]?.points.map((p) => [p.ts, p.accounts.map((a) => a.id)]),
+          ).toEqual([
+            [NOW_S - 120, ["codex-acct"]],
+            [NOW_S - 60, ["agy-acct"]],
+          ]);
 
-        oversizeAll = true;
-        const allFailed = yield* forecast.getHistory(query);
-        expect(allFailed.sources[0]?.points).toEqual([]);
-        expect(allFailed.sources[0]?.error).toBe(
-          "The quota pool response exceeds the 4 MiB limit.",
-        );
+          oversizeAll = true;
+          const allFailed = yield* forecast.getHistory(query);
+          expect(allFailed.sources[0]?.points).toEqual([]);
+          expect(allFailed.sources[0]?.error).toBe(
+            "The quota pool response exceeds the 4 MiB limit.",
+          );
 
-        seenProviders.length = 0;
-        const explicitOversized = yield* forecast.getHistory({ ...query, provider: "claude" });
-        expect(explicitOversized.sources[0]?.error).toBe(
-          "The quota pool response exceeds the 4 MiB limit.",
-        );
-        expect(seenProviders).toEqual(["claude"]);
+          seenProviders.length = 0;
+          const explicitOversized = yield* forecast.getHistory({ ...query, provider: "claude" });
+          expect(explicitOversized.sources[0]?.error).toBe(
+            "The quota pool response exceeds the 4 MiB limit.",
+          );
+          expect(seenProviders).toEqual(["claude"]);
+        }).pipe(Effect.scoped, Effect.provide(testEnv));
       }),
   );
 
@@ -811,103 +823,104 @@ describe("quotaPoolApi", () => {
         Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
       );
 
-      const forecast = yield* QuotaForecastService.make.pipe(Effect.provide(testEnv));
-      const rollingAt = (offsetSeconds: number, force = false) =>
-        forecast.getHistory({
-          since: NOW_S + offsetSeconds - 172_800,
-          until: NOW_S + offsetSeconds + 60,
-          stepSeconds: 1_800,
-          limit: 2_000,
-          ...(force ? { force: true } : {}),
+      yield* Effect.gen(function* () {
+        const forecast = yield* QuotaForecastService.make;
+        const rollingAt = (offsetSeconds: number, force = false) =>
+          forecast.getHistory({
+            since: NOW_S + offsetSeconds - 172_800,
+            until: NOW_S + offsetSeconds + 60,
+            stepSeconds: 1_800,
+            limit: 2_000,
+            ...(force ? { force: true } : {}),
+          });
+
+        const [first, concurrent] = yield* Effect.all([rollingAt(0), rollingAt(0)], {
+          concurrency: "unbounded",
         });
+        expect(first.sources[0]?.retentionDays).toBe(1);
+        expect(concurrent.sources[0]?.retentionDays).toBe(1);
+        expect(calls).toBe(1);
 
-      const [first, concurrent] = yield* Effect.all([rollingAt(0), rollingAt(0)], {
-        concurrency: "unbounded",
-      });
-      expect(first.sources[0]?.retentionDays).toBe(1);
-      expect(concurrent.sources[0]?.retentionDays).toBe(1);
-      expect(calls).toBe(1);
+        yield* TestClock.adjust("20 seconds");
+        const warmHit = yield* rollingAt(20);
+        expect(warmHit.sources[0]?.retentionDays).toBe(1);
+        expect(calls).toBe(1);
 
-      yield* TestClock.adjust("20 seconds");
-      const warmHit = yield* rollingAt(20);
-      expect(warmHit.sources[0]?.retentionDays).toBe(1);
-      expect(calls).toBe(1);
+        yield* TestClock.adjust("60 seconds");
+        const staleHit = yield* rollingAt(80);
+        expect(staleHit.sources[0]?.retentionDays).toBe(1);
+        yield* Deferred.succeed(refreshGate, undefined);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(calls).toBe(2);
+        expect((yield* rollingAt(80)).sources[0]?.retentionDays).toBe(2);
 
-      yield* TestClock.adjust("60 seconds");
-      const staleHit = yield* rollingAt(80);
-      expect(staleHit.sources[0]?.retentionDays).toBe(1);
-      yield* Deferred.succeed(refreshGate, undefined);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-      expect(calls).toBe(2);
-      expect((yield* rollingAt(80)).sources[0]?.retentionDays).toBe(2);
+        failNext = true;
+        yield* TestClock.adjust("90 seconds");
+        const failedForce = yield* rollingAt(170, true);
+        expect(failedForce.sources[0]?.error).toContain("HTTP 503");
+        expect(calls).toBe(3);
 
-      failNext = true;
-      yield* TestClock.adjust("90 seconds");
-      const failedForce = yield* rollingAt(170, true);
-      expect(failedForce.sources[0]?.error).toContain("HTTP 503");
-      expect(calls).toBe(3);
-
-      const preservedAfterError = yield* rollingAt(170);
-      expect(preservedAfterError.sources[0]?.error).toBeUndefined();
-      expect(preservedAfterError.sources[0]?.retentionDays).toBe(2);
+        const preservedAfterError = yield* rollingAt(170);
+        expect(preservedAfterError.sources[0]?.error).toBeUndefined();
+        expect(preservedAfterError.sources[0]?.retentionDays).toBe(2);
+      }).pipe(Effect.scoped, Effect.provide(testEnv));
 
       failNext = false;
       const slowBgGate = yield* Deferred.make<void>();
-      const slowBgForecast = yield* QuotaForecastService.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                Effect.gen(function* () {
-                  calls += 1;
-                  const seq = calls;
-                  if (seq === 5) yield* Deferred.await(slowBgGate);
-                  return HttpClientResponse.fromWeb(
-                    request,
-                    Response.json({
-                      ...SAMPLE_HISTORY_PAYLOAD,
-                      retention_days: seq,
-                    }),
-                  );
+      const slowBgEnv = Layer.mergeAll(
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.gen(function* () {
+              calls += 1;
+              const seq = calls;
+              if (seq === 5) yield* Deferred.await(slowBgGate);
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  ...SAMPLE_HISTORY_PAYLOAD,
+                  retention_days: seq,
                 }),
-              ),
-            ),
-            ServerSettings.layerTest({
-              usageLimitSources: {
-                [UsageLimitSourceId.make("pool-main")]: {
-                  kind: "pool",
-                  label: "Primary Pool",
-                  url: "http://127.0.0.1:8731",
-                  managementKey: "secret-key",
-                  enabled: true,
-                },
-              },
+              );
             }),
-            emptySecretResolver,
-            alwaysAllowBackground,
-            serverConfigLayer,
-            Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
           ),
         ),
+        ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("pool-main")]: {
+              kind: "pool",
+              label: "Primary Pool",
+              url: "http://127.0.0.1:8731",
+              managementKey: "secret-key",
+              enabled: true,
+            },
+          },
+        }),
+        emptySecretResolver,
+        alwaysAllowBackground,
+        serverConfigLayer,
+        Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
       );
-      const raceAt = (offsetSeconds: number, force = false) =>
-        slowBgForecast.getHistory({
-          since: NOW_S + offsetSeconds - 172_800,
-          until: NOW_S + offsetSeconds + 60,
-          stepSeconds: 1_800,
-          limit: 2_000,
-          ...(force ? { force: true } : {}),
-        });
-      expect((yield* raceAt(170)).sources[0]?.retentionDays).toBe(4);
-      yield* TestClock.adjust("90 seconds");
-      expect((yield* raceAt(260)).sources[0]?.retentionDays).toBe(4);
-      expect((yield* raceAt(260, true)).sources[0]?.retentionDays).toBe(6);
-      yield* Deferred.succeed(slowBgGate, undefined);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-      expect((yield* raceAt(260)).sources[0]?.retentionDays).toBe(6);
+      yield* Effect.gen(function* () {
+        const slowBgForecast = yield* QuotaForecastService.make;
+        const raceAt = (offsetSeconds: number, force = false) =>
+          slowBgForecast.getHistory({
+            since: NOW_S + offsetSeconds - 172_800,
+            until: NOW_S + offsetSeconds + 60,
+            stepSeconds: 1_800,
+            limit: 2_000,
+            ...(force ? { force: true } : {}),
+          });
+        expect((yield* raceAt(170)).sources[0]?.retentionDays).toBe(4);
+        yield* TestClock.adjust("90 seconds");
+        expect((yield* raceAt(260)).sources[0]?.retentionDays).toBe(4);
+        expect((yield* raceAt(260, true)).sources[0]?.retentionDays).toBe(6);
+        yield* Deferred.succeed(slowBgGate, undefined);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect((yield* raceAt(260)).sources[0]?.retentionDays).toBe(6);
+      }).pipe(Effect.scoped, Effect.provide(slowBgEnv));
     }).pipe(Effect.scoped),
   );
 
@@ -1097,45 +1110,47 @@ describe("quotaPoolApi", () => {
           Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
         );
 
-        const forecast = yield* QuotaForecastService.make.pipe(Effect.provide(testEnv));
-        const query = (offsetSeconds: number) =>
-          forecast.getHistory({
-            since: NOW_S + offsetSeconds - 172_800,
-            until: NOW_S + offsetSeconds + 60,
-            stepSeconds: 1_800,
-            limit: 2_000,
-          });
+        yield* Effect.gen(function* () {
+          const forecast = yield* QuotaForecastService.make;
+          const query = (offsetSeconds: number) =>
+            forecast.getHistory({
+              since: NOW_S + offsetSeconds - 172_800,
+              until: NOW_S + offsetSeconds + 60,
+              stepSeconds: 1_800,
+              limit: 2_000,
+            });
 
-        const initial = yield* query(0);
-        expect(initial.sources[0]?.retentionDays).toBe(10);
-        expect(seenAuthHeaders).toEqual(["Bearer token-acct-a"]);
-        expect(secretReadCalls).toBe(1);
+          const initial = yield* query(0);
+          expect(initial.sources[0]?.retentionDays).toBe(10);
+          expect(seenAuthHeaders).toEqual(["Bearer token-acct-a"]);
+          expect(secretReadCalls).toBe(1);
 
-        yield* TestClock.adjust("10 seconds");
-        const cached = yield* query(10);
-        expect(cached.sources[0]?.retentionDays).toBe(10);
-        expect(seenAuthHeaders).toEqual(["Bearer token-acct-a"]);
+          yield* TestClock.adjust("10 seconds");
+          const cached = yield* query(10);
+          expect(cached.sources[0]?.retentionDays).toBe(10);
+          expect(seenAuthHeaders).toEqual(["Bearer token-acct-a"]);
 
-        resolvedSecret = "token-acct-b";
-        const rotated = yield* query(10);
-        expect(rotated.sources[0]?.retentionDays).toBe(20);
-        expect(seenAuthHeaders).toEqual(["Bearer token-acct-a", "Bearer token-acct-b"]);
+          resolvedSecret = "token-acct-b";
+          const rotated = yield* query(10);
+          expect(rotated.sources[0]?.retentionDays).toBe(20);
+          expect(seenAuthHeaders).toEqual(["Bearer token-acct-a", "Bearer token-acct-b"]);
 
-        yield* TestClock.adjust("90 seconds");
-        resolvedSecret = undefined;
-        const removed = yield* query(100);
-        expect(removed.sources[0]?.error).toContain("secret provider");
-        expect(removed.sources[0]?.points).toEqual([]);
-        expect(seenAuthHeaders).toEqual(["Bearer token-acct-a", "Bearer token-acct-b"]);
+          yield* TestClock.adjust("90 seconds");
+          resolvedSecret = undefined;
+          const removed = yield* query(100);
+          expect(removed.sources[0]?.error).toContain("secret provider");
+          expect(removed.sources[0]?.points).toEqual([]);
+          expect(seenAuthHeaders).toEqual(["Bearer token-acct-a", "Bearer token-acct-b"]);
 
-        resolvedSecret = "token-acct-c";
-        const restored = yield* query(100);
-        expect(restored.sources[0]?.retentionDays).toBe(30);
-        expect(seenAuthHeaders).toEqual([
-          "Bearer token-acct-a",
-          "Bearer token-acct-b",
-          "Bearer token-acct-c",
-        ]);
+          resolvedSecret = "token-acct-c";
+          const restored = yield* query(100);
+          expect(restored.sources[0]?.retentionDays).toBe(30);
+          expect(seenAuthHeaders).toEqual([
+            "Bearer token-acct-a",
+            "Bearer token-acct-b",
+            "Bearer token-acct-c",
+          ]);
+        }).pipe(Effect.scoped, Effect.provide(testEnv));
       }).pipe(Effect.scoped),
   );
 
@@ -1405,29 +1420,31 @@ describe("quotaPoolApi", () => {
           expect(calls).toBe(2);
         }).pipe(Effect.provide(layer));
 
-        const forecastNoWarm = yield* QuotaForecastService.make.pipe(Effect.provide(testEnv));
-        const tenMinAt = (offsetSeconds: number) =>
-          forecastNoWarm.getHistory({
-            since: NOW_S + offsetSeconds - 600,
-            until: NOW_S + offsetSeconds,
-            stepSeconds: 60,
-            limit: 2_000,
-          });
+        yield* Effect.gen(function* () {
+          const forecastNoWarm = yield* QuotaForecastService.make;
+          const tenMinAt = (offsetSeconds: number) =>
+            forecastNoWarm.getHistory({
+              since: NOW_S + offsetSeconds - 600,
+              until: NOW_S + offsetSeconds,
+              stepSeconds: 60,
+              limit: 2_000,
+            });
 
-        const firstTenMin = yield* tenMinAt(120);
-        expect(firstTenMin.sources[0]?.retentionDays).toBe(3);
+          const firstTenMin = yield* tenMinAt(120);
+          expect(firstTenMin.sources[0]?.retentionDays).toBe(3);
 
-        yield* TestClock.adjust("4 minutes");
-        const staleHit = yield* tenMinAt(360);
-        expect(staleHit.sources[0]?.retentionDays).toBe(3);
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        expect(calls).toBe(4);
+          yield* TestClock.adjust("4 minutes");
+          const staleHit = yield* tenMinAt(360);
+          expect(staleHit.sources[0]?.retentionDays).toBe(3);
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(calls).toBe(4);
 
-        yield* TestClock.adjust("14 minutes");
-        const expiredTenMin = yield* tenMinAt(1_200);
-        expect(expiredTenMin.sources[0]?.retentionDays).toBe(5);
-        expect(calls).toBe(5);
+          yield* TestClock.adjust("14 minutes");
+          const expiredTenMin = yield* tenMinAt(1_200);
+          expect(expiredTenMin.sources[0]?.retentionDays).toBe(5);
+          expect(calls).toBe(5);
+        }).pipe(Effect.scoped, Effect.provide(testEnv));
       }).pipe(Effect.scoped),
   );
 
