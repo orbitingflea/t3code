@@ -117,15 +117,12 @@ function describeFailure(error: unknown, timeout: string): string {
       return `The quota pool TLS certificate is not trusted (${code}). Add its CA to NODE_EXTRA_CA_CERTS.`;
     }
     if (code !== undefined && TIMEOUT_TRANSPORT_CODES.has(code)) {
-      return `The quota pool did not answer within ${timeout}.`;
+      return "The connection to the quota pool timed out.";
     }
     if (code !== undefined && RESET_TRANSPORT_CODES.has(code)) {
       return "The connection to the quota pool closed unexpectedly.";
     }
-    if (
-      (code !== undefined && UNREACHABLE_TRANSPORT_CODES.has(code)) ||
-      (code === undefined && error.reason._tag === "TransportError")
-    ) {
+    if (code !== undefined && UNREACHABLE_TRANSPORT_CODES.has(code)) {
       return "Could not reach the quota pool.";
     }
     if (code !== undefined) return `The quota pool request failed (${code}).`;
