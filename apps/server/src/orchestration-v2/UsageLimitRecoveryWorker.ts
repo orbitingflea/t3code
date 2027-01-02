@@ -18,7 +18,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 import { earlyLimitRecoveryCommand, nextThreadRetry } from "../fork/usageLimitEarlyRetry.ts";
-import { limitRecoveryCommand, makeRefillTracker } from "./usageLimitRecovery.ts";
+import { makeRefillTracker } from "./usageLimitRecovery.ts";
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -130,7 +130,7 @@ const makeSweep = Effect.gen(function* () {
       // Another refusal without a reset would lose the one this thread still waits for.
       const mayResumeEarly = !thread.refusedWithoutReset && tries < MAX_EARLY_TRIES;
       const commandFor = (refilled: boolean, candidate = thread) =>
-        limitRecoveryCommand(
+        earlyLimitRecoveryCommand(
           candidate,
           preferences.autoResumeLimitedThreads,
           nowMs,
@@ -141,14 +141,7 @@ const makeSweep = Effect.gen(function* () {
         refill > (refillsTried.get(thread.id) ?? 0) &&
         mayResumeEarly &&
         refills?.hasRefilled(thread, nowMs) === true;
-      const command = refilled
-        ? commandFor(true)
-        : earlyLimitRecoveryCommand(
-            thread,
-            preferences.autoResumeLimitedThreads,
-            nowMs,
-            preferences.snoozeLimitedThreads,
-          );
+      const command = commandFor(refilled);
       if (command === null) {
         const { providerInstanceId, latestRunCompletedAt, snoozedUntil } = thread;
         // Reads go on through a snooze that ends before the reset, so its refill is not missed.

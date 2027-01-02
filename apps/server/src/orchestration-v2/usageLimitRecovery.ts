@@ -253,6 +253,7 @@ export function buildLimitRecoveryCommand(
     refilled &&
     sameRun &&
     sameReset &&
+    thread.lineage.workflowStep !== true &&
     (recovery?.snooze === true || rawSnoozedUntilMs === null || rawSnoozedUntilMs <= nowMs);
   const decision = decideLimitRecovery({
     eligible,
