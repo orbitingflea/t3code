@@ -6510,6 +6510,65 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect(
+    "recovers successful nested runner_create calls from Code Mode execute metadata while skipping failed ones",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        const server = yield* t3McpServerName(threadId);
+        const okInput = { name: "docs", task: "Maintain docs" };
+        const failedInput = { name: "bad", task: "Invalid" };
+        yield* mcp.recordToolResult(threadId, "runner_create", okInput, {
+          threadId: "thread-runner-docs",
+        });
+        yield* mcp.recordToolResult(threadId, "runner_create", failedInput, {
+          isError: true,
+        });
+        const tc = (tool: string, input: Record<string, unknown>) => ({
+          tool,
+          status: "completed",
+          input,
+        });
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-execute-runner-create",
+            "execute",
+            { code: "<script>" },
+            [{ type: "text", text: "done" }],
+            {
+              toolCalls: [
+                tc(`${server}.runner_create`, okInput),
+                tc(`${server}.runner_create`, failedInput),
+                tc("t3-code-thread_other.runner_create", okInput),
+              ],
+              truncated: false,
+            },
+            true,
+          ),
+          execOk(),
+        ]);
+        yield* thread.turn("hi");
+        const recovered = harness
+          .eventsOf("turn_item.updated")
+          .map((e) => e.turnItem)
+          .filter((i) => i.type === "dynamic_tool")
+          .filter((i) => i.status === "completed" && i.toolName === "t3-code.runner_create");
+        assert.deepEqual(
+          recovered.map((i) => ({ toolName: i.toolName, input: i.input, output: i.output })),
+          [
+            {
+              toolName: "t3-code.runner_create",
+              input: { name: "docs" },
+              output: { threadId: "thread-runner-docs" },
+            },
+          ],
+        );
+      }),
+  );
+
+  it.effect(
     "re-registers T3 MCP each turn, drops instructions on failure, and names servers within limits",
     () =>
       Effect.gen(function* () {

@@ -88,12 +88,14 @@ import {
   userTextOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
 import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
+import { RUNNER_CREATE_TOOL_NAME } from "@t3tools/contracts/fork/logicalSession";
 import {
   VOICE_SPEAK_TOOL_NAME,
   type SpokenCallMessageResult,
 } from "@t3tools/contracts/fork/spokenCall";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
+  compactDynamicToolOutput,
   htmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
   sentMessageFromToolItem,
@@ -255,10 +257,11 @@ interface ActiveTurn {
   /** The session's `serverExits` when the turn or its latest run began. */
   serverExits: number;
   steerReconciliation: Fiber.Fiber<void> | undefined;
-  // Reconnects replay finished tools, so each nested html_render / send_to_user / voice_speak takes its record only once.
+  // Reconnects replay finished tools, so each nested html_render / send_to_user / voice_speak / runner_create takes its record only once.
   readonly takenPages: Set<string>;
   readonly takenSentMessages: Map<string, string | null>;
   readonly takenSpokenMessages: Map<string, SpokenCallMessageResult | null>;
+  readonly takenRunners: Map<string, string | null>;
   heldEnd: (TurnTerminal & { readonly marker?: ExecutionMarker }) | undefined;
   awaitingStart: boolean;
   /** Prefixes tool IDs, which some models repeat in other turns, threads and subagents. */
@@ -2034,6 +2037,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           });
         },
       );
+      yield* takeNested(
+        RUNNER_CREATE_TOOL_NAME,
+        turn.takenRunners,
+        (output) => {
+          const compact = compactDynamicToolOutput(output, RUNNER_CREATE_TOOL_NAME);
+          return compact && !compact.isError ? compact.threadId : undefined;
+        },
+        (index, itemId, input, threadId) => {
+          recoveredItems.push({
+            index,
+            id: itemId,
+            toolName: `t3-code.${RUNNER_CREATE_TOOL_NAME}`,
+            input: typeof input.name === "string" ? { name: input.name } : {},
+            output: { threadId },
+          });
+        },
+      );
       // Strip only duplicate returned sent/spoken messages so images and other fields stay on the
       // wrapper while nested tool calls emit in their original call order.
       const turnItem = openCodeToolTurnItem(
@@ -2352,6 +2372,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       takenPages: new Set(),
       takenSentMessages: new Map(),
       takenSpokenMessages: new Map(),
+      takenRunners: new Map(),
       heldEnd: undefined,
       awaitingStart: options.awaitingStart,
       scope: options.scope,
