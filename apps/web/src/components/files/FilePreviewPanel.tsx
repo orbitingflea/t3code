@@ -928,7 +928,13 @@ function useFileLineReveal(
         const pendingPosition = pendingCodeRestore(state, scrollContainer.scrollTop);
         if (pendingPosition !== null) {
           state.savedBeforeClose = true;
-          saveCodeScrollBeforeClose(positionKey, pendingPosition, revealLine, revealRequestId);
+          saveCodeScrollBeforeClose(
+            positionKey,
+            pendingPosition,
+            revealLine,
+            revealRequestId,
+            false,
+          );
           return;
         }
         if (state.cancelRestore || state.revealedScrollTop === scrollContainer.scrollTop) return;

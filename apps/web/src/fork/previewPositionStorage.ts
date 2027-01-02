@@ -5,7 +5,7 @@ const DEFAULT_LIMIT = 100;
 
 interface PositionMemory<T> {
   readonly get: (key: string | null) => T | undefined;
-  readonly set: (key: string | null, position: T) => void;
+  readonly set: (key: string | null, position: T, options?: { readonly persist?: boolean }) => void;
 }
 
 interface PersistedPositionOptions<T> {
@@ -279,14 +279,14 @@ export function createPersistedPositionMemory<T>(
       ensureHydrated();
       return positions.get(key);
     },
-    set(key, position) {
+    set(key, position, setOptions) {
       if (key === null || limit === 0) return;
       ensureHydrated();
       positions.delete(key);
       positions.set(key, position);
       trimMap(positions, limit);
 
-      if (!canPersist(key)) return;
+      if (setOptions?.persist === false || !canPersist(key)) return;
 
       dirty.delete(key);
       dirty.set(key, { value: position, updatedAt: now() });
@@ -431,12 +431,17 @@ export function saveCodeScrollBeforeClose(
   position: CodeReadingPosition | null,
   revealLine: number | null,
   revealRequestId: number,
+  persist = true,
 ): void {
-  codeScrollPositions.set(positionKey, {
-    position,
-    handledRevealKey: codeRevealKey(revealLine, revealRequestId),
-    handledRequestId: revealRequestId,
-  });
+  codeScrollPositions.set(
+    positionKey,
+    {
+      position,
+      handledRevealKey: codeRevealKey(revealLine, revealRequestId),
+      handledRequestId: revealRequestId,
+    },
+    { persist },
+  );
 }
 
 export interface DeferredCodeRestoreContent {
@@ -447,10 +452,18 @@ export interface DeferredCodeRestoreContent {
 interface PendingCodeRestore {
   readonly position: CodeReadingPosition;
   scrollTop: number;
+  maxScrollTop: number | null;
   readonly content?: DeferredCodeRestoreContent;
 }
 
 const pendingCodeRestores = new WeakMap<CodeScrollState, PendingCodeRestore>();
+
+function containerMaxScrollTop(container: HTMLElement | null): number | null {
+  if (!container) return null;
+  const { scrollHeight, clientHeight } = container;
+  if (!Number.isFinite(scrollHeight) || !Number.isFinite(clientHeight)) return null;
+  return Math.max(0, scrollHeight - clientHeight);
+}
 
 function isPendingCodeRestoreUnmoved(
   pending: PendingCodeRestore,
@@ -459,12 +472,11 @@ function isPendingCodeRestoreUnmoved(
 ): boolean {
   if (scrollTop === undefined) return true;
   if (Math.abs(scrollTop - pending.scrollTop) <= 1) return true;
-  if (!container) return false;
-  const { scrollHeight, clientHeight } = container;
-  if (!Number.isFinite(scrollHeight) || !Number.isFinite(clientHeight)) return false;
-  const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
+  const maxScrollTop = containerMaxScrollTop(container);
+  if (maxScrollTop === null) return false;
   if (scrollTop < pending.scrollTop && Math.abs(scrollTop - maxScrollTop) <= 1) {
     pending.scrollTop = scrollTop;
+    pending.maxScrollTop = maxScrollTop;
     return true;
   }
   return false;
@@ -477,7 +489,12 @@ export function deferCodeRestore(
   scrollTop = 0,
   content?: DeferredCodeRestoreContent,
 ): void {
-  pendingCodeRestores.set(state, { position, scrollTop, ...(content ? { content } : {}) });
+  pendingCodeRestores.set(state, {
+    position,
+    scrollTop,
+    maxScrollTop: containerMaxScrollTop(state.scrollContainer),
+    ...(content ? { content } : {}),
+  });
 }
 
 /** Returns the deferred saved position while the container has not scrolled away from it. */
@@ -492,7 +509,7 @@ export function pendingCodeRestore(
     : null;
 }
 
-/** Claims a deferred streamed restore once new content renders without user scrolling. */
+/** Claims a deferred streamed restore once new content or scroll room renders without user scrolling. */
 export function consumeDeferredCodeRestore(
   state: CodeScrollState,
   scrollContainer: HTMLElement,
@@ -507,7 +524,16 @@ export function consumeDeferredCodeRestore(
     pendingCodeRestores.delete(state);
     return false;
   }
+  const currentMaxScrollTop = containerMaxScrollTop(scrollContainer);
+  const canScrollFurther =
+    currentMaxScrollTop !== null &&
+    (pending.position.line === null
+      ? currentMaxScrollTop >= pending.position.offset
+      : pending.maxScrollTop !== null &&
+        Math.abs(pending.scrollTop - pending.maxScrollTop) <= 1 &&
+        currentMaxScrollTop > pending.maxScrollTop + 1);
   if (
+    !canScrollFurther &&
     pending.content !== undefined &&
     content !== undefined &&
     pending.content.contents === content.contents &&

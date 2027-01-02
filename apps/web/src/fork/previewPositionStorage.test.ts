@@ -653,4 +653,95 @@ describe("previewPositionStorage", () => {
     expect(pendingCodeRestore(state, 2400)).toBeNull();
     expect(state.position).toEqual({ line: 165, offset: 0 });
   });
+
+  it("retries a clamped deferred code restore when reducing preview height increases maxScrollTop with unchanged content", () => {
+    const container = {
+      scrollTop: 3600,
+      scrollHeight: 4200,
+      clientHeight: 600,
+      onscroll: null as ((event: Event) => void) | null,
+    };
+    const state = {
+      scrollContainer: container as unknown as HTMLElement,
+      cancelRestore: null,
+      handledRequestId: null,
+      revealedScrollTop: null,
+      position: { line: 165, offset: 0 } as { line: number | null; offset: number } | null,
+    };
+    const saved = { line: 210, offset: 4 };
+    const partial = { contents: "partial", complete: false };
+    deferCodeRestore(state, saved, 3600, partial);
+
+    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, partial)).toBe(false);
+
+    container.clientHeight = 700;
+    container.scrollTop = 3500;
+    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, partial)).toBe(false);
+    expect(pendingCodeRestore(state, 3500)).toEqual(saved);
+
+    container.clientHeight = 200;
+    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, partial)).toBe(true);
+    expect(pendingCodeRestore(state, 3500)).toBeNull();
+    expect(state.position).toEqual(saved);
+
+    container.scrollHeight = 1200;
+    container.clientHeight = 600;
+    container.scrollTop = 0;
+    deferCodeRestore(state, saved, 0, partial);
+    container.clientHeight = 200;
+    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, partial)).toBe(false);
+    expect(pendingCodeRestore(state, 0)).toEqual(saved);
+
+    const offsetSaved = { line: null, offset: 900 };
+    container.scrollHeight = 1200;
+    container.clientHeight = 400;
+    container.scrollTop = 0;
+    deferCodeRestore(state, offsetSaved, 0, partial);
+    container.clientHeight = 350;
+    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, partial)).toBe(false);
+    container.clientHeight = 250;
+    expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, partial)).toBe(true);
+    expect(state.position).toEqual(offsetSaved);
+  });
+
+  it("supports in-memory-only updates without overwriting a newer cross-tab persisted entry", () => {
+    const storage = createMemoryStorage();
+    let clock = 1_700_000_000_000;
+    const now = () => clock;
+
+    const tabA = createPersistedPositionMemory<{ readonly line: number; readonly req?: number }>({
+      storageName: "in-memory-handoff",
+      limit: 10,
+      storage,
+      now,
+      debounceMs: 0,
+    });
+    tabA.set("doc", { line: 210 });
+
+    clock += 5_000;
+    const tabB = createPersistedPositionMemory<{ readonly line: number; readonly req?: number }>({
+      storageName: "in-memory-handoff",
+      limit: 10,
+      storage,
+      now,
+      debounceMs: 0,
+    });
+    tabB.set("doc", { line: 450 });
+
+    clock += 5_000;
+    tabA.set("doc", { line: 210, req: 7 }, { persist: false });
+    flushAllPersistedPreviewPositions();
+
+    expect(tabA.get("doc")).toEqual({ line: 210, req: 7 });
+    const reloaded = createPersistedPositionMemory<{
+      readonly line: number;
+      readonly req?: number;
+    }>({
+      storageName: "in-memory-handoff",
+      limit: 10,
+      storage,
+      now,
+    });
+    expect(reloaded.get("doc")).toEqual({ line: 450 });
+  });
 });
