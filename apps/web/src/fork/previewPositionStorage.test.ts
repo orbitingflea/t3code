@@ -670,7 +670,8 @@ describe("previewPositionStorage", () => {
     };
     const saved = { line: 210, offset: 4 };
     const partial = { contents: "partial", complete: false };
-    deferCodeRestore(state, saved, 3600, partial);
+    const clampedPartial = { ...partial, waitForScrollRoom: true };
+    deferCodeRestore(state, saved, 3600, clampedPartial);
 
     expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, partial)).toBe(false);
 
@@ -684,7 +685,7 @@ describe("previewPositionStorage", () => {
     expect(pendingCodeRestore(state, 3500)).toBeNull();
     expect(state.position).toEqual(saved);
 
-    container.scrollHeight = 1200;
+    container.scrollHeight = 400;
     container.clientHeight = 600;
     container.scrollTop = 0;
     deferCodeRestore(state, saved, 0, partial);
@@ -696,7 +697,7 @@ describe("previewPositionStorage", () => {
     container.scrollHeight = 1200;
     container.clientHeight = 400;
     container.scrollTop = 0;
-    deferCodeRestore(state, offsetSaved, 0, partial);
+    deferCodeRestore(state, offsetSaved, 0, clampedPartial);
     container.clientHeight = 350;
     expect(consumeDeferredCodeRestore(state, state.scrollContainer!, null, 1, partial)).toBe(false);
     container.clientHeight = 250;

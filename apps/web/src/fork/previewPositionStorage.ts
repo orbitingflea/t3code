@@ -447,6 +447,7 @@ export function saveCodeScrollBeforeClose(
 export interface DeferredCodeRestoreContent {
   readonly contents: string | undefined;
   readonly complete: boolean | undefined;
+  readonly waitForScrollRoom?: boolean;
 }
 
 interface PendingCodeRestore {
@@ -526,12 +527,11 @@ export function consumeDeferredCodeRestore(
   }
   const currentMaxScrollTop = containerMaxScrollTop(scrollContainer);
   const canScrollFurther =
+    pending.content?.waitForScrollRoom === true &&
     currentMaxScrollTop !== null &&
     (pending.position.line === null
       ? currentMaxScrollTop >= pending.position.offset
-      : pending.maxScrollTop !== null &&
-        Math.abs(pending.scrollTop - pending.maxScrollTop) <= 1 &&
-        currentMaxScrollTop > pending.maxScrollTop + 1);
+      : pending.maxScrollTop !== null && currentMaxScrollTop > pending.maxScrollTop + 1);
   if (
     !canScrollFurther &&
     pending.content !== undefined &&

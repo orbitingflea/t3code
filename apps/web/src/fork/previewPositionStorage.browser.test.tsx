@@ -635,27 +635,46 @@ describe("code preview persisted line-link reveal behavior", () => {
       return Promise.resolve(new Response(stream, { status: 200 }));
     });
 
-    await using screen = await render(renderPanel(relativePath, null, undefined, 600));
+    await using screen = await render(renderPanel(relativePath, null, undefined, 500));
     await vi.waitFor(() => {
       expect(scroller()?.scrollTop).toBeGreaterThan(0);
       expect(scroller()?.style.opacity).toBe("");
       const row = revealedRow(savedLine);
       expect(row).not.toBeNull();
       const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
-      expect(distance).toBeGreaterThan(200);
+      expect(distance).toBeGreaterThan(150);
     });
 
-    (screen.container.firstElementChild as HTMLElement).style.height = "160px";
+    const wrapper = screen.container.firstElementChild as HTMLElement;
+    let previousTop = scroller()!.scrollTop;
+    for (const height of [420, 340, 260]) {
+      wrapper.style.height = `${height}px`;
+      await vi.waitFor(
+        () => {
+          expect(scroller()?.style.opacity).toBe("");
+          expect(scroller()!.scrollTop).toBeGreaterThan(previousTop);
+          const row = revealedRow(savedLine);
+          expect(row).not.toBeNull();
+          const viewport = scroller()!.getBoundingClientRect();
+          const box = row!.getBoundingClientRect();
+          expect(box.bottom).toBeGreaterThan(viewport.top);
+          expect(box.top).toBeLessThan(viewport.bottom);
+        },
+        {
+          timeout: 5000,
+        },
+      );
+      previousTop = scroller()!.scrollTop;
+    }
+
+    wrapper.style.height = "180px";
     await vi.waitFor(
       () => {
         expect(scroller()?.style.opacity).toBe("");
         const row = revealedRow(savedLine);
         expect(row).not.toBeNull();
-        const viewport = scroller()!.getBoundingClientRect();
-        const box = row!.getBoundingClientRect();
-        expect(box.bottom).toBeGreaterThan(viewport.top);
-        expect(box.top).toBeLessThan(viewport.bottom);
-        expect(Math.abs(box.top - viewport.top + 4)).toBeLessThanOrEqual(24);
+        const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
+        expect(Math.abs(distance + 4)).toBeLessThanOrEqual(24);
       },
       {
         timeout: 5000,
