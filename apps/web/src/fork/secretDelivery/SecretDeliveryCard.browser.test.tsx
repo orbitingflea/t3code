@@ -64,16 +64,17 @@ describe("SecretDeliveryCard", () => {
     await expect.element(input).toHaveAttribute("type", "password");
     expect(readSecret).toHaveBeenCalledTimes(0);
 
-    const clickPromise = userEvent.click(page.getByRole("button", { name: "Copy Deploy Token" }));
-    await expect.poll(() => write.mock.calls.length).toBe(1);
+    await userEvent.click(page.getByRole("button", { name: "Copy Deploy Token" }));
+    expect(write).toHaveBeenCalledTimes(1);
     expect(writeStartedBeforeResolve).toBe(true);
+    expect(copiedText).toBe("");
     resolveSecret({
       _tag: "Success",
       value: { values: { "": "sk-secret-123" } },
     });
-    await clickPromise;
+    await expect.poll(() => copiedText).toBe("sk-secret-123");
+    await expect.element(page.getByRole("button", { name: "Copied Deploy Token" })).toBeVisible();
     expect(readSecret).toHaveBeenCalledTimes(1);
-    expect(copiedText).toBe("sk-secret-123");
     await expect.element(input).toHaveAttribute("type", "password");
 
     readSecret.mockImplementationOnce(async () => ({
