@@ -953,4 +953,27 @@ describe("Spec: Queue and Holds", () => {
       ]),
     );
   });
+
+  it.effect("moving a queued message to the bottom keeps it ahead of pull request updates", () => {
+    const story = Story.make({ name: "reorder-bottom-before-pr-updates" });
+    const t1 = Thread.ref("reorder-bottom-before-pr-updates");
+    const news = (text: string) =>
+      Thread.prNews(t1, 7, text, { outcome: "updated", checksPending: false });
+    return story(
+      Story.runningTurn(t1, "work"),
+      Story.when(Thread.watchPr(t1, 7)),
+      Story.when(news("PR update")),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "First message")),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "Second message")),
+      Story.when(Thread.reorderQueued(t1, 0, null)),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "Third message")),
+      ...["Second message", "First message", "Third message", "PR update"].flatMap((text) => [
+        Story.emit(Provider.turnCompleted(t1)),
+        ...Story.turnStarts(t1, text),
+      ]),
+    );
+  });
 });

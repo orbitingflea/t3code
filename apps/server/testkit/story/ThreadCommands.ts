@@ -460,7 +460,7 @@ export const Thread = {
   reorderQueued: (
     threadId: ThreadId,
     indexOrRunId: number | RunId,
-    beforeIndexOrRunId: number | RunId,
+    beforeIndexOrRunId: number | RunId | null,
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-run.reorder (${String(indexOrRunId)} before ${String(beforeIndexOrRunId)})`,
@@ -471,10 +471,13 @@ export const Thread = {
         queuedRunId(projection, indexOrRunId),
         `Thread.reorderQueued: no queued run ${String(indexOrRunId)} on ${tid}`,
       );
-      const beforeRunId = yield* orFail(
-        queuedRunId(projection, beforeIndexOrRunId),
-        `Thread.reorderQueued: no queued run ${String(beforeIndexOrRunId)} on ${tid}`,
-      );
+      const beforeRunId =
+        beforeIndexOrRunId === null
+          ? null
+          : yield* orFail(
+              queuedRunId(projection, beforeIndexOrRunId),
+              `Thread.reorderQueued: no queued run ${String(beforeIndexOrRunId)} on ${tid}`,
+            );
       return {
         type: "queued-run.reorder" as const,
         commandId: ctx.nextCommandId("reorder-queued"),

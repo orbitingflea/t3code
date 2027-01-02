@@ -39,6 +39,15 @@ export function isAutomaticMessage(
   return message?.delegatedCompletion !== undefined || message?.notification !== undefined;
 }
 
+export function isPullRequestUpdate(
+  message: Pick<OrchestrationV2ConversationMessage, "notification"> | undefined,
+): boolean {
+  return (
+    message?.notification?.source.kind === "monitor" &&
+    message.notification.source.pullRequest !== undefined
+  );
+}
+
 /** `linePlaces` stores positions in the line's order, so sorting by them reads the line back. */
 export function queuedRunsInDeliveryOrder(
   rows: Pick<OrchestrationV2ThreadProjection, "runs">,
