@@ -3226,6 +3226,7 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
         const node2Id = NodeId.make("node:requeue-reply:2");
         const messageItemId = TurnItemId.make("item:requeue-reply:user");
         const replyItemId = TurnItemId.make("item:requeue-reply:reply");
+        const speechItemId = TurnItemId.make("item:requeue-reply:speech");
         const messageId = MessageId.make("msg:requeue-reply:user");
 
         const initialUserMessage = makeTurnItem(threadId, messageItemId, now, {
@@ -3264,14 +3265,29 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
                 streaming: true,
               }),
             ),
+            turnItemUpdatedEvent(
+              "ev:rr:speech",
+              makeTurnItem(threadId, speechItemId, DateTime.add(now, { seconds: 1.5 }), {
+                type: "dynamic_tool",
+                runId: run1Id,
+                nodeId: node1Id,
+                parentItemId: messageItemId,
+                status: "running",
+                toolName: "mcp__t3-code__voice_speak",
+                input: { text: "Quick spoken reply" },
+              }),
+            ),
           ],
         });
 
         const beforeMsg = yield* projections.getTurnItem({ threadId, itemId: messageItemId });
         const beforeReply = yield* projections.getTurnItem({ threadId, itemId: replyItemId });
+        const beforeSpeech = yield* projections.getTurnItem({ threadId, itemId: speechItemId });
         assert.isNotNull(beforeMsg);
         assert.isNotNull(beforeReply);
+        assert.isNotNull(beforeSpeech);
         assert.isAbove(beforeReply!.ordinal, beforeMsg!.ordinal);
+        assert.isAbove(beforeSpeech!.ordinal, beforeReply!.ordinal);
 
         yield* sink.write({
           events: [
@@ -3295,11 +3311,18 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
 
         const afterRequeueMsg = yield* projections.getTurnItem({ threadId, itemId: messageItemId });
         const afterRequeueReply = yield* projections.getTurnItem({ threadId, itemId: replyItemId });
+        const afterRequeueSpeech = yield* projections.getTurnItem({
+          threadId,
+          itemId: speechItemId,
+        });
         assert.equal(afterRequeueMsg?.runId, run2Id);
         assert.equal(afterRequeueMsg?.ordinal, beforeMsg!.ordinal);
         assert.equal(afterRequeueReply?.runId, run2Id);
         assert.equal(afterRequeueReply?.nodeId, node2Id);
         assert.equal(afterRequeueReply?.ordinal, beforeReply!.ordinal);
+        assert.equal(afterRequeueSpeech?.runId, run2Id);
+        assert.equal(afterRequeueSpeech?.nodeId, node2Id);
+        assert.equal(afterRequeueSpeech?.ordinal, beforeSpeech!.ordinal);
 
         yield* sink.write({
           events: [
@@ -3318,13 +3341,35 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
             ),
           ],
         });
+        yield* sink.write({
+          events: [
+            turnItemUpdatedEvent(
+              "ev:rr:speech-complete",
+              makeTurnItem(threadId, speechItemId, DateTime.add(now, { seconds: 2.6 }), {
+                type: "dynamic_tool",
+                runId: run2Id,
+                nodeId: node2Id,
+                parentItemId: messageItemId,
+                status: "completed",
+                toolName: "mcp__t3-code__voice_speak",
+                input: { text: "Quick spoken reply" },
+              }),
+            ),
+          ],
+        });
 
         const afterReplyComplete = yield* projections.getTurnItem({
           threadId,
           itemId: replyItemId,
         });
+        const afterSpeechComplete = yield* projections.getTurnItem({
+          threadId,
+          itemId: speechItemId,
+        });
         assert.equal(afterReplyComplete?.runId, run2Id);
         assert.equal(afterReplyComplete?.ordinal, beforeReply!.ordinal);
+        assert.equal(afterSpeechComplete?.runId, run2Id);
+        assert.equal(afterSpeechComplete?.ordinal, beforeSpeech!.ordinal);
 
         yield* sink.write({
           events: [
@@ -3341,9 +3386,15 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
 
         const afterStartMsg = yield* projections.getTurnItem({ threadId, itemId: messageItemId });
         const afterStartReply = yield* projections.getTurnItem({ threadId, itemId: replyItemId });
+        const afterStartSpeech = yield* projections.getTurnItem({
+          threadId,
+          itemId: speechItemId,
+        });
         assert.isAtLeast(afterStartMsg!.ordinal, 2_000_000);
         assert.isAbove(afterStartReply!.ordinal, afterStartMsg!.ordinal);
+        assert.isAbove(afterStartSpeech!.ordinal, afterStartReply!.ordinal);
         assert.equal(afterStartReply?.runId, run2Id);
+        assert.equal(afterStartSpeech?.runId, run2Id);
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });

@@ -1287,6 +1287,7 @@ const layerBase: Layer.Layer<
                 threadId: event.payload.threadId,
                 turnItemId: event.payload.id,
                 runId: event.payload.runId,
+                parentItemId: event.payload.parentItemId,
                 keepExisting: event.payload.status === "pending",
               })
             : undefined;
