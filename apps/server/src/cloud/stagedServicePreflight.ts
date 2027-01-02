@@ -17,6 +17,7 @@ import {
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
 
+// A staged runtime's cold start can take over a minute on a loaded, swapping host.
 const PREFLIGHT_TIMEOUT = Duration.minutes(3);
 const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -76,6 +77,8 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
     readonly databasePath: string;
     readonly launcherProtocol?: SupportedLauncherProtocol;
   }) {
+    // Local installs bring their own launcher. Older builds may predate protocol 4,
+    // but every stable release since 0.0.43 accepts 3.
     const launcherProtocol =
       input.launcherProtocol ??
       (compareExactServiceVersions(input.targetVersion, packageJson.version) < 0
@@ -86,6 +89,8 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
     const result = yield* input.runner
       .run({
         command: command.command,
+        // A shell inside the service inherits its launcher's context, but a local install is no
+        // trial under that launcher.
         ...(input.launcherProtocol === undefined
           ? { env: { [SERVICE_LAUNCHER_CONTEXT_ENV]: "" } }
           : {}),

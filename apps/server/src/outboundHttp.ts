@@ -80,7 +80,7 @@ export function installHttp1FetchDispatcher(): void {
 /** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
 function keepOutboundFetchOnHttp1(): void {
   if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
-  else if (legacyGlobalDispatcher() !== undefined) loadUndici();
+  else if (legacyGlobalDispatcher()?.constructor?.name === "EnvHttpProxyAgent") loadUndici();
 }
 
 // @types/node does not declare setTypeOfService yet.
@@ -137,7 +137,7 @@ export function trustSystemCertificates(tls: CaStore = NodeTls): void {
   // With --use-openssl-ca only NODE_EXTRA_CA_CERTS is enumerable. Replacing it drops OpenSSL roots.
   if (current.length <= tls.getCACertificates("extra").length) return;
   const known = new Set(current.map(certificateIdentity));
-  // oxlint-disable-next-line effecttsgo/global-date -- TLS is configured before the CLI runtime starts.
+  // oxlint-disable-next-line effecttsgo/global-date -- TLS setup runs synchronously at the outbound fetch boundary.
   const now = Date.now();
   // An expired issuer in the trust store can shadow a valid chain sent by the server.
   const added: string[] = [];
