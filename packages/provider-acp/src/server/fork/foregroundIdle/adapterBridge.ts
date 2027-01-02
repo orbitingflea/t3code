@@ -106,7 +106,9 @@ export function makeAcpForegroundIdleAdapterHost<
   >,
 ): AcpForegroundIdleHost<Turn> {
   const isAwaitedTool = (tool: AcpToolCallState) => input.toolOutlivesPrompt?.(tool) === true;
-  const isDaemonTool = (tool: AcpToolCallState) => input.toolDaemonOutlivesPrompt?.(tool) === true;
+  const isDaemonTool = (turn: Turn, tool: AcpToolCallState) =>
+    turn.daemonToolCallIds?.has(tool.toolCallId) === true ||
+    input.toolDaemonOutlivesPrompt?.(tool) === true;
 
   return {
     ...input,
@@ -144,7 +146,7 @@ export function makeAcpForegroundIdleAdapterHost<
               tool !== undefined &&
               ignoreTool?.(tool) !== true &&
               input.normalizeToolStatus(tool.status) === "running" &&
-              !isDaemonTool(tool) &&
+              !isDaemonTool(owner, tool) &&
               isAwaitedTool(tool)
             ) {
               return true;
@@ -170,7 +172,7 @@ export function makeAcpForegroundIdleAdapterHost<
     hasActiveTurnDeferredOrOpenWork: (turn) =>
       input.hasDeferredBackgroundWork(turn) ||
       [...turn.tools.values()].some((tool) => {
-        if (isDaemonTool(tool) || input.isSubagentTool(tool)) return false;
+        if (isDaemonTool(turn, tool) || input.isSubagentTool(tool)) return false;
         const status = input.normalizeToolStatus(tool.status);
         return status === "pending" || status === "running" || status === "waiting";
       }),
@@ -182,7 +184,7 @@ export function makeAcpForegroundIdleAdapterHost<
         const status = tool === undefined ? undefined : input.normalizeToolStatus(tool.status);
         if (
           tool !== undefined &&
-          !isDaemonTool(tool) &&
+          !isDaemonTool(owner, tool) &&
           (status === "pending" || status === "running")
         ) {
           yield* input.emitTool(owner, { ...tool, status: "completed" }, "completed");

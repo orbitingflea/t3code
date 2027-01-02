@@ -136,6 +136,7 @@ export interface AcpForegroundIdleTurnView {
   readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
   readonly tools: ReadonlyMap<string, AcpToolCallState>;
   readonly unawaitedToolCallIds: Set<string>;
+  readonly daemonToolCallIds?: ReadonlySet<string> | undefined;
   readonly promptDispatched: Deferred.Deferred<void, never>;
   readonly promptWireSettled: Deferred.Deferred<void, never>;
   readonly foregroundIdle: Deferred.Deferred<void>;
@@ -171,7 +172,7 @@ export interface AcpForegroundIdleHost<Turn extends AcpForegroundIdleTurnView> {
   readonly clearOpenAgentRequests: () => void;
   readonly clearAgentRequests: () => void;
   readonly isAwaitedTool: (tool: AcpToolCallState) => boolean;
-  readonly isDaemonTool: (tool: AcpToolCallState) => boolean;
+  readonly isDaemonTool: (turn: Turn, tool: AcpToolCallState) => boolean;
   readonly isSubagentTool: (tool: AcpToolCallState) => boolean;
   readonly isCompactionTurn: (turn: Turn) => boolean;
   readonly subagentStatuses: (turn: Turn) => Iterable<string>;

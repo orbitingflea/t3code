@@ -28,6 +28,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -497,6 +498,100 @@ describe("AntigravityAdapter idle daemon pinning", () => {
         });
         assert.equal(freshThread.nativeThreadRef?.nativeId, "mock-session-2");
         assert.deepEqual(yield* session.idlePinState!, { active: false });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps a daemon detached across rawInput: null progress updates so later completion stays on its original turn",
+    () =>
+      Effect.gen(function* () {
+        let promptCalls = 0;
+        const turn2Gate = yield* Deferred.make<void>();
+        const { send, startTurn, throughTerminal } = yield* openAntigravitySession({
+          onPrompt: (emit) =>
+            Effect.gen(function* () {
+              promptCalls += 1;
+              if (promptCalls === 1) {
+                yield* emit({
+                  sessionId: "mock-session-1",
+                  update: {
+                    sessionUpdate: "tool_call",
+                    toolCallId: "daemon_detach",
+                    kind: "execute",
+                    title: "vite dev",
+                    status: "in_progress",
+                    rawInput: { CommandLine: "vite dev", IsDaemon: true },
+                  },
+                });
+                yield* emit({
+                  sessionId: "mock-session-1",
+                  update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "daemon_detach",
+                    status: "in_progress",
+                    rawInput: null,
+                  },
+                });
+                yield* emit({
+                  sessionId: "mock-session-1",
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "Started daemon." },
+                  },
+                });
+                yield* emit({
+                  sessionId: "mock-session-1",
+                  update: { sessionUpdate: "usage_update", used: 100, size: 1000 },
+                });
+                return { stopReason: "end_turn" as const };
+              }
+              yield* Deferred.await(turn2Gate);
+              yield* emit({
+                sessionId: "mock-session-1",
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Turn 2 reply." },
+                },
+              });
+              yield* emit({
+                sessionId: "mock-session-1",
+                update: { sessionUpdate: "usage_update", used: 200, size: 1000 },
+              });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+
+        yield* startTurn(1, false);
+        const turn1Events = yield* throughTerminal;
+        const turn1DaemonItems = turn1Events.filter(
+          (event): event is Extract<typeof event, { type: "turn_item.updated" }> =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "daemon_detach",
+        );
+        assert.isAbove(turn1DaemonItems.length, 0);
+        assert.equal(turn1DaemonItems.at(-1)?.turnItem.status, "running");
+
+        yield* startTurn(2, false);
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "daemon_detach",
+          status: "completed",
+          rawInput: null,
+          rawOutput: { combinedOutput: "exited 0" },
+        });
+        yield* Deferred.succeed(turn2Gate, undefined);
+        const turn2Events = yield* throughTerminal;
+        const completionItems = turn2Events.filter(
+          (event): event is Extract<typeof event, { type: "turn_item.updated" }> =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "daemon_detach",
+        );
+        assert.isAbove(completionItems.length, 0);
+        assert.equal(completionItems.at(-1)?.turnItem.status, "completed");
+        assert.equal(
+          completionItems.at(-1)?.turnItem.providerTurnId,
+          turn1DaemonItems[0]!.turnItem.providerTurnId,
+        );
       }).pipe(Effect.provide(layerSession)),
   );
 

@@ -265,7 +265,7 @@ export function createAcpAccountSwitchRolloverAdapterController<
     | ((cause: unknown) => OrchestrationV2ProviderFailure | undefined)
     | undefined;
   readonly clearPromptDelivery: (turn: Turn) => void;
-  readonly isBlockingTool: (tool: MapVal<Turn["tools"]>) => boolean;
+  readonly isBlockingTool: (tool: MapVal<Turn["tools"]>, turn: Turn) => boolean;
   readonly subagentBlocksSettlement: (status: OrchestrationV2Subagent["status"]) => boolean;
   readonly quarantineNativeTransport: (generation: number) => Effect.Effect<void>;
   readonly advanceCallbackGeneration: Effect.Effect<number>;
@@ -346,7 +346,7 @@ export function createAcpAccountSwitchRolloverAdapterController<
       Ref.getUnsafe(host.pendingRuntimeRequests).size === 0 &&
       !host.hasRunningDetachedCommand() &&
       host.openAgentRequests().size + host.agentRequests.size + host.steerInjections.size === 0 &&
-      ![...c.tools.values()].some((tool) => host.isBlockingTool(tool as MapVal<Turn["tools"]>)),
+      ![...c.tools.values()].some((tool) => host.isBlockingTool(tool as MapVal<Turn["tools"]>, c)),
     onArmed: (c) => host.foregroundIdleController?.cancelTurnProbe(c) ?? Effect.void,
     prepare: Effect.fnUntraced(function* (c) {
       host.clearPromptDelivery(c);

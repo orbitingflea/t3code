@@ -121,6 +121,7 @@ export function createPendingWakeFailureStore<Turn extends AcpForegroundIdleTurn
           subagentsBySessionId: new Map(),
           pendingSubagentNotifications: new Map(),
           unawaitedToolCallIds: new Set(),
+          daemonToolCallIds: new Set(),
           plans: new Map(),
           interrupted: false,
           interruptRequested: false,

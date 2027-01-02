@@ -77,7 +77,7 @@ export function createTurnProbeCoordinator<Turn extends AcpForegroundIdleTurnVie
   const markRunningAwaitedToolsUnawaited = (turn: Turn): void => {
     for (const tool of turn.tools.values()) {
       if (
-        !host.isDaemonTool(tool) &&
+        !host.isDaemonTool(turn, tool) &&
         !host.isSubagentTool(tool) &&
         host.isAwaitedTool(tool) &&
         host.normalizeToolStatus(tool.status) === "running"
@@ -98,7 +98,7 @@ export function createTurnProbeCoordinator<Turn extends AcpForegroundIdleTurnVie
 
     let runningAwaitedInTurn = false;
     for (const tool of turn.tools.values()) {
-      if (host.isDaemonTool(tool) || host.isSubagentTool(tool)) continue;
+      if (host.isDaemonTool(turn, tool) || host.isSubagentTool(tool)) continue;
       const status = host.normalizeToolStatus(tool.status);
       if (status !== "pending" && status !== "running" && status !== "waiting") continue;
       if (host.isAwaitedTool(tool) && status === "running") {
