@@ -256,10 +256,12 @@ type RawThreadFeedEntry = (
       readonly type: "spoken-message";
       readonly id: string;
       readonly createdAt: string;
+      readonly updatedAt: string;
       readonly runId: RunId | null;
       readonly itemId: TurnItemId;
       /** The message a fast voice agent answered. */
       readonly answersItemId: TurnItemId | null;
+      readonly projectedItem: ThreadHistoryRow;
       readonly spokenMessage: SpokenCallMessageResult;
     }
   | {
@@ -2487,16 +2489,24 @@ function liveAnswerPreview(
 } | null {
   let pendingStreamingSource: ThreadFeedStreamingTextSource | undefined;
   let latestCompletedToolLabel: string | null = null;
-  const fallback = () =>
-    pendingStreamingSource === undefined
-      ? latestCompletedToolLabel === null
+  let latestSpokenLine: string | null = null;
+  const fallback = () => {
+    const line = latestSpokenLine ?? latestCompletedToolLabel;
+    return pendingStreamingSource === undefined
+      ? line === null
         ? null
-        : { line: latestCompletedToolLabel }
-      : { line: latestCompletedToolLabel, streamingSource: pendingStreamingSource };
+        : { line }
+      : { line, streamingSource: pendingStreamingSource };
+  };
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
     if (startsResponse(feed, index)) {
       return fallback();
+    }
+    if (entry.type === "spoken-message") {
+      const line = formatLiveThoughtPreview(entry.spokenMessage.text);
+      if (line !== "") latestSpokenLine ??= line;
+      continue;
     }
     if (entry.type === "message") {
       if (entry.message.role !== "assistant") continue;
@@ -2515,7 +2525,7 @@ function liveAnswerPreview(
       }
       const effectiveSource = pendingStreamingSource ?? streamingSource;
       return {
-        line,
+        line: latestSpokenLine ?? line,
         ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
       };
     }
@@ -2559,7 +2569,7 @@ function liveAnswerPreview(
       }
       const effectiveSource = pendingStreamingSource ?? streamingSource;
       return {
-        line,
+        line: latestSpokenLine ?? line,
         ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
       };
     }
@@ -3981,9 +3991,11 @@ export function buildThreadFeed(
         id: `spoken-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
         historyEndOrdinal: item.ordinal,
         createdAt,
+        updatedAt: DateTime.formatIso(item.updatedAt),
         runId: item.runId,
         itemId: item.id,
         answersItemId: item.parentItemId,
+        projectedItem: row,
         spokenMessage,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });

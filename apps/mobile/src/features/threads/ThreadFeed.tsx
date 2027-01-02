@@ -2,6 +2,7 @@ import type { AppLinkContext } from "@t3tools/client-runtime/app-links";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
+import { SPOKEN_REPLY_SPEAKING_LABEL } from "@t3tools/client-runtime/fork/copy";
 import { spokenCallMessageMarkdown } from "@t3tools/shared/fork/spokenCallSentences";
 import {
   linkPastedSecretReferences,
@@ -624,6 +625,7 @@ function AssistantForkButton(props: {
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
+    run: support.run,
   });
   const runId = props.projectedItem.item.runId;
 
@@ -2574,20 +2576,40 @@ function renderFeedEntry(
 
   if (entry.type === "spoken-message") {
     const { spokenMessage } = entry;
+    const speaking = spokenMessage.status === "speaking";
+    const renderedMarkdown = spokenCallMessageMarkdown(spokenMessage);
+    const readAloudId = `${props.environmentId}:${props.threadId}:${entry.itemId}`;
     return (
-      <View className="mb-1 px-1">
+      <View className={speaking ? "mb-1 px-1" : "mb-5 px-1"}>
+        {speaking ? (
+          <View className="mb-1 flex-row items-center gap-1">
+            <SymbolView
+              name="speaker.wave.2"
+              size={12}
+              tintColor={iconSubtleColor}
+              type="monochrome"
+            />
+            <Text className="font-t3-medium text-xs text-foreground-muted">
+              {SPOKEN_REPLY_SPEAKING_LABEL}
+            </Text>
+          </View>
+        ) : null}
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
-            markdown={spokenCallMessageMarkdown(spokenMessage)}
+            markdown={renderedMarkdown}
             environmentId={props.environmentId}
+            citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
+            onCiteAssistantText={props.onCiteAssistantText}
             markdownStyles={markdownStyles.assistant}
             linkHandlers={props.markdownLinkHandlers}
             onUseArtifactTemplate={props.onUseArtifactTemplate}
             renderImage={props.renderMarkdownImage}
             skills={props.skills}
+            readAloudId={readAloudId}
+            readAloudReadable={!speaking && renderedMarkdown === spokenMessage.text}
           />
         </MarkdownImageAvailableWidthContext>
-        {spokenMessage.text.trim().length > 0 ? (
+        {!speaking && spokenMessage.text.trim().length > 0 ? (
           <View className="mt-1 flex-row items-center gap-1">
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
@@ -2597,6 +2619,31 @@ function renderFeedEntry(
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
             />
+            <AssistantShareButton
+              text={spokenMessage.text}
+              iconColor={iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+            />
+            <AssistantForkButton
+              environmentId={props.environmentId}
+              iconColor={iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+              projectedItem={entry.projectedItem}
+              sourceTitle={props.threadTitle}
+            />
+            <ReadAloudButton
+              id={readAloudId}
+              text={spokenMessage.text}
+              environmentId={props.environmentId}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+              windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
+            />
+            <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+              {props.formatMessageTime(entry.updatedAt)}
+            </Text>
           </View>
         ) : null}
       </View>

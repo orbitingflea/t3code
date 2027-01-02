@@ -8,6 +8,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { SPOKEN_REPLY_SPEAKING_LABEL } from "@t3tools/client-runtime/fork/copy";
 import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
 import { spokenCallMessageMarkdown } from "@t3tools/shared/fork/spokenCallSentences";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
@@ -401,6 +402,12 @@ const DELIVERY_NOTE_LAYOUT = {
   marginRight: 2,
 } as const;
 const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
+const SPEAKING_LABEL_LAYOUT = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 4,
+  marginBottom: 4,
+} as const;
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
   paddingRight: 16,
@@ -2450,13 +2457,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "sent-message":
       return <SentMessageEntry entryKey={entry.id} itemId={entry.itemId} text={entry.text} />;
     case "spoken-message":
-      return (
-        <SentMessageEntry
-          entryKey={entry.id}
-          itemId={entry.itemId}
-          text={spokenCallMessageMarkdown(entry.spokenMessage)}
-        />
-      );
+      return <SpokenMessageEntry entry={entry} />;
     case "viewed-images":
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
@@ -2466,6 +2467,67 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
+}
+
+function SpokenMessageEntry(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "spoken-message" }>;
+}) {
+  const theme = useTheme();
+  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
+  const m = useMessages();
+  const { entry } = props;
+  const { spokenMessage } = entry;
+  const speaking = spokenMessage.status === "speaking";
+  const onCite = useCiteSelection(MessageId.make(entry.itemId));
+  const textRef = useShownMessageTextRef(threadRef, entry.id);
+  const hasText = spokenMessage.text.trim().length > 0;
+  return (
+    <View layout={speaking ? SENT_MESSAGE_OUTER : ASSISTANT_OUTER_META}>
+      {speaking ? (
+        <View layout={SPEAKING_LABEL_LAYOUT}>
+          <Icon name="waveform" size={12} color={theme.muted} />
+          <Text fontSize={12} fontWeight="medium" color={theme.muted}>
+            {SPOKEN_REPLY_SPEAKING_LABEL}
+          </Text>
+        </View>
+      ) : null}
+      <View ref={textRef}>
+        <MessageMarkdown
+          threadRef={threadRef}
+          workspaceRoot={workspaceRoot}
+          onCite={onCite}
+          text={spokenCallMessageMarkdown(spokenMessage)}
+          renderTemplate={renderTemplate}
+        />
+      </View>
+      {!speaking && hasText ? (
+        <View layout={ASSISTANT_META_LAYOUT}>
+          <CopyButton text={spokenMessage.text} size={30} />
+          {canQuote ? (
+            <Pressable
+              onPress={() =>
+                openQuoteAssistantMessageSheet({
+                  environmentId: threadRef.environmentId,
+                  threadId: threadRef.threadId,
+                  messageId: MessageId.make(entry.itemId),
+                  markdown: spokenMessage.text,
+                  onCite: onQuote,
+                })
+              }
+              accessibilityTitle={m(msg("Quote message"))}
+              layout={COPY_LAYOUT_30}
+            >
+              <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
+            </Pressable>
+          ) : null}
+          <ForkButton threadRef={threadRef} projectedItem={entry.projectedItem} />
+          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+            {formatMessageTime(entry.updatedAt)}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 function SentMessageEntry(props: {

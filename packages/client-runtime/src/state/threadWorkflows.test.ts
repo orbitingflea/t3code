@@ -514,6 +514,38 @@ describe("thread workflows", () => {
         } as never,
       }),
     ).toBe(false);
+
+    const spokenProjectedItem = {
+      item: {
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__voice_speak",
+        runId: "run",
+        status: "completed",
+        output: {
+          spokenMessage: {
+            status: "completed",
+            text: "All done.",
+            heardCount: 1,
+            totalSentences: 1,
+            cutoffCharIndex: 9,
+          },
+        },
+      },
+    } as never;
+    expect(
+      canForkProjectedAssistantItem({
+        projectedItem: spokenProjectedItem,
+        capabilities: capabilities({ nativeFork: true }),
+        run: { status: "completed" },
+      }),
+    ).toBe(true);
+    expect(
+      canForkProjectedAssistantItem({
+        projectedItem: spokenProjectedItem,
+        capabilities: capabilities({ nativeFork: true }),
+        run: { status: "running" },
+      }),
+    ).toBe(false);
   });
 
   it("merges the newest provider-finished run while checkpoint capture is pending", () => {

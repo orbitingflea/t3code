@@ -83,6 +83,7 @@ interface CompactToolOutput {
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
   spokenMessage?: SpokenCallMessageResult;
+  blocked?: true;
   homeWidgetId?: string;
 }
 
@@ -289,6 +290,9 @@ export function compactDynamicToolOutput(
     const spokenMessage = readSpokenMessageResult(data.spokenMessage);
     if (spokenMessage !== undefined) {
       output.spokenMessage = spokenMessage;
+    }
+    if (data.blocked === true) {
+      output.blocked = true;
     }
     // The wire carries this compact form, which clients compact again.
     const homeWidgetId = boundedId(

@@ -45,6 +45,16 @@ export const SPOKEN_CALL_WS_METHODS = {
   reportPlayback: "fork.spokenCall.reportPlayback",
 } as const;
 
+export const SpokenCallBlockedReason = Schema.Literals([
+  "no_active_call",
+  "already_speaking",
+  "unread_user_message",
+  "unread_agent_speech",
+  "stale_generation",
+  "user_speaking",
+]);
+export type SpokenCallBlockedReason = typeof SpokenCallBlockedReason.Type;
+
 export class SpokenCallError extends Schema.TaggedError<SpokenCallError>()("SpokenCallError", {
   message: Schema.String,
   code: Schema.optional(

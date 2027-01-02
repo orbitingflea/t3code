@@ -85,11 +85,17 @@ export function t3ToolOutcomeLabel(
     action !== "create-pr" &&
     action !== "merge-pr" &&
     action !== "write-pr-guides" &&
-    action !== "ci-rerun"
+    action !== "ci-rerun" &&
+    action !== "voice-speak"
   ) {
     return undefined;
   }
   const output = readResult(call.output).data;
+  if (action === "voice-speak") {
+    return output?.blocked === true
+      ? summarizeT3ToolCalls(action, [call], resolve).label
+      : undefined;
+  }
   if (action === "watch-pr" && output?.watching === false && changeRequest !== undefined) {
     const { label } = changeRequest;
     const number = String(changeRequest.number);
@@ -1202,14 +1208,16 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "voice-speak": {
-      const count = selected.length;
-      label = done
-        ? count === 1
-          ? "Spoke aloud"
-          : `Spoke aloud ${count} times`
-        : count === 1
-          ? "Voice speech blocked"
-          : `${count} voice speeches blocked`;
+      const spoken = completed.filter((call) => call.output?.blocked !== true);
+      const count = spoken.length > 0 ? spoken.length : selected.length;
+      label =
+        spoken.length > 0
+          ? count === 1
+            ? "Spoke aloud"
+            : `Spoke aloud ${count} times`
+          : count === 1
+            ? "Voice speech blocked"
+            : `${count} voice speeches blocked`;
       break;
     }
     case "runner": {

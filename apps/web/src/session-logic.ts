@@ -157,9 +157,11 @@ export type TimelineEntry = (
       readonly id: string;
       readonly kind: "spoken-message";
       readonly createdAt: string;
+      readonly updatedAt: string;
       readonly runId: RunId | null;
       /** The message a fast voice agent answered. */
       readonly answersItemId: TurnItemId | null;
+      readonly projectedItem: OrchestrationV2ProjectedTurnItem;
       readonly spokenMessage: SpokenCallMessageResult;
     }
   | {
@@ -769,9 +771,11 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         id: item.id,
         kind: "spoken-message",
         createdAt,
+        updatedAt: DateTime.formatIso(item.updatedAt),
         historyOrdinal: item.ordinal,
         runId: item.runId,
         answersItemId: item.parentItemId,
+        projectedItem: row,
         spokenMessage,
         ...attemptMetadata,
       });

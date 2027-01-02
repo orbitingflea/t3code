@@ -27,7 +27,11 @@ import {
 } from "@t3tools/shared/t3McpToolPresentation";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
-import { summarizeToolGroup } from "./presentation.ts";
+import {
+  resolveWorkEntryToolPresentation,
+  summarizeToolGroup,
+  workEntryDisplayIndicatesToolFailure,
+} from "./presentation.ts";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
@@ -4596,4 +4600,74 @@ it("provides a translatable sentence for every T3 MCP tool definition", () => {
     return definition !== null && t3ToolSentence(definition.labels) === undefined ? [name] : [];
   });
   expect(missing).toEqual([]);
+});
+
+it("treats a normally blocked voice_speak call as a non-failed blocked row", () => {
+  const runId = RunId.make("run-blocked-voice");
+  const prompt: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("item-user"),
+    threadId: ThreadId.make("thread-1"),
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    parentItemId: null,
+    nativeItemRef: null,
+    ordinal: 1,
+    type: "user_message",
+    messageId: MessageId.make("msg-user"),
+    createdBy: "user",
+    creationSource: "web",
+    inputIntent: "turn_start",
+    text: "Hello",
+    attachments: [],
+    status: "completed",
+    title: null,
+    startedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+    completedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+  };
+  const blockedSpeak: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("item-blocked-speak"),
+    threadId: ThreadId.make("thread-1"),
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    parentItemId: null,
+    nativeItemRef: null,
+    ordinal: 2,
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__voice_speak",
+    input: { text: "Wait a second.", afterMessageId: "msg-user" },
+    output: { blocked: true },
+    status: "completed",
+    title: null,
+    startedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+    completedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+  };
+  const feed = buildThreadFeed(
+    [prompt, blockedSpeak].map((item, position) => ({
+      position,
+      visibility: "local" as const,
+      sourceThreadId: ThreadId.make("thread-1"),
+      sourceItemId: item.id,
+      item,
+    })),
+  );
+  const group = feed.find((entry) => entry.type === "activity-group");
+  expect(group?.type).toBe("activity-group");
+  if (group?.type !== "activity-group") return;
+  const activity = group.activities[0]!;
+  expect(summarizeToolGroup([activity.workEntry])).toEqual({
+    summary: "Voice speech blocked",
+    hasFailure: false,
+  });
+  expect(activity.lifecycleStatus).toBe("completed");
+  expect(activity.workEntry.toolLifecycleStatus).toBe("completed");
+  expect(workEntryDisplayIndicatesToolFailure(activity.workEntry)).toBe(false);
+  expect(resolveWorkEntryToolPresentation(activity.workEntry)?.displayName).toBe(
+    "Voice speech blocked",
+  );
 });

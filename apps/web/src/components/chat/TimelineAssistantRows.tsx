@@ -244,6 +244,7 @@ function AssistantForkButton({
   const canFork = canForkProjectedAssistantItem({
     projectedItem,
     capabilities: support.providerSession?.capabilities,
+    run: support.run,
   });
 
   const onForkFromRun = ctx.onForkFromRun;
@@ -297,7 +298,7 @@ export function AssistantMetaTimelineRow({
   );
 }
 
-function AssistantMessageMeta({
+export function AssistantMessageMeta({
   className,
   projectedItem,
   message,
@@ -333,9 +334,7 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
-      {projectedItem?.item.type === "assistant_message" ? (
-        <AssistantForkButton projectedItem={projectedItem} />
-      ) : null}
+      {projectedItem ? <AssistantForkButton projectedItem={projectedItem} /> : null}
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}

@@ -1215,6 +1215,7 @@ describe("Live voice UI", () => {
             kind: "spoken-message",
             id: "spoken-1",
             createdAt: "2026-12-24T00:00:00.000Z",
+            updatedAt: "2026-12-24T00:00:00.000Z",
             spokenMessage: {
               status: "completed",
               text: "**All done.**",
@@ -1229,6 +1230,7 @@ describe("Live voice UI", () => {
             kind: "spoken-message",
             id: "spoken-2",
             createdAt: "2026-12-24T00:00:01.000Z",
+            updatedAt: "2026-12-24T00:00:01.000Z",
             spokenMessage: {
               status: "interrupted",
               text: "- **第一句。**\n- Third [title](t3-thread://v2/env-spoken/thread-other)",
@@ -1244,6 +1246,7 @@ describe("Live voice UI", () => {
             kind: "spoken-message",
             id: "spoken-3",
             createdAt: "2026-12-24T00:00:02.000Z",
+            updatedAt: "2026-12-24T00:00:02.000Z",
             spokenMessage: {
               status: "interrupted",
               text: "1. Never heard",
@@ -1259,6 +1262,7 @@ describe("Live voice UI", () => {
             kind: "spoken-message",
             id: "spoken-4",
             createdAt: "2026-12-24T00:00:03.000Z",
+            updatedAt: "2026-12-24T00:00:03.000Z",
             spokenMessage: {
               status: "interrupted",
               text: threadLinkText,
@@ -1274,6 +1278,7 @@ describe("Live voice UI", () => {
             kind: "spoken-message",
             id: "spoken-5",
             createdAt: "2026-12-24T00:00:04.000Z",
+            updatedAt: "2026-12-24T00:00:04.000Z",
             spokenMessage: {
               status: "interrupted",
               text: fencedCodeText,
@@ -1289,6 +1294,7 @@ describe("Live voice UI", () => {
             kind: "spoken-message",
             id: "spoken-6",
             createdAt: "2026-12-24T00:00:05.000Z",
+            updatedAt: "2026-12-24T00:00:05.000Z",
             spokenMessage: {
               status: "interrupted",
               text: tableText,
@@ -1299,14 +1305,56 @@ describe("Live voice UI", () => {
             },
           }}
         />
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-7",
+            createdAt: "2026-12-24T00:00:06.000Z",
+            updatedAt: "2026-12-24T00:00:06.000Z",
+            spokenMessage: {
+              status: "speaking",
+              text: "Still speaking.",
+              heardCount: 0,
+              totalSentences: 1,
+              cutoffCharIndex: 0,
+            },
+          }}
+        />
       </TimelineRowCtx>,
     );
 
     await expect.element(screen.getByText("All done.")).toBeVisible();
-    const [completed, interrupted, unheard, threadLink, fencedCode, table] =
+    const [completed, interrupted, unheard, threadLink, fencedCode, table, speakingRow] =
       document.querySelectorAll('[data-testid="spoken-call-message"]');
     expect(completed?.querySelector("strong")?.textContent).toBe("All done.");
     expect(completed?.textContent).not.toContain("[Stopped here]");
+    expect(completed?.querySelector('[data-assistant-citation-source="spoken-1"]')).not.toBeNull();
+    expect(completed?.querySelector('button[aria-label="Copy message"]')).not.toBeNull();
+    expect(completed?.querySelector('button[aria-label="Read aloud"]')).not.toBeNull();
+    const copiedTexts: string[] = [];
+    const writeTextSpy = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockImplementation(async (value) => {
+        copiedTexts.push(value);
+      });
+    try {
+      const interruptedCopyButton = interrupted?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Copy message"]',
+      );
+      expect(interruptedCopyButton).not.toBeNull();
+      interruptedCopyButton?.click();
+      await vi.waitFor(() => {
+        expect(copiedTexts).toHaveLength(1);
+      });
+      expect(copiedTexts[0]).toBe(
+        "- **第一句。**\n- Third [title](t3-thread://v2/env-spoken/thread-other)",
+      );
+      expect(copiedTexts[0]).not.toContain("[Stopped here]");
+    } finally {
+      writeTextSpy.mockRestore();
+    }
+    expect(speakingRow?.textContent).toContain("Speaking");
+    expect(speakingRow?.querySelector('button[aria-label="Copy message"]')).toBeNull();
     expect(interrupted?.querySelectorAll("li")).toHaveLength(2);
     expect(interrupted?.querySelector("strong")?.textContent).toBe("第一句。 [Stopped here]");
     expect(interrupted?.querySelectorAll("li")[1]?.textContent).toBe("Third title");
@@ -1317,10 +1365,12 @@ describe("Live voice UI", () => {
     );
     expect(threadLink?.querySelector("p")?.textContent).toBe("First. Second [Stopped here] Third.");
     expect(fencedCode?.querySelector("pre code")?.textContent?.trim()).toBe("const value = 1;");
-    expect(Array.from(fencedCode?.querySelectorAll("p") ?? [], (p) => p.textContent)).toEqual([
-      "[Stopped here]",
-      "After code.",
-    ]);
+    expect(
+      Array.from(
+        fencedCode?.querySelectorAll('[data-assistant-citation-source="spoken-5"] p') ?? [],
+        (p) => p.textContent,
+      ),
+    ).toEqual(["[Stopped here]", "After code."]);
     expect(table?.querySelectorAll("tbody tr")).toHaveLength(2);
     expect(table?.querySelectorAll("tbody tr")[0]?.querySelectorAll("td")[1]?.textContent).toBe(
       "One [Stopped here]",

@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  htmlRenderFromToolItem,
+  sentMessageFromToolItem,
+  spokenMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import type * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -111,6 +115,7 @@ export function resolveCitationPhase(input: {
       (entry.kind === "message" && entry.message.id === input.messageId) ||
       ((entry.kind === "html-render" ||
         entry.kind === "sent-message" ||
+        entry.kind === "spoken-message" ||
         entry.kind === "proposed-plan") &&
         entry.id === input.messageId),
   );
@@ -122,6 +127,7 @@ export function resolveCitationPhase(input: {
       (candidate.kind === "message" && candidate.message.id === input.messageId) ||
       ((candidate.kind === "html-render" ||
         candidate.kind === "sent-message" ||
+        candidate.kind === "spoken-message" ||
         candidate.kind === "proposed-plan") &&
         candidate.id === input.messageId),
   );
@@ -162,9 +168,11 @@ export function citedThreadSnapshot(input: {
         item.messageId === input.messageId) ||
       (item.type === "dynamic_tool" &&
         item.id === input.messageId &&
-        item.status === "completed" &&
-        (sentMessageFromToolItem(item) !== undefined ||
-          htmlRenderFromToolItem(item) !== undefined)),
+        ((item.status === "completed" &&
+          (sentMessageFromToolItem(item) !== undefined ||
+            htmlRenderFromToolItem(item) !== undefined)) ||
+          ((item.status === "running" || item.status === "completed") &&
+            spokenMessageFromToolItem(item) !== undefined))),
   )?.item;
   const deferredTurnFolds = input.thread.projection.visibleTurnItems.filter(
     (row) => row.item.deferredWork?.deferredTurn === true,
