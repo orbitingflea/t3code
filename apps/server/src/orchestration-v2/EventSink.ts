@@ -920,45 +920,76 @@ const layerBase: Layer.Layer<
       return rows.length > 0;
     });
 
+    const batchTurnItemKey = (threadId: ThreadId, itemId: TurnItemId) => `${threadId}\0${itemId}`;
+
     // A reply to a message can come before the thread's agent reads it, so it goes along when the
     // message moves. The enclosing write span already traces this.
     const repliesMovedWith = Effect.fnUntraced(function* (
       event: Extract<OrchestrationV2DomainEvent, { readonly type: "turn-item.updated" }>,
       runOrdinal: number | undefined,
+      batchTurnItems: ReadonlyMap<string, OrchestrationV2TurnItem>,
     ) {
       const { id, type, threadId, runId, nodeId, providerThreadId, ordinal } = event.payload;
       if (type !== "user_message") return [];
-      const replies = yield* sql<{
-        readonly turn_item_id: string;
-        readonly ordinal_moved: number;
-      }>`
-        SELECT reply.turn_item_id, (message.ordinal <> ${ordinal}) AS ordinal_moved
-        FROM orchestration_v2_projection_turn_items AS message
-        CROSS JOIN orchestration_v2_projection_turn_items AS reply
-          ON reply.thread_id = message.thread_id AND reply.ordinal > message.ordinal
-        WHERE message.turn_item_id = ${id} AND message.thread_id = ${threadId}
-          AND (message.ordinal <> ${ordinal} OR message.run_id IS NOT ${runId})
-          AND reply.parent_item_id = message.turn_item_id
-        ORDER BY reply.ordinal
+      const priorInBatch = batchTurnItems.get(batchTurnItemKey(threadId, id));
+      const storedMessage =
+        priorInBatch !== undefined
+          ? { ordinal: priorInBatch.ordinal, run_id: priorInBatch.runId }
+          : (yield* sql<{
+              readonly ordinal: number;
+              readonly run_id: string | null;
+            }>`
+              SELECT ordinal, run_id
+              FROM orchestration_v2_projection_turn_items
+              WHERE turn_item_id = ${id} AND thread_id = ${threadId}
+              LIMIT 1
+            `)[0];
+      if (storedMessage === undefined) return [];
+      const ordinalMoved = storedMessage.ordinal !== ordinal;
+      if (!ordinalMoved && storedMessage.run_id === runId) return [];
+
+      const dbReplies = yield* sql<{ readonly turn_item_id: string }>`
+        SELECT turn_item_id
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId}
+          AND ordinal > ${storedMessage.ordinal}
+          AND parent_item_id = ${id}
+        ORDER BY ordinal
       `;
-      return yield* Effect.forEach(replies, (row) =>
+      const byId = new Map<TurnItemId, OrchestrationV2TurnItem>();
+      for (const row of dbReplies) {
+        const itemId = TurnItemId.make(row.turn_item_id);
+        const reply =
+          batchTurnItems.get(batchTurnItemKey(threadId, itemId)) ??
+          (yield* projectionStore.getTurnItem({ threadId, itemId }));
+        if (reply !== null && reply.parentItemId === id && reply.ordinal > storedMessage.ordinal) {
+          byId.set(itemId, reply);
+        }
+      }
+      for (const item of batchTurnItems.values()) {
+        if (
+          item.threadId === threadId &&
+          item.parentItemId === id &&
+          item.ordinal > storedMessage.ordinal
+        ) {
+          byId.set(item.id, item);
+        }
+      }
+      const replies = [...byId.values()].toSorted((a, b) => a.ordinal - b.ordinal);
+      return yield* Effect.forEach(replies, (reply) =>
         Effect.gen(function* () {
-          const itemId = TurnItemId.make(row.turn_item_id);
-          const reply = yield* projectionStore.getTurnItem({ threadId, itemId });
-          if (reply === null) return [];
           const updated = {
             ...reply,
             runId,
             nodeId,
             ...(providerThreadId ? { providerThreadId } : {}),
           };
-          const payload =
-            row.ordinal_moved === 1
-              ? yield* turnItemPositions.normalize(updated, runOrdinal, true)
-              : updated;
-          return [{ ...event, id: EventId.make(`${event.id}:reply:${itemId}`), payload }];
+          const payload = ordinalMoved
+            ? yield* turnItemPositions.normalize(updated, runOrdinal, true)
+            : updated;
+          return { ...event, id: EventId.make(`${event.id}:reply:${reply.id}`), payload };
         }),
-      ).pipe(Effect.map((moved) => moved.flat()));
+      );
     });
 
     const runOrdinalsIn = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
@@ -980,6 +1011,7 @@ const layerBase: Layer.Layer<
         projectionStore,
       );
       const runOrdinals = runOrdinalsIn(events);
+      const batchTurnItems = new Map<string, OrchestrationV2TurnItem>();
       return yield* Effect.forEach(
         events,
         (input) =>
@@ -1000,7 +1032,18 @@ const layerBase: Layer.Layer<
               event.payload.id === moveTurnItemToEnd,
             );
             const placed = { ...event, payload };
-            return [placed, ...(yield* repliesMovedWith(placed, runOrdinal))];
+            const movedReplies = yield* repliesMovedWith(placed, runOrdinal, batchTurnItems);
+            batchTurnItems.set(
+              batchTurnItemKey(placed.payload.threadId, placed.payload.id),
+              placed.payload,
+            );
+            for (const moved of movedReplies) {
+              batchTurnItems.set(
+                batchTurnItemKey(moved.payload.threadId, moved.payload.id),
+                moved.payload,
+              );
+            }
+            return [placed, ...movedReplies];
           }),
         { concurrency: 1 },
       ).pipe(Effect.map((placed) => placed.flat()));
