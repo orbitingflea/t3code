@@ -12,6 +12,7 @@ import {
   probeAntigravityForegroundIdleDisk,
   readAntigravityB1Outcome,
   readAntigravityCompactionCheckpoint,
+  readAntigravityCompactionSummary,
   readAntigravityConversationSummary,
   readAntigravityReleasedOutcome,
 } from "./diskProbe.ts";
@@ -650,6 +651,71 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
               preSupersededIdx: 3,
             }),
             { kind: "ready", checkpointIdx: 7 },
+          );
+        } finally {
+          fx.cleanup();
+        }
+      }),
+  );
+
+  it.effect(
+    "readAntigravityCompactionSummary ignores earlier checkpoints from prior compactions",
+    () =>
+      Effect.gen(function* () {
+        const fx = makeAntigravityDiskFixture();
+        const varint = (value: number) => {
+          const bytes: Array<number> = [];
+          let remaining = value;
+          do {
+            bytes.push((remaining & 0x7f) | (remaining >= 0x80 ? 0x80 : 0));
+            remaining >>>= 7;
+          } while (remaining > 0);
+          return Buffer.from(bytes);
+        };
+        const field = (num: number, body: Uint8Array) =>
+          Buffer.concat([varint((num << 3) | 2), varint(body.length), body]);
+        const checkpointPayload = (summary: string) =>
+          field(30, field(5, Buffer.from(`<summary>${summary}</summary>`, "utf8")));
+
+        try {
+          const sid = "sess-compact-summary";
+          // Earlier compaction at idx=2, followed by a newer user turn (idx=4) whose /compact has not reached disk yet.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 1, stepType: 15, status: 3 },
+            { idx: 2, stepType: 23, status: 3, payload: checkpointPayload("Earlier summary.") },
+            { idx: 3, stepType: 14, status: 3 },
+            { idx: 4, stepType: 15, status: 3 },
+            { idx: 5, stepType: 14, status: 3 },
+          ]);
+          assert.isUndefined(yield* readAntigravityCompactionSummary(fx.state, sid));
+          assert.isUndefined(
+            yield* readAntigravityCompactionSummary(fx.state, sid, { afterIdx: 4 }),
+          );
+
+          // Consecutive /compact before the second /compact's USER_INPUT hits disk: afterIdx rejects idx=2.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 2, stepType: 23, status: 3, payload: checkpointPayload("Earlier summary.") },
+          ]);
+          assert.isUndefined(
+            yield* readAntigravityCompactionSummary(fx.state, sid, { afterIdx: 2 }),
+          );
+
+          // Once the current /compact checkpoint reaches disk after the turn start, its summary is returned.
+          fx.writeSteps(sid, [
+            { idx: 0, stepType: 14, status: 3 },
+            { idx: 2, stepType: 23, status: 3, payload: checkpointPayload("Earlier summary.") },
+            { idx: 3, stepType: 14, status: 3 },
+            { idx: 4, stepType: 23, status: 3, payload: checkpointPayload("Current summary.") },
+          ]);
+          assert.strictEqual(
+            yield* readAntigravityCompactionSummary(fx.state, sid, { afterIdx: 2 }),
+            "Current summary.",
+          );
+          assert.strictEqual(
+            yield* readAntigravityCompactionSummary(fx.state, sid),
+            "Current summary.",
           );
         } finally {
           fx.cleanup();

@@ -68,6 +68,7 @@ import {
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import {
   antigravitySteerWasRead,
+  antigravityTurnStartIndex,
   readAntigravityTurnUsage,
   watchAntigravityPromptOutcome,
 } from "../../provider/acp/AntigravityTurnOutcome.ts";
@@ -626,10 +627,18 @@ export function makeAntigravityAcpAdapterFlavor(
               readAntigravityPromptHistoryEpoch(state, sessionId, mode),
             ),
           readTurnUsage: readAntigravityTurnUsage,
-          readCompactionSummary: (sessionId, runtime) =>
-            Effect.flatMap(resolveLiveState(runtime), (state) =>
-              readAntigravityCompactionSummary(state, sessionId),
-            ),
+          readCompactionSummary: (sessionId, runtime, turnStart) => {
+            const afterIdx =
+              turnStart === undefined ? undefined : antigravityTurnStartIndex(turnStart);
+            if (turnStart !== undefined && afterIdx === undefined) return Effect.undefined;
+            return Effect.flatMap(resolveLiveState(runtime), (state) =>
+              readAntigravityCompactionSummary(
+                state,
+                sessionId,
+                afterIdx === undefined ? undefined : { afterIdx },
+              ),
+            );
+          },
           steerWasRead: antigravitySteerWasRead,
           subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
             function* ({

@@ -415,19 +415,30 @@ export const readAntigravityCompactionCheckpoint = Effect.fn(
  */
 export const readAntigravityCompactionSummary = Effect.fn(
   "ForkAntigravityForegroundIdle.readCompactionSummary",
-)(function* (state: AntigravityStateLocation, sessionId: string) {
+)(function* (
+  state: AntigravityStateLocation,
+  sessionId: string,
+  options?: { readonly afterIdx?: number },
+) {
   if (!NATIVE_SESSION_ID.test(sessionId)) return undefined;
   const payload = yield* boundedDiskRead(async () => {
     const file = await resolveSessionStepsDb(state, sessionId);
-    return withReadOnlySqlite(
-      file,
-      (db) =>
-        db
-          .prepare(
-            "SELECT step_payload AS payload FROM steps WHERE step_type = ? AND status = ? ORDER BY idx DESC LIMIT 1",
-          )
-          .get(CHECKPOINT_STEP_TYPE, DONE_STEP_STATUS)?.payload,
-    );
+    return withReadOnlySqlite(file, (db) => {
+      const floor =
+        options?.afterIdx ??
+        (() => {
+          const idx = db
+            .prepare("SELECT MAX(idx) AS idx FROM steps WHERE step_type = ?")
+            .get(USER_INPUT_STEP_TYPE)?.idx;
+          return typeof idx === "number" ? idx : undefined;
+        })();
+      if (floor === undefined) return undefined;
+      return db
+        .prepare(
+          "SELECT step_payload AS payload FROM steps WHERE idx > ? AND step_type = ? AND status = ? ORDER BY idx DESC LIMIT 1",
+        )
+        .get(floor, CHECKPOINT_STEP_TYPE, DONE_STEP_STATUS)?.payload;
+    });
   }, undefined);
   if (!(payload instanceof Uint8Array)) return undefined;
   const checkpoint = protobufFields(payload).find(({ number }) => number === 30);
