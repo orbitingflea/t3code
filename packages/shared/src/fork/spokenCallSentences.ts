@@ -1,5 +1,7 @@
 import { GFM, parser as markdownParser } from "@lezer/markdown";
 
+import { parseThreadLinkHref } from "../threadLinks.ts";
+
 export interface SpokenCallSentenceSpan {
   readonly text: string;
   readonly start: number;
@@ -18,6 +20,7 @@ export interface SpokenCallCutoffResult {
 }
 
 const CUTOFF_MARKER = "[Stopped here]";
+const CUTOFF_MARKER_LABEL = normalizeLinkLabel(CUTOFF_MARKER.slice(1, -1));
 const cutoffMarkdownParser = markdownParser.configure(GFM);
 
 type MarkdownTree = ReturnType<typeof cutoffMarkdownParser.parse>;
@@ -25,6 +28,8 @@ type MarkdownNode = ReturnType<MarkdownTree["resolveInner"]>;
 
 const INLINE_LINK_NODE_NAMES = new Set(["Link", "Image", "Autolink", "URL"]);
 const TABLE_ROW_NODE_NAMES = new Set(["TableHeader", "TableRow"]);
+const LIST_MARKER_RE = /(?:[-*+]|\d+[.)])(?=\s|$)/g;
+const CONTAINER_PREFIX_RE = /^(?:[ \t]*>(?=[ \t]|$)|[ \t]*(?:[-*+]|\d+[.)])(?=[ \t]|$)|[ \t]+)*/;
 
 function findAncestor(
   node: MarkdownNode,
@@ -40,52 +45,121 @@ function normalizeLinkLabel(label: string): string {
   return label.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-function collectDefinedLinkLabels(text: string, tree: MarkdownTree): Set<string> {
-  const labels = new Set<string>();
+function unwrapDestination(raw: string): string {
+  const trimmed = raw.trim();
+  return trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;
+}
+
+function collectDefinedLinkDestinations(text: string, tree: MarkdownTree): Map<string, string> {
+  const destinations = new Map<string, string>();
   tree.iterate({
     enter: (ref) => {
       if (ref.name !== "LinkReference") return;
       const labelNode = ref.node.getChild("LinkLabel");
       if (labelNode) {
-        labels.add(normalizeLinkLabel(text.slice(labelNode.from + 1, labelNode.to - 1)));
+        const key = normalizeLinkLabel(text.slice(labelNode.from + 1, labelNode.to - 1));
+        if (!destinations.has(key)) {
+          const urlNode = ref.node.getChild("URL");
+          destinations.set(
+            key,
+            urlNode === null ? "" : unwrapDestination(text.slice(urlNode.from, urlNode.to)),
+          );
+        }
       }
       return false;
     },
   });
-  return labels;
+  return destinations;
 }
 
-function isResolvedLinkOrImage(
+interface ResolvedLinkInfo {
+  readonly href: string;
+  readonly labelEnd: number;
+  readonly labelIsReferenceKey: boolean;
+}
+
+function resolveLinkOrImage(
   text: string,
   node: MarkdownNode,
-  getDefinedLabels: () => Set<string>,
-): boolean {
+  getDefinedDestinations: () => Map<string, string>,
+): ResolvedLinkInfo | null {
+  let closeBracket: MarkdownNode | null = null;
+  let openParen: MarkdownNode | null = null;
+  let urlNode: MarkdownNode | null = null;
   let linkLabel: MarkdownNode | null = null;
+
   for (let child = node.firstChild; child !== null; child = child.nextSibling) {
-    if (child.name === "LinkMark" && text.slice(child.from, child.to) === "(") {
-      return true;
-    }
-    if (child.name === "LinkLabel") {
+    if (child.name === "LinkMark") {
+      const mark = text.slice(child.from, child.to);
+      if (mark === "]" && openParen === null && linkLabel === null) {
+        closeBracket = child;
+      } else if (mark === "(" && openParen === null) {
+        openParen = child;
+      }
+    } else if (child.name === "URL" && openParen !== null && urlNode === null) {
+      urlNode = child;
+    } else if (child.name === "LinkLabel" && openParen === null) {
       linkLabel = child;
     }
   }
+
+  if (openParen !== null) {
+    return {
+      href: urlNode === null ? "" : unwrapDestination(text.slice(urlNode.from, urlNode.to)),
+      labelEnd: closeBracket?.from ?? openParen.from - 1,
+      labelIsReferenceKey: false,
+    };
+  }
+
   const openOffset = node.name === "Image" ? 2 : 1;
-  let rawLabel: string;
+  const labelEnd = closeBracket?.from ?? (linkLabel !== null ? linkLabel.from - 1 : node.to - 1);
+  let rawKey: string;
+  let labelIsReferenceKey: boolean;
   if (linkLabel !== null) {
     const inner = text.slice(linkLabel.from + 1, linkLabel.to - 1);
-    rawLabel = inner.length > 0 ? inner : text.slice(node.from + openOffset, linkLabel.from - 1);
+    if (inner.length > 0) {
+      rawKey = inner;
+      labelIsReferenceKey = false;
+    } else {
+      rawKey = text.slice(node.from + openOffset, labelEnd);
+      labelIsReferenceKey = true;
+    }
   } else {
-    rawLabel = text.slice(node.from + openOffset, node.to - 1);
+    rawKey = text.slice(node.from + openOffset, labelEnd);
+    labelIsReferenceKey = true;
   }
-  return getDefinedLabels().has(normalizeLinkLabel(rawLabel));
+
+  const href = getDefinedDestinations().get(normalizeLinkLabel(rawKey));
+  if (href === undefined) return null;
+  return { href, labelEnd, labelIsReferenceKey };
+}
+
+function findFencedCodeAtOrAfterCutoff(
+  text: string,
+  tree: MarkdownTree,
+  node: MarkdownNode,
+  cutoff: number,
+): MarkdownNode | null {
+  const ancestor = findAncestor(node, "FencedCode");
+  if (ancestor !== null) return ancestor;
+
+  const lineEndIndex = text.indexOf("\n", cutoff);
+  const lineEnd = lineEndIndex === -1 ? text.length : lineEndIndex;
+  const prefixMatch = CONTAINER_PREFIX_RE.exec(text.slice(cutoff, lineEnd));
+  const nextPos = cutoff + (prefixMatch?.[0].length ?? 0);
+  if (nextPos >= lineEnd) return null;
+
+  const candidate = findAncestor(tree.resolveInner(nextPos, 1), "FencedCode");
+  return candidate !== null && candidate.from === nextPos ? candidate : null;
 }
 
 function insertCutoffAroundFencedCode(
   text: string,
+  tree: MarkdownTree,
   node: MarkdownNode,
   cutoff: number,
 ): string | null {
-  const fencedCode = findAncestor(node, "FencedCode");
+  const fencedCode = findFencedCodeAtOrAfterCutoff(text, tree, node, cutoff);
   if (fencedCode === null) return null;
 
   let openingMark: MarkdownNode | null = null;
@@ -100,7 +174,6 @@ function insertCutoffAroundFencedCode(
   }
   if (openingMark === null) return null;
 
-  // Appending to a closing fence line invalidates the fence and turns subsequent prose into code.
   if (closingMark !== null && cutoff >= closingMark.from) {
     const lineStart = text.lastIndexOf("\n", closingMark.from) + 1;
     const newlineIndex = text.indexOf("\n", closingMark.to);
@@ -132,11 +205,10 @@ function insertCutoffAroundFencedCode(
     return `${head}${eol}${eol}${markerLine}${eol}${eol}${rest}`;
   }
 
-  // Appending to an opening fence line hides the marker inside the language info string.
+  const lineStart = text.lastIndexOf("\n", openingMark.from) + 1;
   const openingNewlineIndex = text.indexOf("\n", openingMark.to);
   const openingLineEnd = openingNewlineIndex === -1 ? text.length : openingNewlineIndex;
-  if (cutoff >= openingMark.from && cutoff <= openingLineEnd) {
-    const lineStart = text.lastIndexOf("\n", openingMark.from) + 1;
+  if (cutoff >= lineStart && cutoff <= openingLineEnd) {
     const eol =
       openingNewlineIndex > lineStart && text[openingNewlineIndex - 1] === "\r" ? "\r\n" : "\n";
     const before = text.slice(0, lineStart);
@@ -148,10 +220,8 @@ function insertCutoffAroundFencedCode(
       return `${prefix}${CUTOFF_MARKER}${eol}${eol}${text.slice(lineStart)}`;
     }
     const rawPrefix = text.slice(lineStart, openingMark.from);
-    if (/(?:[-*+]|\d+[.)])(?=\s|$)/.test(rawPrefix)) {
-      const continuationPrefix = rawPrefix.replace(/(?:[-*+]|\d+[.)])(?=\s|$)/, (mark) =>
-        " ".repeat(mark.length),
-      );
+    const continuationPrefix = rawPrefix.replace(LIST_MARKER_RE, (mark) => " ".repeat(mark.length));
+    if (continuationPrefix !== rawPrefix) {
       const blankLine = continuationPrefix.trimEnd();
       return `${before}${rawPrefix}${CUTOFF_MARKER}${eol}${blankLine}${eol}${continuationPrefix}${text.slice(openingMark.from)}`;
     }
@@ -168,18 +238,31 @@ function adjustCutoffOutOfInlineLinks(
   node: MarkdownNode,
   cutoff: number,
 ): number {
-  let definedLabels: Set<string> | null = null;
-  const getDefinedLabels = () => (definedLabels ??= collectDefinedLinkLabels(text, tree));
+  let definedDestinations: Map<string, string> | null = null;
+  const getDefinedDestinations = () =>
+    (definedDestinations ??= collectDefinedLinkDestinations(text, tree));
   let adjusted = cutoff;
 
-  // Walk to the outermost link/image so markers never land inside labels that clients replace.
   for (let cur: MarkdownNode | null = node; cur !== null; cur = cur.parent) {
     if (!INLINE_LINK_NODE_NAMES.has(cur.name)) continue;
-    if (!(cur.from < cutoff && cutoff < cur.to)) continue;
-    if (
-      (cur.name === "Link" || cur.name === "Image") &&
-      !isResolvedLinkOrImage(text, cur, getDefinedLabels)
-    ) {
+    if (!(cur.from < adjusted && adjusted < cur.to)) continue;
+    if (cur.name === "Image") {
+      if (resolveLinkOrImage(text, cur, getDefinedDestinations) === null) continue;
+      adjusted = cur.to;
+      continue;
+    }
+    if (cur.name === "Link") {
+      const resolved = resolveLinkOrImage(text, cur, getDefinedDestinations);
+      if (resolved === null) continue;
+      const inLabel = cur.from < adjusted && adjusted < resolved.labelEnd;
+      if (
+        !inLabel ||
+        resolved.labelIsReferenceKey ||
+        parseThreadLinkHref(resolved.href) !== null ||
+        getDefinedDestinations().has(CUTOFF_MARKER_LABEL)
+      ) {
+        adjusted = cur.to;
+      }
       continue;
     }
     adjusted = cur.to;
@@ -250,7 +333,7 @@ export function spokenCallMessageMarkdown(spokenMessage: {
   const tree = cutoffMarkdownParser.parse(text);
   const initialNode = tree.resolveInner(clampedCutoff, -1);
 
-  const fencedResult = insertCutoffAroundFencedCode(text, initialNode, clampedCutoff);
+  const fencedResult = insertCutoffAroundFencedCode(text, tree, initialNode, clampedCutoff);
   if (fencedResult !== null) return fencedResult;
 
   const afterLinks = adjustCutoffOutOfInlineLinks(text, tree, initialNode, clampedCutoff);

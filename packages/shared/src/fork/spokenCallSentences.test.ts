@@ -75,6 +75,108 @@ describe("spokenCallMessageMarkdown", () => {
     );
   });
 
+  it("keeps cutoff inside ordinary link labels while protecting thread links and reference keys", () => {
+    const ordinaryInline = "See [First. Second](https://example.com) next.";
+    const inlineResult = interruptedAfterSentences(ordinaryInline, 1);
+    expect(inlineResult).toBe("See [First. [Stopped here] Second](https://example.com) next.");
+    const inlineAst = parseMdast(inlineResult);
+    expect(inlineAst.children[0]?.type).toBe("paragraph");
+    if (inlineAst.children[0]?.type === "paragraph") {
+      const link = inlineAst.children[0].children.find((child) => child.type === "link");
+      expect(link).toMatchObject({ type: "link", url: "https://example.com" });
+      expect(link && mdastText(link)).toBe("First. [Stopped here] Second");
+    }
+
+    const ordinaryFullRef = "Check [First. Second][docs] next.\n\n[docs]: https://example.com";
+    const fullRefResult = interruptedAfterSentences(ordinaryFullRef, 1);
+    expect(fullRefResult).toBe(
+      "Check [First. [Stopped here] Second][docs] next.\n\n[docs]: https://example.com",
+    );
+
+    const ordinaryShortcutRef =
+      "Check [First. Second] next.\n\n[First. Second]: https://example.com";
+    expect(interruptedAfterSentences(ordinaryShortcutRef, 1)).toBe(
+      "Check [First. Second] [Stopped here] next.\n\n[First. Second]: https://example.com",
+    );
+
+    const ordinaryCollapsedRef =
+      "Check [First. Second][] next.\n\n[First. Second]: https://example.com";
+    expect(interruptedAfterSentences(ordinaryCollapsedRef, 1)).toBe(
+      "Check [First. Second][] [Stopped here] next.\n\n[First. Second]: https://example.com",
+    );
+
+    const titleCutoff = 'See [Label](https://example.com "First. Second") next.';
+    expect(interruptedAfterSentences(titleCutoff, 1)).toBe(
+      'See [Label](https://example.com "First. Second") [Stopped here] next.',
+    );
+
+    const collidingRefDef =
+      "See [First. Second](https://example.com) next.\n\n[stopped here]: https://other.example";
+    expect(interruptedAfterSentences(collidingRefDef, 1)).toBe(
+      "See [First. Second](https://example.com) [Stopped here] next.\n\n[stopped here]: https://other.example",
+    );
+  });
+
+  it("preserves opening code fences in ordered and nested lists", () => {
+    const ordered = "1. ```ts\n   const a = 1;\n   ```\n   After code.";
+    const orderedResult = interruptedAfterSentences(ordered, 1);
+    expect(orderedResult).toBe(
+      "1. [Stopped here]\n\n   ```ts\n   const a = 1;\n   ```\n   After code.",
+    );
+    const orderedAst = parseMdast(orderedResult);
+    expect(orderedAst.children).toHaveLength(1);
+    expect(orderedAst.children[0]?.type).toBe("list");
+    if (orderedAst.children[0]?.type === "list") {
+      expect(orderedAst.children[0].children).toHaveLength(1);
+      const item = orderedAst.children[0].children[0]!;
+      expect(item.children.map((child) => child.type)).toEqual(["paragraph", "code", "paragraph"]);
+      expect(item.children[1]).toMatchObject({ type: "code", lang: "ts", value: "const a = 1;" });
+      expect(mdastText(item.children[2]!)).toBe("After code.");
+    }
+
+    const nested = "- - ```ts\n    const a = 1;\n    ```\n    After code.";
+    const nestedResult = interruptedAfterSentences(nested, 1);
+    expect(nestedResult).toBe(
+      "- - [Stopped here]\n\n    ```ts\n    const a = 1;\n    ```\n    After code.",
+    );
+    const nestedAst = parseMdast(nestedResult);
+    expect(nestedAst.children).toHaveLength(1);
+    expect(nestedAst.children[0]?.type).toBe("list");
+    if (nestedAst.children[0]?.type === "list") {
+      expect(nestedAst.children[0].children).toHaveLength(1);
+      const innerList = nestedAst.children[0].children[0]?.children[0];
+      expect(innerList?.type).toBe("list");
+      if (innerList?.type === "list") {
+        expect(innerList.children).toHaveLength(1);
+        expect(innerList.children[0]!.children.map((child) => child.type)).toEqual([
+          "paragraph",
+          "code",
+          "paragraph",
+        ]);
+      }
+    }
+
+    const orderedNested = "1. - ```ts\n     const a = 1;\n     ```\n     After code.";
+    const orderedNestedResult = interruptedAfterSentences(orderedNested, 1);
+    expect(orderedNestedResult).toBe(
+      "1. - [Stopped here]\n\n     ```ts\n     const a = 1;\n     ```\n     After code.",
+    );
+    const orderedNestedAst = parseMdast(orderedNestedResult);
+    expect(orderedNestedAst.children).toHaveLength(1);
+    if (orderedNestedAst.children[0]?.type === "list") {
+      const innerList = orderedNestedAst.children[0].children[0]?.children[0];
+      expect(innerList?.type).toBe("list");
+      if (innerList?.type === "list") {
+        expect(innerList.children).toHaveLength(1);
+        expect(innerList.children[0]!.children.map((child) => child.type)).toEqual([
+          "paragraph",
+          "code",
+          "paragraph",
+        ]);
+      }
+    }
+  });
+
   it("keeps closing and opening code fences valid when playback stops on a fence line", () => {
     const text = "```ts\nconst a = 1;\n```\nAfter code.";
     const afterClosing = interruptedAfterSentences(text, 3);
