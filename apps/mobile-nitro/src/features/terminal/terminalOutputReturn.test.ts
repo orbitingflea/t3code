@@ -74,6 +74,37 @@ describe("resolveTerminalOutputReturnPopCount", () => {
         { environmentId: ENV_A, threadId: THREAD_1 },
       ),
     ).toBe(2);
+
+    expect(
+      resolveTerminalOutputReturnPopCount(
+        {
+          index: 3,
+          routes: [
+            { name: "Thread", params: { environmentId: ENV_A, threadId: THREAD_1 } },
+            { name: "McpApp" },
+            { name: "ThreadTerminal" },
+            { name: "ThreadTerminalOutput" },
+          ],
+        },
+        { environmentId: ENV_A, threadId: THREAD_1 },
+      ),
+    ).toBe(2);
+
+    expect(
+      resolveTerminalOutputReturnPopCount(
+        {
+          index: 4,
+          routes: [
+            { name: "Thread", params: { environmentId: ENV_A, threadId: THREAD_1 } },
+            { name: "GitOverview" },
+            { name: "GitBranches" },
+            { name: "ThreadTerminal" },
+            { name: "ThreadTerminalOutput" },
+          ],
+        },
+        { environmentId: ENV_A, threadId: THREAD_1 },
+      ),
+    ).toBe(2);
   });
 
   it("pops 2 routes for full-screen terminal directly over Thread and 1 for inspector", () => {
