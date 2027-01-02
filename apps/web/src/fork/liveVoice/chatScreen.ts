@@ -50,8 +50,7 @@ interface DisplayedRegion {
 
 const PROBE_X = [0.2, 0.5, 0.8] as const;
 const PROBE_Y = [0.1, 0.3, 0.5, 0.7, 0.9] as const;
-const PROBE_CELL_X = 48;
-const PROBE_CELL_Y = 16;
+const PROBE_STEP_X = 48;
 const SINGLE_LINE_MAX_HEIGHT = 22;
 
 function sampleAxis(start: number, end: number, fractions: ReadonlyArray<number>): number[] {
@@ -184,7 +183,7 @@ function displayedRegion(scrollNode: HTMLElement): DisplayedRegion | null {
 
   const band = currentBand();
   const activeOccluders = occluders.filter((occ) => overlaps(occ, band));
-  const probedCells = new Set<number>();
+  const probedPoints = new Set<number>();
   const probeRect = (raw: Band, clipBand: Band) => {
     if (raw.right <= raw.left || raw.bottom <= raw.top || !overlaps(raw, clipBand)) return;
     const lineTop = Math.max(raw.top, clipBand.top);
@@ -199,18 +198,16 @@ function displayedRegion(scrollNode: HTMLElement): DisplayedRegion | null {
         intervals = subtractHorizontal(intervals, occ.left, occ.right);
       }
     }
-    const row = Math.floor(y / PROBE_CELL_Y);
+    const py = Math.round(y);
     for (const [segLeft, segRight] of intervals) {
-      if (segRight - segLeft <= 1) continue;
-      const firstCol = Math.floor(segLeft / PROBE_CELL_X);
-      const lastCol = Math.floor(segRight / PROBE_CELL_X);
-      for (let col = firstCol; col <= lastCol; col += 1) {
-        const key = row * 4096 + col;
-        if (probedCells.has(key)) continue;
-        const x = Math.min(
-          Math.max(col * PROBE_CELL_X + PROBE_CELL_X / 2, segLeft + 1),
-          segRight - 1,
-        );
+      const span = segRight - segLeft;
+      if (span <= 1) continue;
+      const count = Math.ceil(span / PROBE_STEP_X);
+      const step = span / count;
+      for (let i = 0; i < count; i += 1) {
+        const x = segLeft + (i + 0.5) * step;
+        const key = py * 65536 + Math.round(x);
+        if (probedPoints.has(key)) continue;
         if (
           activeOccluders.some(
             (occ) => occ.bottom > y && occ.top < y && occ.left <= x && occ.right >= x,
@@ -218,7 +215,7 @@ function displayedRegion(scrollNode: HTMLElement): DisplayedRegion | null {
         ) {
           continue;
         }
-        probedCells.add(key);
+        probedPoints.add(key);
         const hitOcc = probePoint(x, y);
         if (hitOcc !== null && overlaps(hitOcc, band) && !activeOccluders.includes(hitOcc)) {
           activeOccluders.push(hitOcc);
@@ -352,10 +349,13 @@ function textInBand(
     if (clippedRect.width === 0 || !overlaps(clippedRect, band)) return null;
   }
 
-  if (clippedRect.height <= SINGLE_LINE_MAX_HEIGHT && !text.slice(start, end).includes("\n")) {
-    region.probeRect(clippedRect, band);
-  } else {
-    region.probeRects(range.getClientRects(), band);
+  const visibleSlice = text.slice(start, end);
+  if (visibleSlice.trim().length > 0) {
+    if (clippedRect.height <= SINGLE_LINE_MAX_HEIGHT && !visibleSlice.includes("\n")) {
+      region.probeRect(clippedRect, band);
+    } else {
+      region.probeRects(range.getClientRects(), band);
+    }
   }
   const lineOccluders = region.occluders.filter((occ) => overlaps(clippedRect, occ));
   if (

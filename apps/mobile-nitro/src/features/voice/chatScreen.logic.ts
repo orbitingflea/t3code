@@ -9,6 +9,17 @@ interface VerticalFrame {
   readonly height: number;
 }
 
+interface WindowFrame extends VerticalFrame {
+  readonly x: number;
+}
+
+interface SafeAreaInsets {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
 export function resolveMessageTextBounds(
   rowFrame: VerticalFrame,
   textFrame: VerticalFrame | undefined,
@@ -21,6 +32,26 @@ export function resolveMessageTextBounds(
   return valid
     ? { textTop: textFrame.y, textBottom: textFrame.y + textFrame.height }
     : { textTop: 0, textBottom: 0 };
+}
+
+function hasSafeAreaInset(insets: SafeAreaInsets): boolean {
+  return insets.top > 0 || insets.right > 0 || insets.bottom > 0 || insets.left > 0;
+}
+
+/**
+ * Detached list cells measure at `(0, 0)` with zero safe-area insets. Keep `y === 0` rows only
+ * when window position or safe-area insets positively prove window attachment.
+ */
+export function isRowAttachedToWindow(input: {
+  readonly screenX: number;
+  readonly rowFrame: WindowFrame;
+  readonly safeAreaInsets: SafeAreaInsets;
+}): boolean {
+  const { screenX, rowFrame, safeAreaInsets } = input;
+  if (rowFrame.height <= 0) return false;
+  if (rowFrame.y !== 0) return true;
+  if (screenX > 1) return rowFrame.x >= screenX - 1;
+  return Math.abs(rowFrame.x) > 1 || hasSafeAreaInset(safeAreaInsets);
 }
 
 interface MeasuredMessage {

@@ -9,7 +9,11 @@ import { useIsFocused } from "../../lib/screenState.ts";
 import { currentAppState } from "../../platform/deviceSignals.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { describeChatScreen, resolveMessageTextBounds } from "./chatScreen.logic.ts";
+import {
+  describeChatScreen,
+  isRowAttachedToWindow,
+  resolveMessageTextBounds,
+} from "./chatScreen.logic.ts";
 
 interface Chat {
   readonly ref: ScopedThreadRef;
@@ -65,15 +69,25 @@ export function registerChatComposer(threadKey: string, view: View): () => void 
   };
 }
 
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 } as const;
+
 function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
   const threadKey = scopedThreadKey(ref);
   const screen = root.view.getFrameInWindow();
+  const top = screen.y + root.view.safeAreaInsets.top;
   const composer = composers.get(threadKey)?.getFrameInWindow();
   const rows = [...messages].flatMap(([view, message]) => {
     if (message.threadKey !== threadKey) return [];
     const rowFrame = view.getFrameInWindow();
-    // A row that the list has taken off screen measures from its own corner.
-    if (rowFrame.y === 0) return [];
+    if (
+      !isRowAttachedToWindow({
+        screenX: screen.x,
+        rowFrame,
+        safeAreaInsets: rowFrame.y === 0 ? view.safeAreaInsets : ZERO_INSETS,
+      })
+    ) {
+      return [];
+    }
     const textFrame = textViews.get(messageTextKey(threadKey, message.key))?.getFrameInWindow();
     const { textTop, textBottom } = resolveMessageTextBounds(rowFrame, textFrame);
     return [
@@ -88,7 +102,7 @@ function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
   });
   return describeChatScreen({
     // The screen's top inset includes its navigation bar.
-    top: screen.y + root.view.safeAreaInsets.top,
+    top,
     bottom: composer?.y ?? screen.y + screen.height,
     lastKey: readLastMessageKey(),
     rows,

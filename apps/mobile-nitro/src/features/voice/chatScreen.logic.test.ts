@@ -1,6 +1,10 @@
 import { expect, it } from "vite-plus/test";
 
-import { describeChatScreen, resolveMessageTextBounds } from "./chatScreen.logic.ts";
+import {
+  describeChatScreen,
+  isRowAttachedToWindow,
+  resolveMessageTextBounds,
+} from "./chatScreen.logic.ts";
 
 const row = (key: string, top: number, bottom: number, text: string) => ({
   key,
@@ -105,5 +109,91 @@ it("keeps a message text view whose top lands at window coordinate zero", () => 
   expect(resolveMessageTextBounds(rowFrame, { y: 0, height: 0 })).toEqual({
     textTop: 0,
     textBottom: 0,
+  });
+});
+
+it("keeps proven-attached rows starting at window coordinate zero while discarding detached ones", () => {
+  const zeroInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  // Detached rows measure at (0, 0) with zero insets and must never leak even when taller than top.
+  expect(
+    isRowAttachedToWindow({
+      screenX: 0,
+      rowFrame: { x: 0, y: 0, height: 220 },
+      safeAreaInsets: zeroInsets,
+    }),
+  ).toBe(false);
+  expect(
+    isRowAttachedToWindow({
+      screenX: 320,
+      rowFrame: { x: 0, y: 0, height: 220 },
+      safeAreaInsets: zeroInsets,
+    }),
+  ).toBe(false);
+  expect(
+    isRowAttachedToWindow({
+      screenX: 0,
+      rowFrame: { x: 0, y: 40, height: 0 },
+      safeAreaInsets: zeroInsets,
+    }),
+  ).toBe(false);
+
+  // Non-zero y, split-view x, centered/inset column x, or safe-area overlap prove window attachment.
+  expect(
+    isRowAttachedToWindow({
+      screenX: 0,
+      rowFrame: { x: 0, y: -12, height: 200 },
+      safeAreaInsets: zeroInsets,
+    }),
+  ).toBe(true);
+  expect(
+    isRowAttachedToWindow({
+      screenX: 320,
+      rowFrame: { x: 320, y: 0, height: 200 },
+      safeAreaInsets: zeroInsets,
+    }),
+  ).toBe(true);
+  expect(
+    isRowAttachedToWindow({
+      screenX: 0,
+      rowFrame: { x: 40, y: 0, height: 200 },
+      safeAreaInsets: zeroInsets,
+    }),
+  ).toBe(true);
+  expect(
+    isRowAttachedToWindow({
+      screenX: 0,
+      rowFrame: { x: 0, y: 0, height: 200 },
+      safeAreaInsets: { top: 44, right: 0, bottom: 0, left: 0 },
+    }),
+  ).toBe(true);
+
+  const rowFrame = { x: 0, y: 0, height: 200 };
+  expect(
+    isRowAttachedToWindow({
+      screenX: 0,
+      rowFrame,
+      safeAreaInsets: { top: 44, right: 0, bottom: 0, left: 0 },
+    }),
+  ).toBe(true);
+  const bounds = resolveMessageTextBounds(rowFrame, { y: 0, height: 200 });
+  expect(
+    describeChatScreen({
+      top: 100,
+      bottom: 900,
+      lastKey: "sent-at-zero",
+      rows: [
+        {
+          key: "sent-at-zero",
+          top: rowFrame.y,
+          bottom: rowFrame.y + rowFrame.height,
+          ...bounds,
+          readMarkdown: () => "0123456789",
+        },
+      ],
+    }),
+  ).toEqual({
+    shows: "latest",
+    visibleText: "56789",
   });
 });
