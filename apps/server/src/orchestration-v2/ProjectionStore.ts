@@ -153,6 +153,7 @@ import {
 } from "../fork/backgroundJobs/BackgroundJobPendingWork.ts";
 import { spokenReply } from "../fork/sessionViews/spokenReply.ts";
 import * as SessionViewTimeline from "../fork/sessionViews/timelinePage.ts";
+import { spokenReplySearchDocWrite } from "../fork/spokenReplySearchIndex.ts";
 import { runtimeExcludePrunedBindingFragment } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
@@ -527,17 +528,21 @@ const HANDOFF_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
 const HANDOFF_TOOL_ITEMS_READ = 256;
 
 /** The tool rows of `rows` (oldest first) that are too old to fit in a handoff. */
-function toolRowsPastHandoff<Row extends { readonly type: string }>(
-  rows: ReadonlyArray<Row>,
-): ReadonlySet<Row> {
+function toolRowsPastHandoff<
+  Row extends { readonly type: string; readonly inline_work_output?: number },
+>(rows: ReadonlyArray<Row>): ReadonlySet<Row> {
   const past = new Set<Row>();
   const read = new Map<string, number>();
   for (let index = rows.length - 1; index >= 0; index--) {
     const row = rows[index]!;
     if (!HANDOFF_TOOL_ITEM_TYPES.has(row.type)) continue;
-    const count = read.get(row.type) ?? 0;
+    const bucket =
+      row.type === "dynamic_tool" && row.inline_work_output === 1
+        ? "dynamic_tool:inline"
+        : row.type;
+    const count = read.get(bucket) ?? 0;
     if (count >= HANDOFF_TOOL_ITEMS_READ) past.add(row);
-    else read.set(row.type, count + 1);
+    else read.set(bucket, count + 1);
   }
   return past;
 }
@@ -4818,6 +4823,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               } else {
                 writes.push(sql`${insert} VALUES (${row}) ${full}`);
               }
+              const spokenSearchWrite = spokenReplySearchDocWrite(sql, event.payload, updatedAt);
+              if (spokenSearchWrite !== undefined) writes.push(spokenSearchWrite);
               break;
             }
             case "checkpoint-scope.created": {
@@ -9563,9 +9570,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly run_id: string | null;
           readonly type: string;
           readonly ordinal: number;
+          readonly inline_work_output: number;
           readonly eligible: number;
         }>`
-          SELECT rowid, turn_item_id, run_id, type, ordinal,
+          SELECT rowid, turn_item_id, run_id, type, ordinal, inline_work_output,
             ${mode === "switch" ? eligible : sql`1`} AS eligible
           FROM orchestration_v2_projection_turn_items
             ${seeksRuns ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx`}

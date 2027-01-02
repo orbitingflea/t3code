@@ -293,76 +293,6 @@ it.effect("keeps private assistant output out of a long conversation's context",
   }),
 );
 
-it.effect("includes heard spoken replies in chat transcription context", () =>
-  Effect.gen(function* () {
-    const prompts: Array<string> = [];
-    const spokenItem = (
-      toolName: string,
-      output: unknown,
-      status: "completed" | "running" | "failed" = "completed",
-    ) =>
-      ({
-        type: "dynamic_tool",
-        toolName,
-        status,
-        input: { text: "Still speaking live." },
-        output,
-      }) as unknown as OrchestrationV2TurnItem;
-    yield* transcribeServerModelDictation({
-      payload: encodeServerModelDictationRequest(
-        { s16le: pcm16Samples },
-        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        { threadId },
-      ),
-      projections: makeProjections([
-        userItem("msg-1", "Check the deploy status."),
-        spokenItem("mcp__t3-code__voice_speak", {
-          spokenMessage: {
-            status: "completed",
-            text: "Canary rollout is healthy.",
-            heardCount: 1,
-            totalSentences: 1,
-            cutoffCharIndex: "Canary rollout is healthy.".length,
-          },
-        }),
-        spokenItem("t3-code.voice_release_draft", {
-          spokenMessage: {
-            status: "interrupted",
-            text: "First spoken sentence. Second unheard sentence.",
-            heardCount: 1,
-            totalSentences: 2,
-            cutoffCharIndex: "First spoken sentence.".length,
-            interruptReason: "barge_in",
-          },
-        }),
-        spokenItem("t3-code.voice_speak", {
-          spokenMessage: {
-            status: "interrupted",
-            text: "Unheard interrupted sentence.",
-            heardCount: 0,
-            totalSentences: 1,
-            cutoffCharIndex: 0,
-          },
-        }),
-        spokenItem("t3-code.voice_speak", null, "running"),
-        spokenItem("t3-code.voice_speak", { isError: true }, "failed"),
-      ]),
-      trees: { getTree: () => Effect.die("Tree Chat is not part of this dictation.") },
-      transcriber: {
-        transcribeAudio: (request) => {
-          prompts.push(request.prompt);
-          return Effect.succeed({ status: "completed", transcript: "done" });
-        },
-      },
-    });
-    assert.include(prompts[0], "Canary rollout is healthy.");
-    assert.include(prompts[0], "First spoken sentence.");
-    assert.notInclude(prompts[0], "Second unheard sentence");
-    assert.notInclude(prompts[0], "Unheard interrupted sentence");
-    assert.notInclude(prompts[0], "Still speaking live");
-  }),
-);
-
 it.effect("reads heard spoken replies through ProjectionStore session_messages", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -439,12 +369,8 @@ it.effect("reads heard spoken replies through ProjectionStore session_messages",
       completedAt: now,
       updatedAt: now,
     });
-    yield* store.apply({
-      id: EventId.make("ev:vc-user"),
-      type: "turn-item.updated",
-      threadId: realThreadId,
-      occurredAt: now,
-      payload: {
+    const events: ReadonlyArray<OrchestrationV2TurnItem> = [
+      {
         ...baseItem("item:vc-ask", 1),
         type: "user_message",
         messageId: MessageId.make("msg:vc-ask"),
@@ -454,16 +380,25 @@ it.effect("reads heard spoken replies through ProjectionStore session_messages",
         createdBy: "user",
         creationSource: "web",
       },
-    });
-    yield* store.apply({
-      id: EventId.make("ev:vc-spoken"),
-      type: "turn-item.updated",
-      threadId: realThreadId,
-      occurredAt: now,
-      payload: {
-        ...baseItem("item:vc-spoken", 2),
+      {
+        ...baseItem("item:vc-spoken-ok", 2),
         type: "dynamic_tool",
         toolName: "mcp__t3-code__voice_speak",
+        input: { text: "Canary rollout is healthy." },
+        output: {
+          spokenMessage: {
+            status: "completed",
+            text: "Canary rollout is healthy.",
+            heardCount: 1,
+            totalSentences: 1,
+            cutoffCharIndex: "Canary rollout is healthy.".length,
+          },
+        },
+      },
+      {
+        ...baseItem("item:vc-spoken-cut", 3),
+        type: "dynamic_tool",
+        toolName: "t3-code.voice_release_draft",
         input: { text: "Staging passed. Next step." },
         output: {
           spokenMessage: {
@@ -475,10 +410,52 @@ it.effect("reads heard spoken replies through ProjectionStore session_messages",
           },
         },
       },
-    });
+      {
+        ...baseItem("item:vc-spoken-unheard", 4),
+        type: "dynamic_tool",
+        toolName: "t3-code.voice_speak",
+        input: { text: "Unheard sentence." },
+        output: {
+          spokenMessage: {
+            status: "interrupted",
+            text: "Unheard sentence.",
+            heardCount: 0,
+            totalSentences: 1,
+            cutoffCharIndex: 0,
+          },
+        },
+      },
+      {
+        ...baseItem("item:vc-spoken-running", 5),
+        status: "running",
+        completedAt: null,
+        type: "dynamic_tool",
+        toolName: "t3-code.voice_speak",
+        input: { text: "Still speaking live." },
+        output: null,
+      },
+      {
+        ...baseItem("item:vc-spoken-failed", 6),
+        status: "failed",
+        type: "dynamic_tool",
+        toolName: "t3-code.voice_speak",
+        input: { text: "Blocked speech." },
+        output: { isError: true },
+      },
+    ];
+    for (const [index, payload] of events.entries()) {
+      yield* store.apply({
+        id: EventId.make(`ev:vc-item:${index}`),
+        type: "turn-item.updated",
+        threadId: realThreadId,
+        occurredAt: now,
+        payload,
+      });
+    }
     const turns = yield* readChatVoiceContext({ projections: store }, { id: realThreadId });
     assert.deepStrictEqual(turns, [
       { role: "user", text: "Is staging green?" },
+      { role: "assistant", text: "Canary rollout is healthy." },
       { role: "assistant", text: "Staging passed." },
     ]);
   }).pipe(

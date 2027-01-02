@@ -502,7 +502,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           voiceThread,
           "spoken-voice-ok",
           "mcp__t3-code__voice_speak",
-          "Deploy zephyr service now.",
+          "Deploy zephyr foo\\_bar service now.",
           { minute: 4 },
         ),
         spokenItem(
@@ -540,9 +540,47 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           },
         ),
         thread(executeThread, otherProject),
-        spokenItem(executeThread, "spoken-exec-ok", "execute", "Nested zephyr reply.", {
-          minute: 2,
-        }),
+        {
+          id: EventId.make(`item:${executeThread}:spoken-exec-ok`),
+          type: "turn-item.updated",
+          threadId: executeThread,
+          occurredAt: at(2),
+          payload: {
+            id: TurnItemId.make("spoken-exec-ok"),
+            threadId: executeThread,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: at(2),
+            completedAt: at(2),
+            updatedAt: at(2),
+            type: "dynamic_tool",
+            toolName: "execute",
+            input: { code: "await voice_speak()" },
+            output: {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    spokenMessage: {
+                      status: "completed",
+                      text: "Nested zephyr reply.",
+                      heardCount: 1,
+                      totalSentences: 1,
+                      cutoffCharIndex: "Nested zephyr reply.".length,
+                    },
+                  }),
+                },
+              ],
+            },
+          },
+        },
         {
           ...captainSpokenCreated,
           payload: {
@@ -607,45 +645,38 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           UNION ALL
           SELECT n + 1 FROM filler WHERE n < 1005
         )
-        INSERT INTO orchestration_v2_projection_turn_items (
-          turn_item_id, thread_id, run_id, ordinal, type, status, inline_work_output, updated_at, payload_json
+        INSERT INTO fork_spoken_reply_search_docs (
+          turn_item_id, thread_id, run_id, started_at, updated_at, search_text, cjk_bigrams
         )
         SELECT
           'spoken-filler:' || n,
           ${voiceThread},
           NULL,
-          100 + n,
-          'dynamic_tool',
-          'completed',
-          1,
           '2027-01-01T00:' || printf('%02d:%02d.000Z', (n / 60) % 60, n % 60),
-          json_object(
-            'toolName', 'mcp__t3-code__voice_speak',
-            'status', 'completed',
-            'output', json_object(
-              'spokenMessage', json_object(
-                'status', 'completed',
-                'text', 'Unrelated spoken filler ' || n,
-                'heardCount', 1,
-                'totalSentences', 1,
-                'cutoffCharIndex', 25
-              )
-            )
-          )
+          '2027-01-01T00:' || printf('%02d:%02d.000Z', (n / 60) % 60, n % 60),
+          'Unrelated spoken filler ' || n,
+          NULL
         FROM filler
       `;
 
       const plan = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN ${ThreadSearch.spokenMessagesQuery(sql, {
-          projectIds: null,
-          excludedThreadIds: "[]",
+          match: '"zephyr"',
+          cjkMatch: null,
           substrings: "[]",
           shortSpellings: "[]",
+          hitLimit: 2000,
+          projectIds: null,
+          excludedThreadIds: "[]",
         })}
       `;
       assert.isTrue(
-        plan.some((row) => row.detail.includes("fork_projection_turn_items_spoken_reply_idx")),
-        `Expected spokenMessagesQuery to use fork_projection_turn_items_spoken_reply_idx, got: ${plan.map((r) => r.detail).join(" | ")}`,
+        plan.some((row) => row.detail.includes("fork_spoken_reply_search")),
+        `Expected spokenMessagesQuery to use fork_spoken_reply_search FTS5 index, got: ${plan.map((r) => r.detail).join(" | ")}`,
+      );
+      assert.isFalse(
+        plan.some((row) => row.detail.includes("SCAN docs")),
+        `Expected spokenMessagesQuery not to scan docs on indexed queries, got: ${plan.map((r) => r.detail).join(" | ")}`,
       );
 
       const all = yield* search.search({ query: "zephyr", limit: 20 });
@@ -659,6 +690,15 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           [voiceThread, "assistant", MessageId.make("spoken-voice-ok")],
         ],
       );
+      // Markdown escapes in spoken text are decoded before indexing, and tool metadata is excluded.
+      assert.deepEqual(
+        (yield* search.search({ query: "foo_bar", limit: 20 })).matches.map((m) => [
+          m.threadId,
+          m.messageId,
+        ]),
+        [[voiceThread, MessageId.make("spoken-voice-ok")]],
+      );
+      assert.deepEqual((yield* search.search({ query: "completed", limit: 20 })).matches, []);
       assert.deepEqual(
         (yield* search.search({ query: "obsidian", limit: 20 })).matches.map((m) => [
           m.threadId,
@@ -667,6 +707,10 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         [[captainSpokenThread, MessageId.make("spoken-captain-before")]],
       );
       assert.deepEqual((yield* search.search({ query: "Hidden captain zephyr" })).matches, []);
+
+      // Rebuilding search indexes restores spoken FTS5 entries after rowid changes / VACUUM.
+      yield* rebuildMessageSearch(sql);
+      assert.lengthOf((yield* search.search({ query: "zephyr", limit: 20 })).matches, 3);
       const scoped = yield* search.searchThreads({ query: "zephyr", projectId: project });
       assert.deepEqual(
         scoped.matches

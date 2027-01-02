@@ -9,6 +9,7 @@ import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { rebuildSpokenReplySearch } from "../fork/spokenReplySearchIndex.ts";
 import { completedVoiceTranscriptConditionSql } from "../fork/sqliteStartupVoiceSearch.ts";
 import { silentTriggerIndexedMessageGuardSql } from "../fork/threadSend/silentGuestShare.ts";
 
@@ -633,6 +634,7 @@ export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(func
             AND ${indexedMessageCondition(sql)}
         `;
       }
+      yield* rebuildSpokenReplySearch(sql);
     }),
   );
 });

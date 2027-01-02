@@ -45,7 +45,6 @@ import {
   MESSAGE_USER_TOOL_NAME,
   SEND_TO_USER_TOOL_NAME,
   sentMessageFromToolItem,
-  spokenMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
@@ -136,26 +135,11 @@ const CaptainMessagesRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   excludedThreadIds: TokenList,
 });
-const SpokenMessagesRequest = Schema.Struct({
-  projectIds: Schema.NullOr(TokenList),
-  excludedThreadIds: TokenList,
-  substrings: SubstringFilters,
-  shortSpellings: ShortSpellingFilters,
-});
 const CaptainMessageRow = Schema.Struct({
   itemId: Schema.String,
   threadId: ThreadId,
   projectId: ProjectId,
   call: Schema.fromJsonString(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown])),
-  sentAt: IsoDateTime,
-});
-const SpokenMessageRow = Schema.Struct({
-  itemId: Schema.String,
-  threadId: ThreadId,
-  projectId: ProjectId,
-  call: Schema.fromJsonString(
-    Schema.Tuple([Schema.NullOr(Schema.String), Schema.NullOr(Schema.String), Schema.Unknown]),
-  ),
   sentAt: IsoDateTime,
 });
 
@@ -773,63 +757,88 @@ const captainMessagesQuery = (
   LIMIT ${CAPTAIN_MESSAGE_LIMIT}
 `;
 
-// How many of the newest matching spoken replies a search reads. They sit in inline tool items,
-// outside the message indexes, served by the partial spoken-reply index.
-const SPOKEN_MESSAGE_LIMIT = 1000;
-
-const SPOKEN_REPLY_TEXT_SQL = `COALESCE(
-  json_extract(item.payload_json, '$.output.spokenMessage.text'),
-  CASE
-    WHEN json_valid(json_extract(item.payload_json, '$.output'))
-    THEN json_extract(json_extract(item.payload_json, '$.output'), '$.spokenMessage.text')
-  END,
-  json_quote(json_extract(item.payload_json, '$.output'))
-)`;
-
-/** Spoken replies across searchable threads. Matches the partial spoken-reply index predicate. */
+/** Spoken replies across searchable threads, served by the fork FTS5 indexes with bounded fallback. */
 export const spokenMessagesQuery = (
   sql: SqlClient.SqlClient,
   {
-    projectIds,
-    excludedThreadIds,
+    match,
+    cjkMatch,
     substrings,
     shortSpellings,
-  }: typeof SpokenMessagesRequest.Encoded,
-) => sql`
-  SELECT
-    item.turn_item_id AS "itemId",
-    item.thread_id AS "threadId",
-    threads.project_id AS "projectId",
-    json_extract(item.payload_json, '$.toolName', '$.status', '$.output') AS call,
-    item.updated_at AS "sentAt"
-  FROM orchestration_v2_projection_turn_items AS item
-  INNER JOIN orchestration_v2_projection_threads AS threads
-    ON threads.thread_id = item.thread_id
-  INNER JOIN projection_projects AS projects
-    ON projects.project_id = threads.project_id
-  LEFT JOIN orchestration_v2_projection_runs AS runs
-    ON runs.run_id = item.run_id
-  WHERE item.type = 'dynamic_tool'
-    AND item.inline_work_output = 1
-    AND item.status NOT IN ('running', 'failed')
-    AND json_valid(item.payload_json)
-    AND instr(json_quote(json_extract(item.payload_json, '$.output')), 'spokenMessage') > 0
-    AND ${searchableThreadCondition(sql, "threads")}
-    AND projects.deleted_at IS NULL
-    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
-    AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-    AND runs.status IS NOT 'rolled_back'
-    AND NOT (
-      json_type(threads.payload_json, '$.captain.promotedAt') IS 'text'
-      AND COALESCE(
-        json_extract(item.payload_json, '$.startedAt'),
-        item.updated_at
-      ) >= json_extract(threads.payload_json, '$.captain.promotedAt')
-    )
-    ${tokenFilterSql(sql, unaccentedSearchText(sql, SPOKEN_REPLY_TEXT_SQL), substrings, shortSpellings)}
-  ORDER BY item.updated_at DESC
-  LIMIT ${SPOKEN_MESSAGE_LIMIT}
-`;
+    hitLimit,
+    projectIds,
+    excludedThreadIds,
+  }: typeof SearchRequest.Encoded,
+) => {
+  const index = sql.literal(
+    cjkMatch === null ? "fork_spoken_reply_search" : "fork_spoken_reply_cjk_search",
+  );
+  const indexMatch = cjkMatch ?? match;
+  return sql`
+    ${
+      indexMatch === null
+        ? sql`
+          SELECT
+            docs.turn_item_id AS "messageId",
+            docs.thread_id AS "threadId",
+            threads.project_id AS "projectId",
+            'assistant' AS source,
+            docs.search_text AS text,
+            1 AS "hasSearchText",
+            docs.updated_at AS "messageCreatedAt"
+          FROM fork_spoken_reply_search_docs AS docs
+          INNER JOIN orchestration_v2_projection_threads AS threads
+            ON threads.thread_id = docs.thread_id
+          INNER JOIN projection_projects AS projects
+            ON projects.project_id = threads.project_id
+          LEFT JOIN orchestration_v2_projection_runs AS runs
+            ON runs.run_id = docs.run_id
+          WHERE docs.rowid > (
+              SELECT coalesce(max(rowid), 0) FROM fork_spoken_reply_search_docs
+            ) - ${MESSAGE_SCAN_LIMIT}
+        `
+        : sql`
+          WITH fts_hits AS (
+            SELECT ${index}.rowid AS rowid
+            FROM ${index}
+            WHERE ${index} MATCH ${indexMatch}
+            ORDER BY ${index}.rowid DESC
+            ${cjkMatch === null ? sql`LIMIT ${MESSAGE_CANDIDATE_LIMIT}` : sql``}
+          )
+          SELECT
+            docs.turn_item_id AS "messageId",
+            docs.thread_id AS "threadId",
+            threads.project_id AS "projectId",
+            'assistant' AS source,
+            docs.search_text AS text,
+            1 AS "hasSearchText",
+            docs.updated_at AS "messageCreatedAt"
+          FROM fts_hits
+          CROSS JOIN fork_spoken_reply_search_docs AS docs
+            ON docs.rowid = fts_hits.rowid
+          INNER JOIN orchestration_v2_projection_threads AS threads
+            ON threads.thread_id = docs.thread_id
+          INNER JOIN projection_projects AS projects
+            ON projects.project_id = threads.project_id
+          LEFT JOIN orchestration_v2_projection_runs AS runs
+            ON runs.run_id = docs.run_id
+          WHERE 1 = 1
+        `
+    }
+      AND ${searchableThreadCondition(sql, "threads")}
+      AND projects.deleted_at IS NULL
+      ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+      AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+      AND runs.status IS NOT 'rolled_back'
+      AND NOT (
+        json_type(threads.payload_json, '$.captain.promotedAt') IS 'text'
+        AND docs.started_at >= json_extract(threads.payload_json, '$.captain.promotedAt')
+      )
+      ${tokenFilterSql(sql, unaccentedSearchText(sql, "docs.search_text"), substrings, shortSpellings)}
+    ORDER BY ${indexMatch === null ? sql`docs.rowid` : sql`fts_hits.rowid`} DESC
+    LIMIT ${hitLimit}
+  `;
+};
 
 const LatestUserMessageRow = Schema.Struct({
   threadId: ThreadId,
@@ -1049,8 +1058,8 @@ export const make = Effect.gen(function* () {
   });
 
   const spokenMessages = SqlSchema.findAll({
-    Request: SpokenMessagesRequest,
-    Result: SpokenMessageRow,
+    Request: SearchRequest,
+    Result: SearchRow,
     execute: (request) => spokenMessagesQuery(sql, request),
   });
 
@@ -1175,7 +1184,13 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const indexes = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
-          WHERE name IN ('orchestration_v2_message_search', 'orchestration_v2_message_cjk_search')
+          WHERE name IN (
+            'orchestration_v2_message_search',
+            'orchestration_v2_message_cjk_search',
+            'fork_spoken_reply_search_docs',
+            'fork_spoken_reply_search',
+            'fork_spoken_reply_cjk_search'
+          )
         `;
         const has = (name: string) => indexes.some((index) => index.name === name);
         const messageSearch = buildMessageSearch(
@@ -1188,18 +1203,19 @@ export const make = Effect.gen(function* () {
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
         };
-        const spokenFilter =
-          messageSearch.match === null && messageSearch.cjkMatch === null
-            ? messageSearch
-            : buildMessageSearch(input.query, false, false)!;
+        const spokenSearch = has("fork_spoken_reply_search_docs")
+          ? buildMessageSearch(
+              input.query,
+              has("fork_spoken_reply_search"),
+              has("fork_spoken_reply_cjk_search"),
+            )
+          : null;
         const sent = yield* captainMessages(scope);
-        const spoken = yield* spokenMessages({
-          ...scope,
-          substrings: spokenFilter.substrings,
-          shortSpellings: spokenFilter.shortSpellings,
-        });
+        const spoken =
+          spokenSearch === null ? [] : yield* spokenMessages({ ...spokenSearch, ...scope });
         return [
           ...(yield* searchRows({ ...messageSearch, ...scope })),
+          ...spoken,
           ...sent.flatMap((row): ReadonlyArray<typeof SearchRow.Type> => {
             const [toolName, output] = row.call;
             const text = sentMessageFromToolItem({ toolName, output });
@@ -1216,26 +1232,6 @@ export const make = Effect.gen(function* () {
                     messageCreatedAt: row.sentAt,
                   },
                 ];
-          }),
-          ...spoken.flatMap((row): ReadonlyArray<typeof SearchRow.Type> => {
-            const [toolName, status, output] = row.call;
-            const spokenResult = spokenMessageFromToolItem({
-              toolName,
-              status: status ?? undefined,
-              output,
-            });
-            if (spokenResult === undefined || spokenResult.status === "speaking") return [];
-            return [
-              {
-                messageId: MessageId.make(row.itemId),
-                threadId: row.threadId,
-                projectId: row.projectId,
-                source: "assistant",
-                text: spokenResult.text,
-                hasSearchText: 0,
-                messageCreatedAt: row.sentAt,
-              },
-            ];
           }),
         ];
       }),
