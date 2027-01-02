@@ -1194,6 +1194,69 @@ describe("quotaForecastQueries", () => {
         } finally {
           registry.dispose();
         }
+
+        const staleOverrideRecords = new Map<string, string>();
+        let responseNow = NOW_SECONDS + 300;
+        let responsePoints = 2;
+        const monotonicHarness = yield* makeHarness(
+          () =>
+            Effect.sync(() => ({
+              now: responseNow,
+              sources: [
+                {
+                  sourceId: UsageLimitSourceId.make("pool-separate"),
+                  label: "Separate Pool",
+                  truncated: false,
+                  points: Array.from({ length: responsePoints }, (_, index) => ({
+                    ts: responseNow - (index + 1) * 60,
+                    accounts: [],
+                  })),
+                },
+              ],
+            })),
+          staleOverrideRecords,
+          "connected",
+        );
+        const monotonicRegistry = AtomRegistry.make();
+        try {
+          yield* TestClock.setTime((NOW_SECONDS + 300) * 1000);
+          const newerAtom = monotonicHarness.queries.historyAtom(
+            coveredPresentations,
+            mixedEnv,
+            QUERY_INPUT,
+          );
+          yield* awaitAtomResult(monotonicRegistry, newerAtom);
+          yield* Queue.take(monotonicHarness.saved);
+
+          responseNow = NOW_SECONDS + 100;
+          responsePoints = 1;
+          const olderAtom = monotonicHarness.queries.historyAtom(
+            uncoveredPresentations,
+            mixedEnv,
+            QUERY_INPUT,
+          );
+          yield* awaitAtomResult(monotonicRegistry, olderAtom);
+          yield* Effect.yieldNow;
+        } finally {
+          monotonicRegistry.dispose();
+        }
+
+        const offlineMonotonic = yield* makeHarness(
+          () => Effect.die("unexpected RPC"),
+          staleOverrideRecords,
+          "offline",
+        );
+        const offlineMonotonicRegistry = AtomRegistry.make();
+        try {
+          const restored = yield* awaitAtomResult(
+            offlineMonotonicRegistry,
+            offlineMonotonic.queries.historyAtom(uncoveredPresentations, mixedEnv, QUERY_INPUT),
+          );
+          expect(restored.now).toBe(NOW_SECONDS + 300);
+          expect(restored.sources[0]?.points).toHaveLength(2);
+        } finally {
+          offlineMonotonicRegistry.dispose();
+        }
       }),
   );
 });

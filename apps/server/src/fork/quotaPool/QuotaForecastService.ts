@@ -81,6 +81,7 @@ const BACKGROUND_WARM_INTERVAL_MS = 2 * 60_000;
 interface RollingHistoryWindow {
   readonly spanSeconds: number;
   readonly durationSeconds: number;
+  readonly staleMaxAgeMs: number;
   readonly untilOffsetSeconds: number;
 }
 
@@ -137,12 +138,13 @@ function rollingHistoryWindow(
   const until = input.until ?? nowSeconds;
   const untilOffset = until - nowSeconds;
   if (Math.abs(untilOffset) > ROLLING_WINDOW_TOLERANCE_SECONDS) return null;
-  const durationSeconds = Math.round(until - input.since);
-  const spanSeconds = Math.round(durationSeconds / 60) * 60;
+  const rawDuration = until - input.since;
+  const spanSeconds = Math.round(rawDuration / 60) * 60;
   if (spanSeconds < MIN_ROLLING_SPAN_SECONDS) return null;
   return {
     spanSeconds,
-    durationSeconds,
+    durationSeconds: Math.round(rawDuration),
+    staleMaxAgeMs: Math.min(HISTORY_STALE_MAX_AGE_MS, Math.floor((rawDuration * 1000) / 2)),
     untilOffsetSeconds: Math.max(
       -ROLLING_WINDOW_TOLERANCE_SECONDS,
       Math.min(ROLLING_WINDOW_TOLERANCE_SECONDS, Math.round(untilOffset)),
@@ -283,13 +285,9 @@ const makeInternal = Effect.gen(function* () {
 
     const cacheKey = rollingHistoryCacheKey(poolSources, window, input);
     recordRollingQuery(cacheKey, window, input, nowMs);
-    const staleMaxAgeMs = Math.min(
-      HISTORY_STALE_MAX_AGE_MS,
-      Math.floor((window.durationSeconds * 1000) / 2),
-    );
     return yield* historyCache.get(cacheKey, fetchSources(poolSources, input), {
       force: input.force,
-      staleMaxAgeMs,
+      staleMaxAgeMs: window.staleMaxAgeMs,
     });
   });
 
