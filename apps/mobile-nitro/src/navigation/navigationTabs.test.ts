@@ -77,6 +77,16 @@ describe("navigationTabs", () => {
       shouldShowComposeFab({ activeTab: "Chats", activeRouteName: "Home", tabBarHidden: false }),
     ).toBe(true);
     expect(
+      shouldShowComposeFab({ activeTab: "Chats", activeRouteName: "Wrapped", tabBarHidden: false }),
+    ).toBe(true);
+    expect(
+      shouldShowComposeFab({
+        activeTab: "UsageTab",
+        activeRouteName: "Wrapped",
+        tabBarHidden: false,
+      }),
+    ).toBe(false);
+    expect(
       shouldShowComposeFab({ activeTab: "Chats", activeRouteName: "Thread", tabBarHidden: true }),
     ).toBe(false);
   });

@@ -295,7 +295,7 @@ export function shouldAutoRevealInspector(input: {
   return input.revealedByRoute.get(input.routeKey) !== input.revealKey;
 }
 
-const COMPOSE_FAB_HIDDEN_ROUTES = new Set(["Usage", "OverflowUsage", "UsageAccount", "Wrapped"]);
+const COMPOSE_FAB_HIDDEN_ROUTES = new Set(["Usage", "OverflowUsage", "UsageAccount"]);
 
 /**
  * Whether Android's floating compose button should show above the docked tab bar.
