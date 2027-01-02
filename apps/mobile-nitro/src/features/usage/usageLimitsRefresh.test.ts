@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { refreshUsageLimits, usageLimitsEmptyState } from "@t3tools/client-runtime/state/usage";
 import type { LimitSourcePresentations } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -148,4 +148,46 @@ it("retries immediately when pool coverage is lost after a failed full refresh",
   await refreshEnvironmentLimits(registry, covered, a, { automatic: true });
   await refreshEnvironmentLimits(registry, alone, a, { automatic: true });
   expect(failures([a])).toEqual([]);
+});
+
+it("classifies empty usage limits by selected environment connection phase", () => {
+  const a = EnvironmentId.make("env-a");
+  const b = EnvironmentId.make("env-b");
+  const env = (
+    label: string,
+    phase: "connected" | "reconnecting" | "offline" | "available",
+    enabled = true,
+  ) => ({
+    entry: { enabled, target: { label } },
+    connection: { phase },
+  });
+  expect(usageLimitsEmptyState(new Map())).toEqual({ kind: "no-selection" });
+  expect(usageLimitsEmptyState(new Map([[a, env("Laptop", "available", false)]]))).toEqual({
+    kind: "no-selection",
+  });
+  expect(usageLimitsEmptyState(new Map([[a, env("Laptop", "connected")]]))).toEqual({
+    kind: "no-limits",
+  });
+  expect(usageLimitsEmptyState(new Map([[a, env("Laptop", "reconnecting")]]))).toEqual({
+    kind: "reconnecting",
+    environmentIds: [a],
+    labels: ["Laptop"],
+  });
+  expect(usageLimitsEmptyState(new Map([[a, env("Laptop", "offline")]]))).toEqual({
+    kind: "disconnected",
+    environmentIds: [a],
+    labels: ["Laptop"],
+  });
+  expect(
+    usageLimitsEmptyState(
+      new Map([
+        [a, env("Laptop", "offline")],
+        [b, env("Desktop", "reconnecting")],
+      ]),
+    ),
+  ).toEqual({
+    kind: "disconnected",
+    environmentIds: [a, b],
+    labels: ["Laptop", "Desktop"],
+  });
 });

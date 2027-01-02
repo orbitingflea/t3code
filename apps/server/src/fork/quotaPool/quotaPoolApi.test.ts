@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -1428,5 +1429,46 @@ describe("quotaPoolApi", () => {
         expect(expiredTenMin.sources[0]?.retentionDays).toBe(5);
         expect(calls).toBe(5);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("maps ECONNREFUSED cleanly while preserving TLS expiry error codes", () =>
+    Effect.gen(function* () {
+      const readWithError = (code: string, message: string) =>
+        makeQuotaPoolApi.pipe(
+          Effect.flatMap((api) =>
+            api
+              .readAccounts({ url: "http://127.0.0.1:8731", bearerKey: "pool-key" })
+              .pipe(Effect.result),
+          ),
+          Effect.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.fail(
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({
+                      request,
+                      cause: Object.assign(new Error(message), { code }),
+                    }),
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+
+      const refused = yield* readWithError("ECONNREFUSED", "connect ECONNREFUSED 127.0.0.1:8731");
+      expect(Result.isFailure(refused)).toBe(true);
+      if (Result.isFailure(refused)) {
+        expect(refused.failure.detail).toBe("Could not reach the quota pool.");
+        expect(refused.failure.detail).not.toContain("ECONNREFUSED");
+      }
+
+      const expired = yield* readWithError("CERT_HAS_EXPIRED", "certificate has expired");
+      expect(Result.isFailure(expired)).toBe(true);
+      if (Result.isFailure(expired)) {
+        expect(expired.failure.detail).toBe("The quota pool request failed (CERT_HAS_EXPIRED).");
+      }
+    }),
   );
 });

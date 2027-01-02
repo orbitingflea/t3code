@@ -82,6 +82,54 @@ export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): stri
   return sorted.length === 0 ? "" : JSON.stringify(sorted);
 }
 
+export type UsageLimitsEmptyState =
+  | { readonly kind: "no-selection" }
+  | { readonly kind: "no-limits" }
+  | {
+      readonly kind: "reconnecting" | "disconnected";
+      readonly environmentIds: ReadonlyArray<EnvironmentId>;
+      readonly labels: ReadonlyArray<string>;
+    };
+
+/** Classifies why a Limits view has no limit cards so unreachable hosts show status and retry. */
+export function usageLimitsEmptyState(
+  presentations: ReadonlyMap<
+    EnvironmentId,
+    {
+      readonly connection: { readonly phase: EnvironmentPresentation["connection"]["phase"] };
+      readonly entry: {
+        readonly enabled?: boolean;
+        readonly target: { readonly label: string };
+      };
+    }
+  >,
+): UsageLimitsEmptyState {
+  const active = [...presentations].filter(
+    ([, presentation]) => presentation.entry.enabled !== false,
+  );
+  if (active.length === 0) return { kind: "no-selection" };
+  const unreachable: Array<{
+    readonly id: EnvironmentId;
+    readonly label: string;
+    readonly reconnecting: boolean;
+  }> = [];
+  for (const [id, presentation] of active) {
+    const phase = presentation.connection.phase;
+    if (phase === "connected") continue;
+    unreachable.push({
+      id,
+      label: presentation.entry.target.label,
+      reconnecting: phase === "connecting" || phase === "reconnecting",
+    });
+  }
+  if (unreachable.length === 0) return { kind: "no-limits" };
+  return {
+    kind: unreachable.every((entry) => entry.reconnecting) ? "reconnecting" : "disconnected",
+    environmentIds: unreachable.map((entry) => entry.id),
+    labels: unreachable.map((entry) => entry.label),
+  };
+}
+
 /** Refreshes one shown environment's limits, without the sources another shown one answers for. */
 export function limitsRefreshInput(
   presentations: LimitSourcePresentations,

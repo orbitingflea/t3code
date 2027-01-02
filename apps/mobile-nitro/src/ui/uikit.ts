@@ -319,12 +319,12 @@ export function setFocusedTextSelection(start: number, end: number = start): voi
 
 /**
  * See T3UIKit.setComposeTabHidden and setComposeFabShown: hides the tab bar while a tab has a
- * screen pushed, and shows Android's compose FAB on every tab, like apps/mobile and iOS.
+ * screen pushed, and toggles Android's floating compose FAB per screen.
  */
-export function setComposeTabHidden(hidden: boolean): void {
+export function setComposeTabHidden(hidden: boolean, showComposeFab = !hidden): void {
   native ??= new T3UIKit();
   native.setComposeTabHidden(hidden);
-  native.setComposeFabShown(true);
+  native.setComposeFabShown(showComposeFab);
 }
 
 /** See T3UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */

@@ -150,7 +150,7 @@ export function QuotaForecastChart(props: {
         : `<path d="M${plotLeft},${toY(reserve.value)} L${right},${toY(reserve.value)}" stroke="${warning}" stroke-width="1.5" fill="none"/>`,
       resetRule === ""
         ? ""
-        : `<path d="${resetRule}" stroke="${globalResetColor}" stroke-opacity="0.5" stroke-width="1.2" fill="none"/>`,
+        : `<path d="${resetRule}" stroke="${globalResetColor}" stroke-width="1.2" fill="none"/>`,
       `<path d="${chart.historyLine}" stroke="${color}" stroke-width="2" stroke-linejoin="round" fill="none"/>`,
       `<path d="${dashes}" stroke="${color}" stroke-width="2" fill="none"/>`,
       resetDashes === ""

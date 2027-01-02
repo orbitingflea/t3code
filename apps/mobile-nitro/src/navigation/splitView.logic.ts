@@ -295,6 +295,23 @@ export function shouldAutoRevealInspector(input: {
   return input.revealedByRoute.get(input.routeKey) !== input.revealKey;
 }
 
+const COMPOSE_FAB_HIDDEN_ROUTES = new Set(["Usage", "OverflowUsage", "UsageAccount", "Wrapped"]);
+
+/**
+ * Whether Android's floating compose button should show above the docked tab bar.
+ * Hidden on Usage screens so it never obscures right-aligned limit values and countdowns.
+ */
+export function shouldShowComposeFab(input: {
+  readonly activeTab?: string | undefined;
+  readonly activeRouteName?: string | null | undefined;
+  readonly tabBarHidden: boolean;
+}): boolean {
+  if (input.tabBarHidden) return false;
+  if (input.activeTab === "UsageTab") return false;
+  if (input.activeRouteName && COMPOSE_FAB_HIDDEN_ROUTES.has(input.activeRouteName)) return false;
+  return true;
+}
+
 /**
  * Computes whether the floating/bottom tab bar should be hidden for the active tab.
  * Compact stacks hide it whenever a non-sheet screen is pushed; expanded split views keep it

@@ -96,6 +96,16 @@ function mergeHistoryPayloads(responses: ReadonlyArray<HistoryPayload>): History
   };
 }
 
+const UNREACHABLE_TRANSPORT_CODES = new Set([
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+]);
+const RESET_TRANSPORT_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+const TIMEOUT_TRANSPORT_CODES = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT"]);
+
 function describeFailure(error: unknown, timeout: string): string {
   if (Cause.isTimeoutError(error)) return `The quota pool did not answer within ${timeout}.`;
   if (HttpClientError.isHttpClientError(error)) {
@@ -105,6 +115,18 @@ function describeFailure(error: unknown, timeout: string): string {
     const code = transportErrorCode(error);
     if (code !== undefined && UNTRUSTED_CERTIFICATE_CODES.has(code)) {
       return `The quota pool TLS certificate is not trusted (${code}). Add its CA to NODE_EXTRA_CA_CERTS.`;
+    }
+    if (code !== undefined && TIMEOUT_TRANSPORT_CODES.has(code)) {
+      return `The quota pool did not answer within ${timeout}.`;
+    }
+    if (code !== undefined && RESET_TRANSPORT_CODES.has(code)) {
+      return "The connection to the quota pool closed unexpectedly.";
+    }
+    if (
+      (code !== undefined && UNREACHABLE_TRANSPORT_CODES.has(code)) ||
+      (code === undefined && error.reason._tag === "TransportError")
+    ) {
+      return "Could not reach the quota pool.";
     }
     if (code !== undefined) return `The quota pool request failed (${code}).`;
   }

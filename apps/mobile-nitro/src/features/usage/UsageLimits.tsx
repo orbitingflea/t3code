@@ -3,6 +3,7 @@ import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { usageLimitBarColors } from "@t3tools/shared/mobileTheme";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -33,11 +34,13 @@ import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { reconnectEnvironment } from "../settings/environmentActions.ts";
 import { EllipsisMenu } from "../settings/EllipsisMenu.tsx";
 import {
   accountHue,
@@ -46,7 +49,11 @@ import {
   refillLabel,
   resetLabels,
 } from "./limitLabels.ts";
-import { limitsRefreshKey, limitsRefreshKeyIds } from "@t3tools/client-runtime/state/usage";
+import {
+  limitsRefreshKey,
+  limitsRefreshKeyIds,
+  usageLimitsEmptyState,
+} from "@t3tools/client-runtime/state/usage";
 import { useProviderColors } from "./usageColors.ts";
 import { usageProviderKind } from "./usageProviders.ts";
 import {
@@ -113,18 +120,29 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
+  const retryableIds = selected
+    .filter(([, presentation]) => presentation.entry.enabled !== false)
+    .map(([environmentId]) => environmentId);
   const refresh = async () => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
-    await Promise.all(
-      connectedIds.map((environmentId) =>
-        refreshEnvironmentLimits(appAtomRegistry, new Map(selected), environmentId),
-      ),
-    ).finally(() => {
+    try {
+      if (connectedIds.length === 0) {
+        for (const environmentId of retryableIds) {
+          reconnectEnvironment(environmentId);
+        }
+        return;
+      }
+      await Promise.all(
+        connectedIds.map((environmentId) =>
+          refreshEnvironmentLimits(appAtomRegistry, new Map(selected), environmentId),
+        ),
+      );
+    } finally {
       refreshingRef.current = false;
       setRefreshing(false);
-    });
+    }
   };
   return { now, refreshing, failedLabels, refresh };
 }
@@ -264,6 +282,11 @@ export function PoolWindowRow(props: {
           const remaining = remainingPercent(window);
           const displayed = usageLimitDisplayPercent(remaining, showUsed);
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
+          const bar = usageLimitBarColors({
+            card: theme.groupedCard,
+            subtle: theme.subtle,
+            accent: color,
+          });
           const refillPercent = window.resetsAt
             ? Math.min(100 - remaining, member.refillPercent)
             : 0;
@@ -272,10 +295,7 @@ export function PoolWindowRow(props: {
             <>
               {displayed > 0 ? (
                 <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
-                  <View
-                    layout={{ flex: displayed }}
-                    style={{ background: color, opacity: single ? 0.85 : 0.35 }}
-                  />
+                  <View layout={{ flex: displayed }} style={{ background: bar.fill }} />
                   {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
                 </View>
               ) : null}
@@ -288,17 +308,14 @@ export function PoolWindowRow(props: {
                       ) : null}
                       <View
                         layout={{ flex: refillPercent }}
-                        style={{ background: color, opacity: 0.12 }}
+                        style={{ background: bar.usedRefill }}
                       />
                       {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
                     </>
                   ) : (
                     <>
                       {refillPercent < 100 ? <View layout={{ flex: 100 - refillPercent }} /> : null}
-                      <View
-                        layout={{ flex: refillPercent }}
-                        style={{ background: color, opacity: 0.12 }}
-                      />
+                      <View layout={{ flex: refillPercent }} style={{ background: bar.refill }} />
                     </>
                   )}
                 </View>
@@ -314,7 +331,7 @@ export function PoolWindowRow(props: {
               <View
                 key={account.key}
                 layout={{ flex: 1, height: 8, overflow: "hidden" }}
-                style={{ background: theme.subtle, cornerRadius: 4 }}
+                style={{ background: bar.track, cornerRadius: 4 }}
               >
                 {fill}
               </View>
@@ -325,16 +342,28 @@ export function PoolWindowRow(props: {
               key={account.key}
               onPress={() => openAccount(account)}
               layout={{ flex: 1, height: 28, overflow: "hidden" }}
-              style={{ background: theme.subtle, cornerRadius: 6 }}
+              style={{ background: bar.track, cornerRadius: 6 }}
             >
               {fill}
               <View
                 layout={{ ...FILL, justifyContent: "center", alignItems: "center" }}
                 isUserInteractionEnabled={false}
               >
-                <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-                  {String(index + 1)}
-                </Text>
+                <View
+                  layout={{
+                    minWidth: 18,
+                    height: 18,
+                    paddingLeft: 4,
+                    paddingRight: 4,
+                    justifyContent: "center",
+                    alignItems: "center",
+                  }}
+                  style={{ background: theme.groupedCard, cornerRadius: 9 }}
+                >
+                  <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+                    {String(index + 1)}
+                  </Text>
+                </View>
               </View>
             </Pressable>
           );
@@ -373,6 +402,11 @@ export function PoolWindowRow(props: {
         {pool.columns.map(({ account, window }, index) => {
           if (!window) return null;
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
+          const bar = usageLimitBarColors({
+            card: theme.groupedCard,
+            subtle: theme.subtle,
+            accent: color,
+          });
           const reset = resetLabels(window, now, m);
           return (
             <Pressable
@@ -388,10 +422,9 @@ export function PoolWindowRow(props: {
                   alignItems: "center",
                   overflow: "hidden",
                 }}
-                style={{ background: theme.subtle, cornerRadius: 6 }}
+                style={{ background: bar.fill, cornerRadius: 6 }}
               >
-                <View layout={FILL} style={{ background: color, opacity: 0.35 }} />
-                <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+                <Text fontSize={12} fontWeight="medium" color={bar.badgeForeground}>
                   {String(index + 1)}
                 </Text>
               </View>
@@ -686,24 +719,50 @@ export function useUsageLimitBlocks(props: {
       quotaSources.length === 0 &&
       extra.length === 0
     ) {
+      const emptyState = usageLimitsEmptyState(selected);
       const emptyText =
-        selected.size === 0
+        emptyState.kind === "no-selection"
           ? m(msg("Select an environment to see limits."))
-          : m(msg("No provider on the selected environments reports subscription limits."));
+          : emptyState.kind === "no-limits"
+            ? m(msg("No provider on the selected environments reports subscription limits."))
+            : emptyState.kind === "reconnecting"
+              ? emptyState.labels.length === 1
+                ? m(msg`Reconnecting to ${{ environment: emptyState.labels[0]! }}...`)
+                : m(msg("Reconnecting to selected environments..."))
+              : emptyState.labels.length === 1
+                ? m(msg`${{ environment: emptyState.labels[0]! }} is disconnected.`)
+                : m(msg("Selected environments are disconnected."));
+      const retryIds =
+        emptyState.kind === "reconnecting" || emptyState.kind === "disconnected"
+          ? emptyState.environmentIds
+          : null;
       blocks.push({
         key: "limits:empty",
-        signature: `empty:${emptyText}:${theme.secondary}`,
+        signature: `empty:${emptyState.kind}:${emptyText}:${retryIds?.join(",") ?? ""}:${theme.secondary}`,
         node: (
-          <View layout={CARD_SLOT_LAYOUT}>
-            <Text
-              fontSize={16}
-              color={theme.secondary}
-              textAlign="center"
-              numberOfLines={0}
-              layout={{ paddingTop: 48, paddingBottom: 48 }}
-            >
+          <View
+            layout={{
+              ...CARD_SLOT_LAYOUT,
+              alignItems: "center",
+              gap: 12,
+              paddingTop: 48,
+              paddingBottom: 48,
+            }}
+          >
+            <Text fontSize={16} color={theme.secondary} textAlign="center" numberOfLines={0}>
               {emptyText}
             </Text>
+            {retryIds ? (
+              <View>
+                <Button
+                  label={m(msg("Retry"))}
+                  compact
+                  onPress={() => {
+                    for (const environmentId of retryIds) reconnectEnvironment(environmentId);
+                  }}
+                />
+              </View>
+            ) : null}
           </View>
         ),
       });

@@ -20,6 +20,7 @@ export {
   selectSplitDetail,
   shouldAutoRevealInspector,
   shouldHideComposeTabBar,
+  shouldShowComposeFab,
   subscribeTabSplitLayout,
   supportsInspectorColumn,
   unregisterTabSplitController,

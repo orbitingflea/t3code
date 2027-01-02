@@ -886,3 +886,47 @@ export function getMobileThemePreviewColors(
 export function iconTileColor(card: string, fill: string): string {
   return themeColorWithContrast(flattenThemeColor(fill, card), card, 1.3);
 }
+
+function isAchromaticColor(color: string): boolean {
+  const channels = rgbChannels(color);
+  if (!channels) return true;
+  return Math.max(...channels) - Math.min(...channels) <= 8;
+}
+
+/** High-contrast bar track, fill, refill tints, and badge foreground for usage limit meters. */
+export function usageLimitBarColors(input: {
+  readonly card: string;
+  readonly subtle: string;
+  readonly accent: string;
+}): {
+  readonly track: string;
+  readonly fill: string;
+  readonly refill: string;
+  readonly usedRefill: string;
+  readonly badgeForeground: string;
+} {
+  const card = flattenThemeColor(input.card, "#000000");
+  const track = themeColorWithContrast(flattenThemeColor(input.subtle, card), card, 1.45);
+  const accent = flattenThemeColor(input.accent, track);
+  const pickFill = (surfaces: readonly string[]) =>
+    isAchromaticColor(accent)
+      ? themeColorWithContrast(accent, surfaces, 3)
+      : themeAccentWithContrast(accent, surfaces, 3);
+  const initialFill = pickFill([track, card]);
+  const refill = flattenThemeColor(themeColorWithAlpha(initialFill, 0.16), track);
+  const fill = pickFill([track, refill, card]);
+  const badgeForeground =
+    themeColorContrastRatio("#ffffff", fill) >= themeColorContrastRatio("#000000", fill)
+      ? "#ffffff"
+      : "#000000";
+  const awayFromTrack = badgeForeground === "#ffffff" ? "#000000" : "#ffffff";
+  const deeper = flattenThemeColor(themeColorWithAlpha(awayFromTrack, 0.45), fill);
+  const softer = flattenThemeColor(themeColorWithAlpha(badgeForeground, 0.28), fill);
+  const usedRefill =
+    themeColorContrastRatio(deeper, fill) >= 1.35
+      ? deeper
+      : themeColorContrastRatio(softer, track) >= 3 && themeColorContrastRatio(softer, card) >= 3
+        ? softer
+        : deeper;
+  return { track, fill, refill, usedRefill, badgeForeground };
+}
