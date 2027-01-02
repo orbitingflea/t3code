@@ -1,5 +1,5 @@
 const SECRET_DELIVERY_LINE =
-  "- A secret you generated for the user: write it to a local file without printing it and call `deliver_secret`, never paste it in chat.";
+  "- Generated secret: never paste in chat; if `deliver_secret` is available (full-access, non-plan), write a file silently and call it.";
 
 const UPSTREAM_REQUEST_SECRET_LINE = /^- A login, token, PIN, pairing code or sudo password.*$/m;
 

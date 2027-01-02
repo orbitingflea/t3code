@@ -5,8 +5,10 @@ import {
   DeliverSecretToolInput,
   type SecretDeliveryError,
 } from "@t3tools/contracts/fork/secretDelivery";
+import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -16,8 +18,32 @@ import { assertNotLinked } from "../../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { assertFullAccess, loadCaller } from "../../mcp/threadAccess.ts";
+import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SecretDelivery from "./SecretDeliveryService.ts";
+
+export const makeCanDeliverSecret = Effect.gen(function* () {
+  const store = Option.getOrUndefined(yield* Effect.serviceOption(ProjectionStoreV2));
+  return Effect.fnUntraced(function* (
+    scope: Pick<McpInvocationContext.McpInvocationScope, "thread" | "runtimeModeCeiling">,
+  ) {
+    if (scope.thread === undefined) return false;
+    if (scope.runtimeModeCeiling !== undefined && scope.runtimeModeCeiling !== "full-access") {
+      return false;
+    }
+    if (store === undefined) return undefined;
+    const shell = yield* store
+      .getThreadShell(scope.thread.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    return (
+      shell !== null &&
+      shell.deletedAt === null &&
+      shell.runtimeMode === "full-access" &&
+      shell.interactionMode === "default" &&
+      (shell.linkOrigin === undefined || !linkOriginIsFenced(shell.linkOrigin))
+    );
+  });
+});
 
 const decodeDeliverSecretInput = Schema.decodeUnknownEffect(DeliverSecretInput);
 
@@ -46,7 +72,7 @@ const DeliverSecretTool = Tool.make(DELIVER_SECRET_TOOL_NAME, {
 })
   .annotate(Tool.Title, "Deliver a secret to the user")
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.deliverSecretThreadsOnly);
 
 export const SecretDeliveryToolkit = Toolkit.make(DeliverSecretTool);
 

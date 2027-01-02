@@ -495,6 +495,7 @@ const THREAD_ONLY = new Set<unknown>([
   unifiedBashOnly,
   legacyBackgroundStartOnly,
   McpInvocationContext.hiddenFromOutsideClients,
+  McpInvocationContext.deliverSecretThreadsOnly,
   McpInvocationContext.hiddenWithoutBackgroundWait,
   nonSubagentThreadsOnly,
   treeChatThreadsOnly,
