@@ -19,7 +19,10 @@ export interface SwrCache<V, E = never> {
   readonly get: (
     key: string,
     fetch: Effect.Effect<V, E>,
-    options?: { readonly force?: boolean | undefined },
+    options?: {
+      readonly force?: boolean | undefined;
+      readonly staleMaxAgeMs?: number | undefined;
+    },
   ) => Effect.Effect<V, E>;
   readonly warm: (
     key: string,
@@ -143,7 +146,10 @@ export const makeSwrCache = Effect.fn("SwrCache.make")(function* <V, E = never>(
   const get: SwrCache<V, E>["get"] = Effect.fn("SwrCache.get")(function* (
     key: string,
     fetch: Effect.Effect<V, E>,
-    getOptions?: { readonly force?: boolean | undefined },
+    getOptions?: {
+      readonly force?: boolean | undefined;
+      readonly staleMaxAgeMs?: number | undefined;
+    },
   ) {
     const nowMs = yield* Clock.currentTimeMillis;
     const cached = entries.get(key);
@@ -162,10 +168,14 @@ export const makeSwrCache = Effect.fn("SwrCache.make")(function* <V, E = never>(
 
     if (cached !== undefined) {
       const ageMs = nowMs - cached.fetchedAtMs;
-      if (ageMs < options.ttlMs) {
+      const staleMaxAgeMs = Math.min(
+        options.staleMaxAgeMs,
+        getOptions?.staleMaxAgeMs ?? options.staleMaxAgeMs,
+      );
+      if (ageMs < Math.min(options.ttlMs, staleMaxAgeMs)) {
         return cached.value;
       }
-      if (ageMs < options.staleMaxAgeMs && isStaleUsable(cached.value)) {
+      if (ageMs < staleMaxAgeMs && isStaleUsable(cached.value)) {
         const lastAttempt = lastAttemptAt.get(key) ?? Number.NEGATIVE_INFINITY;
         if (!inFlight.has(key) && nowMs - lastAttempt >= options.retryCooldownMs) {
           yield* startFetch(key, fetch, false);

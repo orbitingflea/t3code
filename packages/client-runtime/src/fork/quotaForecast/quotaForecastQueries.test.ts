@@ -135,7 +135,7 @@ function makeHarness(
       new Map<EnvironmentId, EnvironmentPresentationWithProviders>(),
     );
     const queries = createQuotaForecastQueries(runtime, presentationsAtom);
-    return { queries, saved };
+    return { queries, saved, runtime };
   });
 }
 
@@ -838,6 +838,223 @@ describe("quotaForecastQueries", () => {
           expect(expiredShortExit._tag).toBe("Failure");
         } finally {
           offlineSixRegistry.dispose();
+        }
+      }),
+  );
+
+  it.effect(
+    "only forces active history windows on manual refresh and skips covered pools on mixed machines",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const speakerEnv = EnvironmentId.make("env-a-speaker");
+        const mixedEnv = ENV_ID;
+        const makeMixedPresentations = (speakerCoversWholePool: boolean) =>
+          new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+            [
+              speakerEnv,
+              {
+                entry: { target: { _tag: "PrimaryConnectionTarget", label: "Speaker Env" } },
+                connection: { phase: "connected" },
+                serverConfig: {
+                  providers: [],
+                  usageLimitSources: [
+                    {
+                      id: UsageLimitSourceId.make("pool-shared"),
+                      kind: "pool",
+                      label: "Shared Pool",
+                      endpoint: "http://pool-shared.test",
+                      poolId: "pool-id-1",
+                      coversWholePool: speakerCoversWholePool,
+                      checkedAt: "2030-06-15T12:00:00.000Z",
+                      accounts: [
+                        {
+                          id: "codex-1",
+                          label: "codex-1",
+                          driver: ProviderDriverKind.make("codex"),
+                          usageLimits: { checkedAt: "2030-06-15T12:00:00.000Z", windows: [] },
+                        },
+                      ],
+                    },
+                  ],
+                  settings: {
+                    usageLimitSources: {
+                      "pool-shared": {
+                        kind: "pool",
+                        url: "http://pool-shared.test",
+                        enabled: true,
+                      },
+                    },
+                  },
+                },
+                refusedRouteIds: [],
+              } as unknown as EnvironmentPresentationWithProviders,
+            ],
+            [
+              mixedEnv,
+              {
+                entry: { target: { _tag: "PrimaryConnectionTarget", label: "Mixed Env" } },
+                connection: { phase: "connected" },
+                serverConfig: {
+                  providers: [],
+                  usageLimitSources: [
+                    {
+                      id: UsageLimitSourceId.make("pool-dup"),
+                      kind: "pool",
+                      label: "Duplicate Pool",
+                      endpoint: "http://pool-dup.test",
+                      poolId: "pool-id-1",
+                      checkedAt: "2030-06-15T12:00:00.000Z",
+                      accounts: [],
+                      error: "Pool unreachable",
+                    },
+                    {
+                      id: UsageLimitSourceId.make("pool-separate"),
+                      kind: "pool",
+                      label: "Separate Pool",
+                      endpoint: "http://pool-separate.test",
+                      poolId: "pool-id-2",
+                      checkedAt: "2030-06-15T12:00:00.000Z",
+                      accounts: [
+                        {
+                          id: "claude-1",
+                          label: "claude-1",
+                          driver: ProviderDriverKind.make("claudeAgent"),
+                          usageLimits: { checkedAt: "2030-06-15T12:00:00.000Z", windows: [] },
+                        },
+                      ],
+                    },
+                  ],
+                  settings: {
+                    usageLimitSources: {
+                      "pool-dup": { kind: "pool", url: "http://pool-dup.test", enabled: true },
+                      "pool-separate": {
+                        kind: "pool",
+                        url: "http://pool-separate.test",
+                        enabled: true,
+                      },
+                    },
+                  },
+                },
+                refusedRouteIds: [],
+              } as unknown as EnvironmentPresentationWithProviders,
+            ],
+          ]);
+
+        const seenInputs: Array<{
+          readonly stepSeconds?: number;
+          readonly force?: boolean;
+          readonly skipSourceIds?: ReadonlyArray<string>;
+        }> = [];
+        const records = new Map<string, string>();
+        const shortInput = { lookbackSeconds: 18_000, stepSeconds: 60 } as const;
+        const online = yield* makeHarness(
+          (input) =>
+            Effect.gen(function* () {
+              seenInputs.push(
+                (input ?? {}) as {
+                  readonly stepSeconds?: number;
+                  readonly force?: boolean;
+                  readonly skipSourceIds?: ReadonlyArray<string>;
+                },
+              );
+              return {
+                now: (yield* Clock.currentTimeMillis) / 1000,
+                sources: [
+                  {
+                    sourceId: UsageLimitSourceId.make("pool-separate"),
+                    label: "Separate Pool",
+                    truncated: false,
+                    points: [{ ts: NOW_SECONDS - 60, accounts: [] }],
+                  },
+                ],
+              };
+            }),
+          records,
+          "connected",
+        );
+
+        const coveredPresentations = makeMixedPresentations(true);
+        const uncoveredPresentations = makeMixedPresentations(false);
+        const registry = AtomRegistry.make();
+        try {
+          const longAtom = online.queries.historyAtom(coveredPresentations, mixedEnv, QUERY_INPUT);
+          const shortAtom = online.queries.historyAtom(coveredPresentations, mixedEnv, shortInput);
+          const unmountLong = registry.mount(longAtom);
+          const unmountShort = registry.mount(shortAtom);
+          try {
+            yield* awaitAtomResult(registry, longAtom);
+            yield* Queue.take(online.saved);
+            yield* awaitAtomResult(registry, shortAtom);
+            yield* Queue.take(online.saved);
+            expect(seenInputs.map((entry) => entry.skipSourceIds)).toEqual([
+              ["pool-dup"],
+              ["pool-dup"],
+            ]);
+
+            unmountShort();
+            yield* Effect.yieldNow;
+            expect(registry.getNodes().get(shortAtom)?.listeners.size ?? 0).toBe(0);
+            expect(registry.getNodes().get(longAtom)?.listeners.size ?? 0).toBe(1);
+            online.queries.refreshHistory(registry, coveredPresentations, mixedEnv);
+            yield* Queue.take(online.saved);
+            expect(
+              seenInputs.map(({ stepSeconds, force, skipSourceIds }) => ({
+                stepSeconds,
+                force,
+                skipSourceIds,
+              })),
+            ).toEqual([
+              {
+                stepSeconds: QUERY_INPUT.stepSeconds,
+                force: undefined,
+                skipSourceIds: ["pool-dup"],
+              },
+              {
+                stepSeconds: shortInput.stepSeconds,
+                force: undefined,
+                skipSourceIds: ["pool-dup"],
+              },
+              { stepSeconds: QUERY_INPUT.stepSeconds, force: true, skipSourceIds: ["pool-dup"] },
+            ]);
+
+            yield* awaitAtomResult(registry, shortAtom);
+            yield* Queue.take(online.saved);
+            expect(seenInputs).toHaveLength(4);
+            expect(seenInputs[3]?.stepSeconds).toBe(shortInput.stepSeconds);
+            expect(seenInputs[3]?.force).toBeUndefined();
+            expect(seenInputs[3]?.skipSourceIds).toEqual(["pool-dup"]);
+          } finally {
+            unmountLong();
+          }
+
+          const uncoveredAtom = online.queries.historyAtom(
+            uncoveredPresentations,
+            mixedEnv,
+            QUERY_INPUT,
+          );
+          yield* awaitAtomResult(registry, uncoveredAtom);
+          yield* Queue.take(online.saved);
+          expect(seenInputs[4]?.skipSourceIds).toBeUndefined();
+
+          const scopedPresentationsAtom = Atom.make(coveredPresentations);
+          const scopedQueries = createQuotaForecastQueries(online.runtime, scopedPresentationsAtom);
+          const scopedAtom = scopedQueries.historyResultsAtom(
+            [mixedEnv],
+            QUERY_INPUT,
+            [],
+            "claudeAgent",
+            [speakerEnv, mixedEnv],
+          );
+          const unmountScoped = registry.mount(scopedAtom);
+          try {
+            yield* Queue.take(online.saved);
+            expect(seenInputs[5]?.skipSourceIds).toEqual(["pool-dup"]);
+          } finally {
+            unmountScoped();
+          }
+        } finally {
+          registry.dispose();
         }
       }),
   );

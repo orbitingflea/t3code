@@ -279,6 +279,9 @@ export function ThreadDetailsMiniQuota({
   const histories = useQuotaForecastHistories(
     query?.environmentIds ?? [],
     query?.historyInput ?? { lookbackSeconds: 172_800, stepSeconds: 1_800 },
+    [],
+    undefined,
+    query?.scopeEnvironmentIds,
   );
   const scopedHistories =
     routedHubIds === null

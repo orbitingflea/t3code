@@ -78,36 +78,80 @@ const MAX_HISTORY_CACHE_ENTRIES = 12;
 const ACTIVE_HISTORY_WARM_WINDOW_MS = 24 * 60 * 60_000;
 const BACKGROUND_WARM_INTERVAL_MS = 2 * 60_000;
 
+interface RollingHistoryWindow {
+  readonly spanSeconds: number;
+  readonly untilOffsetSeconds: number;
+}
+
 interface RecentRollingQuery {
-  readonly lookbackSeconds: number;
-  readonly leadSeconds: number;
+  readonly spanSeconds: number;
+  readonly untilOffsetSeconds: number;
   readonly provider: GetQuotaForecastHistoryInput["provider"];
   readonly stepSeconds: GetQuotaForecastHistoryInput["stepSeconds"];
   readonly limit: GetQuotaForecastHistoryInput["limit"];
+  readonly skipSourceIds: ReadonlyArray<UsageLimitSourceId> | undefined;
   readonly lastRequestedAtMs: number;
 }
 
 interface ResolvedPoolSource {
-  readonly id: string;
+  readonly id: UsageLimitSourceId;
   readonly config: UsageLimitSourceConfig;
   readonly bearerKey: string;
   readonly keyDigest: string;
+}
+
+function normalizeSkipSourceIds(
+  skipSourceIds: ReadonlyArray<UsageLimitSourceId> | undefined,
+): ReadonlyArray<UsageLimitSourceId> | undefined {
+  if (skipSourceIds === undefined || skipSourceIds.length === 0) return undefined;
+  return [...new Set(skipSourceIds)].toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function sharedSkippedSourceIds(
+  queries: ReadonlyArray<RecentRollingQuery>,
+): ReadonlyArray<UsageLimitSourceId> | undefined {
+  if (queries.length === 0) return undefined;
+  const first = queries[0]?.skipSourceIds;
+  if (first === undefined) return undefined;
+  let shared = new Set(first);
+  for (let index = 1; index < queries.length; index += 1) {
+    const next = queries[index]?.skipSourceIds;
+    if (next === undefined) return undefined;
+    const nextSet = new Set(next);
+    shared = new Set([...shared].filter((id) => nextSet.has(id)));
+    if (shared.size === 0) return undefined;
+  }
+  return [...shared];
 }
 
 function isCacheableHistory(result: GetQuotaForecastHistoryResult): boolean {
   return result.sources.length > 0 && result.sources.every((source) => source.error === undefined);
 }
 
-function rollingHistoryCacheKey(
-  poolSources: ReadonlyArray<ResolvedPoolSource>,
+function rollingHistoryWindow(
   input: GetQuotaForecastHistoryInput,
   nowSeconds: number,
-): string | null {
+): RollingHistoryWindow | null {
   if (input.since === undefined) return null;
   const until = input.until ?? nowSeconds;
-  if (Math.abs(until - nowSeconds) > ROLLING_WINDOW_TOLERANCE_SECONDS) return null;
+  const untilOffset = until - nowSeconds;
+  if (Math.abs(untilOffset) > ROLLING_WINDOW_TOLERANCE_SECONDS) return null;
   const spanSeconds = Math.round((until - input.since) / 60) * 60;
   if (spanSeconds < MIN_ROLLING_SPAN_SECONDS) return null;
+  return {
+    spanSeconds,
+    untilOffsetSeconds: Math.max(
+      -ROLLING_WINDOW_TOLERANCE_SECONDS,
+      Math.min(ROLLING_WINDOW_TOLERANCE_SECONDS, Math.round(untilOffset)),
+    ),
+  };
+}
+
+function rollingHistoryCacheKey(
+  poolSources: ReadonlyArray<ResolvedPoolSource>,
+  window: RollingHistoryWindow,
+  input: GetQuotaForecastHistoryInput,
+): string {
   const sourcesKey = poolSources
     .map(({ id, config, keyDigest }) => [id, config.url, config.label ?? "", keyDigest])
     .toSorted(([a], [b]) => (a! < b! ? -1 : a! > b! ? 1 : 0));
@@ -116,7 +160,7 @@ function rollingHistoryCacheKey(
     input.provider ?? null,
     input.stepSeconds ?? null,
     input.limit ?? null,
-    spanSeconds,
+    window.spanSeconds,
   ]);
 }
 
@@ -139,20 +183,18 @@ const makeInternal = Effect.gen(function* () {
 
   const recordRollingQuery = (
     cacheKey: string,
+    window: RollingHistoryWindow,
     input: GetQuotaForecastHistoryInput,
     nowMs: number,
   ) => {
-    if (input.since === undefined) return;
-    const nowSeconds = Math.floor(nowMs / 1000);
-    const leadSeconds = Math.max(0, Math.round((input.until ?? nowSeconds) - nowSeconds));
-    const lookbackSeconds = Math.max(60, Math.round(nowSeconds - input.since));
     recentRollingQueries.delete(cacheKey);
     recentRollingQueries.set(cacheKey, {
-      lookbackSeconds,
-      leadSeconds,
+      spanSeconds: window.spanSeconds,
+      untilOffsetSeconds: window.untilOffsetSeconds,
       provider: input.provider,
       stepSeconds: input.stepSeconds,
       limit: input.limit,
+      skipSourceIds: normalizeSkipSourceIds(input.skipSourceIds),
       lastRequestedAtMs: nowMs,
     });
     while (recentRollingQueries.size > MAX_HISTORY_CACHE_ENTRIES) {
@@ -167,17 +209,23 @@ const makeInternal = Effect.gen(function* () {
     return settingsSecretLiteral(resolved.managementKey);
   });
 
-  const readEnabledPoolSources = Effect.fnUntraced(function* (): Effect.fn.Return<
-    ReadonlyArray<ResolvedPoolSource>
-  > {
+  const readEnabledPoolSources = Effect.fnUntraced(function* (
+    skipSourceIds?: ReadonlyArray<UsageLimitSourceId>,
+  ): Effect.fn.Return<ReadonlyArray<ResolvedPoolSource>> {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.orElseSucceed((): ServerSettings | null => null),
     );
+    const skipSet =
+      skipSourceIds !== undefined && skipSourceIds.length > 0 ? new Set(skipSourceIds) : null;
     const enabled = Object.entries(settings?.usageLimitSources ?? {}).filter(
-      ([, config]) => config.enabled && config.kind === "pool",
+      ([id, config]) =>
+        config.enabled &&
+        config.kind === "pool" &&
+        (skipSet === null || !skipSet.has(id as UsageLimitSourceId)),
     );
-    return yield* Effect.forEach(enabled, ([id, config]) =>
+    return yield* Effect.forEach(enabled, ([rawId, config]) =>
       Effect.gen(function* () {
+        const id = rawId as UsageLimitSourceId;
         const bearerKey = yield* readBearerKey(config).pipe(Effect.orElseSucceed(() => ""));
         const keyDigest = yield* digest.digestHex(Digest.sha256, textEncoder.encode(bearerKey));
         return { id, config, bearerKey, keyDigest };
@@ -192,10 +240,9 @@ const makeInternal = Effect.gen(function* () {
     const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
     const sources: ReadonlyArray<QuotaForecastHistorySource> = yield* Effect.forEach(
       poolSources,
-      ({ id: rawId, config, bearerKey }) =>
+      ({ id: sourceId, config, bearerKey }) =>
         Effect.gen(function* () {
-          const sourceId = rawId as UsageLimitSourceId;
-          const label = sourceLabel(rawId, config);
+          const label = sourceLabel(sourceId, config);
           const unread = (error: string) => ({
             sourceId,
             label,
@@ -223,24 +270,28 @@ const makeInternal = Effect.gen(function* () {
   const getHistory: QuotaForecastShape["getHistory"] = Effect.fnUntraced(function* (input) {
     const nowMs = yield* Clock.currentTimeMillis;
     const nowSeconds = nowMs / 1000;
-    const poolSources = yield* readEnabledPoolSources();
+    const poolSources = yield* readEnabledPoolSources(input.skipSourceIds);
     if (poolSources.length === 0) return { now: nowSeconds, sources: [] };
 
-    const cacheKey = rollingHistoryCacheKey(poolSources, input, nowSeconds);
-    if (cacheKey === null) {
+    const window = rollingHistoryWindow(input, nowSeconds);
+    if (window === null) {
       return yield* fetchSources(poolSources, input);
     }
 
-    recordRollingQuery(cacheKey, input, nowMs);
+    const cacheKey = rollingHistoryCacheKey(poolSources, window, input);
+    recordRollingQuery(cacheKey, window, input, nowMs);
+    const staleMaxAgeMs = Math.min(
+      HISTORY_STALE_MAX_AGE_MS,
+      Math.floor((window.spanSeconds * 1000) / 2),
+    );
     return yield* historyCache.get(cacheKey, fetchSources(poolSources, input), {
       force: input.force,
+      staleMaxAgeMs,
     });
   });
 
   const warmHistory = Effect.gen(function* () {
     if (recentRollingQueries.size === 0) return;
-    const poolSources = yield* readEnabledPoolSources();
-    if (poolSources.length === 0) return;
     const nowMs = yield* Clock.currentTimeMillis;
     const activeQueries: Array<RecentRollingQuery> = [];
     for (const [key, query] of recentRollingQueries) {
@@ -250,21 +301,33 @@ const makeInternal = Effect.gen(function* () {
       }
       activeQueries.push(query);
     }
+    if (activeQueries.length === 0) return;
+    const poolSources = yield* readEnabledPoolSources(sharedSkippedSourceIds(activeQueries));
+    if (poolSources.length === 0) return;
     yield* Effect.forEach(
       activeQueries,
       (query) =>
         Effect.gen(function* () {
+          const skipSet = query.skipSourceIds ? new Set(query.skipSourceIds) : null;
+          const queryPoolSources =
+            skipSet === null
+              ? poolSources
+              : poolSources.filter((source) => !skipSet.has(source.id));
+          if (queryPoolSources.length === 0) return;
           const currentSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+          const until = currentSeconds + query.untilOffsetSeconds;
           const input: GetQuotaForecastHistoryInput = {
-            since: currentSeconds - query.lookbackSeconds,
-            until: currentSeconds + query.leadSeconds,
+            since: until - query.spanSeconds,
+            until,
             ...(query.provider !== undefined ? { provider: query.provider } : {}),
             ...(query.stepSeconds !== undefined ? { stepSeconds: query.stepSeconds } : {}),
             ...(query.limit !== undefined ? { limit: query.limit } : {}),
+            ...(query.skipSourceIds !== undefined ? { skipSourceIds: query.skipSourceIds } : {}),
           };
-          const cacheKey = rollingHistoryCacheKey(poolSources, input, currentSeconds);
-          if (cacheKey === null) return;
-          yield* historyCache.warm(cacheKey, fetchSources(poolSources, input));
+          const window = rollingHistoryWindow(input, currentSeconds);
+          if (window === null) return;
+          const cacheKey = rollingHistoryCacheKey(queryPoolSources, window, input);
+          yield* historyCache.warm(cacheKey, fetchSources(queryPoolSources, input));
         }),
       { concurrency: "unbounded" },
     );
