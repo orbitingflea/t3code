@@ -78,9 +78,9 @@ export function installHttp1FetchDispatcher(): void {
 }
 
 /** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
-export function keepOutboundFetchOnHttp1(): void {
+function keepOutboundFetchOnHttp1(): void {
   if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
-  else if (legacyGlobalDispatcher() !== undefined) loadUndici();
+  else if (legacyGlobalDispatcher()?.constructor?.name === "EnvHttpProxyAgent") loadUndici();
 }
 
 // @types/node does not declare setTypeOfService yet.
@@ -113,21 +113,42 @@ type CaStore = {
   setDefaultCACertificates: typeof NodeTls.setDefaultCACertificates;
 };
 
+const PEM_CERT_BODY = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/;
+const LOOPBACK_PLAIN_HTTP_URL = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:[/?#]|$)/i;
+
+function certificateIdentity(pem: string): string {
+  const match = PEM_CERT_BODY.exec(pem);
+  return match === null ? pem.trim() : match[1]!.replace(/\s+/g, "");
+}
+
+function fetchInputUrl(input: Parameters<typeof globalThis.fetch>[0]): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
+
+function isLoopbackPlainHttpUrl(url: string): boolean {
+  return LOOPBACK_PLAIN_HTTP_URL.test(url);
+}
+
 /** Add the OS roots that a corporate proxy or private server may rely on. */
 export function trustSystemCertificates(tls: CaStore = NodeTls): void {
   const current = tls.getCACertificates("default");
   // With --use-openssl-ca only NODE_EXTRA_CA_CERTS is enumerable. Replacing it drops OpenSSL roots.
   if (current.length <= tls.getCACertificates("extra").length) return;
-  const known = new Set(current);
-  // oxlint-disable-next-line effecttsgo/global-date -- TLS is configured before the CLI runtime starts.
+  const known = new Set(current.map(certificateIdentity));
+  // oxlint-disable-next-line effecttsgo/global-date -- TLS setup runs synchronously at the outbound fetch boundary.
   const now = Date.now();
   // An expired issuer in the trust store can shadow a valid chain sent by the server.
-  const added = tls
-    .getCACertificates("system")
-    .filter(
-      (cert) =>
-        !known.has(cert) && new NodeCrypto.X509Certificate(cert).validToDate.getTime() > now,
-    );
+  const added: string[] = [];
+  for (const cert of tls.getCACertificates("system")) {
+    const identity = certificateIdentity(cert);
+    if (known.has(identity)) continue;
+    known.add(identity);
+    if (new NodeCrypto.X509Certificate(cert).validToDate.getTime() > now) {
+      added.push(cert);
+    }
+  }
   if (added.length === 0) return;
   tls.setDefaultCACertificates([...current, ...added]);
 }
@@ -141,4 +162,36 @@ export function extendConnectionAttemptTimeout(): void {
   NodeNet.setDefaultAutoSelectFamilyAttemptTimeout(
     Math.max(NodeNet.getDefaultAutoSelectFamilyAttemptTimeout(), 1_000),
   );
+}
+
+let outboundHttpPrepared = false;
+
+/** Configures outbound HTTP/1.1 fetch and OS CA trust once per process. */
+export function prepareOutboundHttp(): void {
+  if (outboundHttpPrepared) return;
+  extendConnectionAttemptTimeout();
+  keepOutboundFetchOnHttp1();
+  trustSystemCertificates();
+  outboundHttpPrepared = true;
+}
+
+/** Runs outbound HTTP/TLS setup lazily on the first non-loopback or HTTPS request. */
+export function prepareOutboundHttpForInput(
+  input: Parameters<typeof globalThis.fetch>[0],
+  prepare: () => void = prepareOutboundHttp,
+): void {
+  if (!isLoopbackPlainHttpUrl(fetchInputUrl(input))) {
+    prepare();
+  }
+}
+
+/** Fetch wrapper that defers outbound HTTP/TLS setup until a non-loopback or HTTPS request runs. */
+export function createOutboundFetch(
+  prepare: () => void = prepareOutboundHttp,
+  baseFetch?: typeof globalThis.fetch,
+): typeof globalThis.fetch {
+  return (input, init) => {
+    prepareOutboundHttpForInput(input, prepare);
+    return (baseFetch ?? globalThis.fetch)(input, init);
+  };
 }

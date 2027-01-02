@@ -15,20 +15,18 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as CliError from "effect/cli/CliError";
 
+import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import {
   BOOT_SERVICE_LAUNCHD_LABEL,
   BOOT_SERVICE_PLIST_FILE,
   BOOT_SERVICE_UNIT_FILE,
-  bootServiceBaseDirOf,
-} from "./cloud/bootService.ts";
-import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
-import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_RESTART_PENDING_FILE,
   SERVICE_STATE_FILE,
   compareExactServiceVersions,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
+  serviceUnitBaseDirOf as bootServiceBaseDirOf,
 } from "./cloud/serviceProtocol.ts";
 import {
   legacyOwnerStartedBeforeRecord,

@@ -22,7 +22,8 @@ import {
 } from "../persistence/Migrations.ts";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { runServicePreflight, runStagedServicePreflight } from "./servicePreflight.ts";
+import { runServicePreflight } from "./servicePreflight.ts";
+import { runStagedServicePreflight } from "./stagedServicePreflight.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
 // regression: #13239 a stale CLI shadowing the updated one kept "updating" to itself
