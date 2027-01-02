@@ -118,6 +118,47 @@ it("excludes text covered by a floating preview or clipped horizontally in a cod
   }
 });
 
+it("excludes text behind edge-anchored and between-grid floating overlays", () => {
+  const page = document.createElement("div");
+  page.innerHTML = `<div data-chat-column style="position:fixed;inset:0 auto auto 0;width:400px;height:200px;font:16px/20px monospace">
+    <div id="scroll" style="height:200px;overflow:auto">
+      <div data-timeline-row-id="1" data-timeline-row-kind="message">
+        <div style="height:40px">FRONT MIDDLEWORD RIGHTWORD</div>
+        <div style="height:40px"><span style="display:inline-block;width:110px">before</span><span id="mid-word">COVERED</span> after</div>
+      </div>
+    </div>
+  </div>`;
+  document.body.append(page);
+  const scroll = page.querySelector<HTMLElement>("#scroll")!;
+  const midRect = page.querySelector<HTMLElement>("#mid-word")!.getBoundingClientRect();
+  const unregister = registerChatTimeline(scroll, () => scopedThreadKey(target));
+  const leftPanel = document.createElement("div");
+  leftPanel.style.cssText = "position:fixed;left:0;top:0;width:60px;height:200px;background:white";
+  const midCard = document.createElement("div");
+  midCard.style.cssText = `position:fixed;left:${midRect.left}px;top:${midRect.top}px;width:${midRect.width}px;height:${midRect.height}px;background:white`;
+  document.body.append(leftPanel, midCard);
+  try {
+    const shown = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
+    expect(shown).not.toContain("FRONT");
+    expect(shown).toContain("MIDDLEWORD");
+    expect(shown).toContain("RIGHTWORD");
+    expect(shown).not.toContain("COVERED");
+    expect(shown).toContain("after");
+
+    // Partly clip the first line vertically while keeping its character centers inside the band.
+    scroll.scrollTop = 4;
+    const clipped = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
+    expect(clipped).not.toContain("FRONT");
+    expect(clipped).toContain("MIDDLEWORD");
+    expect(clipped).not.toContain("COVERED");
+  } finally {
+    unregister();
+    leftPanel.remove();
+    midCard.remove();
+    page.remove();
+  }
+});
+
 it("clips right-to-left text horizontally according to rendered glyph positions", () => {
   const page = document.createElement("div");
   page.innerHTML = `<div data-chat-column style="position:fixed;inset:0 auto auto 0;width:400px;height:120px;font:16px/20px monospace">

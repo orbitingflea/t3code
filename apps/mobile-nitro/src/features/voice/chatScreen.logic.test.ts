@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { describeChatScreen } from "./chatScreen.logic.ts";
+import { describeChatScreen, resolveMessageTextBounds } from "./chatScreen.logic.ts";
 
 const row = (key: string, top: number, bottom: number, text: string) => ({
   key,
@@ -71,5 +71,39 @@ it("measures text bounds separately from images and controls in the same row", (
   expect(describeChatScreen({ top: 100, bottom: 940, lastKey: "with-image", rows })).toEqual({
     shows: "earlier",
     visibleText: "text still b",
+  });
+});
+
+it("keeps a message text view whose top lands at window coordinate zero", () => {
+  const rowFrame = { y: -120, height: 320 };
+  const bounds = resolveMessageTextBounds(rowFrame, { y: 0, height: 200 });
+  expect(bounds).toEqual({ textTop: 0, textBottom: 200 });
+  expect(
+    describeChatScreen({
+      top: 100,
+      bottom: 900,
+      lastKey: "scrolled",
+      rows: [
+        {
+          key: "scrolled",
+          top: rowFrame.y,
+          bottom: rowFrame.y + rowFrame.height,
+          ...bounds,
+          readMarkdown: () => "0123456789",
+        },
+      ],
+    }),
+  ).toEqual({
+    shows: "latest",
+    visibleText: "56789",
+  });
+
+  expect(resolveMessageTextBounds({ y: 120, height: 200 }, { y: 0, height: 80 })).toEqual({
+    textTop: 0,
+    textBottom: 0,
+  });
+  expect(resolveMessageTextBounds(rowFrame, { y: 0, height: 0 })).toEqual({
+    textTop: 0,
+    textBottom: 0,
   });
 });

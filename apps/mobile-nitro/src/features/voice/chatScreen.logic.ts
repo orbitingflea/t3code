@@ -4,6 +4,25 @@ import { markdownVisibleText } from "@t3tools/shared/fork/markdownVisibleText";
 /** The last message counts as shown to its end within this distance. */
 const END_TOLERANCE = 24;
 
+interface VerticalFrame {
+  readonly y: number;
+  readonly height: number;
+}
+
+export function resolveMessageTextBounds(
+  rowFrame: VerticalFrame,
+  textFrame: VerticalFrame | undefined,
+): { readonly textTop: number; readonly textBottom: number } {
+  const valid =
+    textFrame !== undefined &&
+    textFrame.height > 0 &&
+    textFrame.y >= rowFrame.y - 1 &&
+    textFrame.y + textFrame.height <= rowFrame.y + rowFrame.height + 1;
+  return valid
+    ? { textTop: textFrame.y, textBottom: textFrame.y + textFrame.height }
+    : { textTop: 0, textBottom: 0 };
+}
+
 interface MeasuredMessage {
   readonly key: string;
   readonly top: number;

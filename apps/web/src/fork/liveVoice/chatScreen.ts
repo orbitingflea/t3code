@@ -44,10 +44,25 @@ export function windowTimelineEnvironmentId(view: Window): EnvironmentId | null 
 interface DisplayedRegion {
   readonly band: Band;
   readonly occluders: ReadonlyArray<Band>;
+  readonly probeRect: (rect: Band, band: Band) => void;
+  readonly probeRects: (rects: Iterable<Band>, band: Band) => void;
 }
 
 const PROBE_X = [0.2, 0.5, 0.8] as const;
 const PROBE_Y = [0.1, 0.3, 0.5, 0.7, 0.9] as const;
+const PROBE_CELL_X = 48;
+const PROBE_CELL_Y = 16;
+const SINGLE_LINE_MAX_HEIGHT = 22;
+
+function sampleAxis(start: number, end: number, fractions: ReadonlyArray<number>): number[] {
+  const span = end - start;
+  const edgeInset = Math.min(2, span / 4);
+  return [
+    start + edgeInset,
+    ...fractions.map((fraction) => start + span * fraction),
+    end - edgeInset,
+  ];
+}
 
 function coveringElement(
   hit: Element,
@@ -100,28 +115,42 @@ function displayedRegion(scrollNode: HTMLElement): DisplayedRegion | null {
   if (right - left <= 1 || bottom - top <= 1) return null;
 
   let uncoveredCount = 0;
-  const covers = new Set<Element>();
-  for (const px of PROBE_X) {
-    const x = left + (right - left) * px;
-    for (const py of PROBE_Y) {
-      const y = top + (bottom - top) * py;
+  const covers = new Map<Element, Band>();
+  const discoveredOccluders: Band[] = [];
+  const recordCover = (hit: Element, x: number, y: number): Band => {
+    const cover = coveringElement(hit, scrollNode, doc, view, x, y);
+    const existing = covers.get(cover);
+    if (existing !== undefined) return existing;
+    const r = cover.getBoundingClientRect();
+    const box: Band = { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    covers.set(cover, box);
+    discoveredOccluders.push(box);
+    return box;
+  };
+  const probePoint = (x: number, y: number): Band | null => {
+    const hit = doc.elementFromPoint(x, y);
+    if (hit === null || scrollNode.contains(hit)) return null;
+    return recordCover(hit, x, y);
+  };
+  const xs = sampleAxis(left, right, PROBE_X);
+  const ys = sampleAxis(top, bottom, PROBE_Y);
+  for (let xi = 0; xi < xs.length; xi += 1) {
+    const x = xs[xi]!;
+    const interiorX = xi > 0 && xi < xs.length - 1;
+    for (let yi = 0; yi < ys.length; yi += 1) {
+      const y = ys[yi]!;
       const hit = doc.elementFromPoint(x, y);
       if (scrollNode.contains(hit)) {
-        uncoveredCount += 1;
+        if (interiorX && yi > 0 && yi < ys.length - 1) uncoveredCount += 1;
       } else if (hit !== null) {
-        covers.add(coveringElement(hit, scrollNode, doc, view, x, y));
+        recordCover(hit, x, y);
       }
     }
   }
   if (uncoveredCount === 0) return null;
 
   const currentBand = (): Band => ({ top, bottom, left, right });
-  let occluders: Band[] = [...covers]
-    .map((cover) => {
-      const r = cover.getBoundingClientRect();
-      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
-    })
-    .filter((occ) => overlaps(occ, currentBand()));
+  let occluders: Band[] = discoveredOccluders.filter((occ) => overlaps(occ, currentBand()));
 
   let trimmed = true;
   while (trimmed) {
@@ -154,7 +183,53 @@ function displayedRegion(scrollNode: HTMLElement): DisplayedRegion | null {
   }
 
   const band = currentBand();
-  return { band, occluders: occluders.filter((occ) => overlaps(occ, band)) };
+  const activeOccluders = occluders.filter((occ) => overlaps(occ, band));
+  const probedCells = new Set<number>();
+  const probeRect = (raw: Band, clipBand: Band) => {
+    if (raw.right <= raw.left || raw.bottom <= raw.top || !overlaps(raw, clipBand)) return;
+    const lineTop = Math.max(raw.top, clipBand.top);
+    const lineBottom = Math.min(raw.bottom, clipBand.bottom);
+    const lineLeft = Math.max(raw.left, clipBand.left);
+    const lineRight = Math.min(raw.right, clipBand.right);
+    if (lineRight - lineLeft <= 1 || lineBottom - lineTop <= 1) return;
+    const y = (lineTop + lineBottom) / 2;
+    let intervals: Array<readonly [number, number]> = [[lineLeft, lineRight]];
+    for (const occ of activeOccluders) {
+      if (occ.bottom > y && occ.top < y) {
+        intervals = subtractHorizontal(intervals, occ.left, occ.right);
+      }
+    }
+    const row = Math.floor(y / PROBE_CELL_Y);
+    for (const [segLeft, segRight] of intervals) {
+      if (segRight - segLeft <= 1) continue;
+      const firstCol = Math.floor(segLeft / PROBE_CELL_X);
+      const lastCol = Math.floor(segRight / PROBE_CELL_X);
+      for (let col = firstCol; col <= lastCol; col += 1) {
+        const key = row * 4096 + col;
+        if (probedCells.has(key)) continue;
+        const x = Math.min(
+          Math.max(col * PROBE_CELL_X + PROBE_CELL_X / 2, segLeft + 1),
+          segRight - 1,
+        );
+        if (
+          activeOccluders.some(
+            (occ) => occ.bottom > y && occ.top < y && occ.left <= x && occ.right >= x,
+          )
+        ) {
+          continue;
+        }
+        probedCells.add(key);
+        const hitOcc = probePoint(x, y);
+        if (hitOcc !== null && overlaps(hitOcc, band) && !activeOccluders.includes(hitOcc)) {
+          activeOccluders.push(hitOcc);
+        }
+      }
+    }
+  };
+  const probeRects = (rects: Iterable<Band>, clipBand: Band) => {
+    for (const raw of rects) probeRect(raw, clipBand);
+  };
+  return { band, occluders: activeOccluders, probeRect, probeRects };
 }
 
 const overlaps = (a: Band, b: Band) =>
@@ -188,23 +263,13 @@ function subtractHorizontal(
 function textInBand(
   node: Text,
   band: Band,
-  occluders: ReadonlyArray<Band>,
+  region: DisplayedRegion,
 ): { readonly text: string; readonly rect: DOMRect } | null {
   const range = node.ownerDocument.createRange();
   range.selectNodeContents(node);
   const rect = range.getBoundingClientRect();
   if (rect.width === 0 || !overlaps(rect, band)) return null;
   const text = node.data;
-  const hitOccluders = occluders.filter((occ) => overlaps(rect, occ));
-  if (
-    rect.top >= band.top &&
-    rect.bottom <= band.bottom &&
-    rect.left >= band.left &&
-    rect.right <= band.right &&
-    hitOccluders.length === 0
-  ) {
-    return { text, rect };
-  }
 
   const measureChar = (index: number, high: number) => {
     let end = index + 1;
@@ -274,16 +339,25 @@ function textInBand(
     collectHorizontal(mid, to, intervals, spans);
   };
 
+  const clippedVertically = rect.top < band.top || rect.bottom > band.bottom;
   const start = rect.top < band.top ? firstBelow(band.top, 0) : 0;
   const end = rect.bottom > band.bottom ? firstBelow(band.bottom, start) : text.length;
   if (start >= end) return null;
 
-  range.setStart(node, start);
-  range.setEnd(node, end);
-  const clippedRect = range.getBoundingClientRect();
-  if (clippedRect.width === 0 || !overlaps(clippedRect, band)) return null;
+  let clippedRect = rect;
+  if (clippedVertically) {
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    clippedRect = range.getBoundingClientRect();
+    if (clippedRect.width === 0 || !overlaps(clippedRect, band)) return null;
+  }
 
-  const lineOccluders = hitOccluders.filter((occ) => overlaps(clippedRect, occ));
+  if (clippedRect.height <= SINGLE_LINE_MAX_HEIGHT && !text.slice(start, end).includes("\n")) {
+    region.probeRect(clippedRect, band);
+  } else {
+    region.probeRects(range.getClientRects(), band);
+  }
+  const lineOccluders = region.occluders.filter((occ) => overlaps(clippedRect, occ));
   if (
     clippedRect.left >= band.left &&
     clippedRect.right <= band.right &&
@@ -332,12 +406,12 @@ function textInBand(
   return pieces.length === 0 ? null : { text: pieces.join(" "), rect: clippedRect };
 }
 
-function visibleText(rows: Iterable<Element>, band: Band, occluders: ReadonlyArray<Band>): string {
+function visibleText(rows: Iterable<Element>, region: DisplayedRegion): string {
   let text = "";
   let last: DOMRect | null = null;
   const walk = (node: Node, band: Band) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      const piece = textInBand(node as Text, band, occluders);
+      const piece = textInBand(node as Text, band, region);
       if (!piece) return;
       const apart =
         last !== null &&
@@ -364,7 +438,7 @@ function visibleText(rows: Iterable<Element>, band: Band, occluders: ReadonlyArr
       hasBox && getComputedStyle(element).overflow !== "visible" ? intersect(rect, band) : band;
     for (const child of (element.shadowRoot ?? element).childNodes) walk(child, inside);
   };
-  for (const row of rows) walk(row, band);
+  for (const row of rows) walk(row, region.band);
   return text;
 }
 
@@ -382,9 +456,7 @@ function readTimeline(scrollNode: HTMLElement, region: DisplayedRegion): LiveVoi
   });
   return {
     shows: atEnd === false ? "earlier" : "latest",
-    visibleText:
-      visibleText(messages, region.band, region.occluders).trim() ||
-      visibleText(rows, region.band, region.occluders),
+    visibleText: visibleText(messages, region).trim() || visibleText(rows, region),
   };
 }
 
