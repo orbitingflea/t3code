@@ -23,6 +23,7 @@ import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -565,10 +566,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           });
           assert.strictEqual(renameCount, 1);
 
+          const settled = yield* Effect.forkChild(sink.commitHookSettled);
+          yield* Effect.yieldNow;
+          assert.isUndefined(settled.pollUnsafe());
           yield* Deferred.succeed(releaseFirstRename, undefined);
+          yield* Fiber.join(settled);
+          assert.strictEqual(renameCount, 2);
         }).pipe(Effect.provide(gatedLayer));
 
-        assert.strictEqual(renameCount, 2);
         assert.isTrue(quiescence.isIdle());
 
         yield* expectPublishedSession({

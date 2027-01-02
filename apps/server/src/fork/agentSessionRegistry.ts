@@ -9,6 +9,7 @@ import { EventId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import type * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -122,10 +123,11 @@ export const makeCommitHook = Effect.gen(function* () {
           ...(scheduledTurn ? { scheduledTurn } : {}),
           ...(runId === undefined ? {} : { runId }),
         });
-        yield* writeFileStringAtomically({
-          filePath,
-          contents: `${encoded}\n`,
-        }).pipe(
+        const contents = `${encoded}\n`;
+        // The write syncs the disk, and the next prompt waits for it. Most turns change nothing.
+        const current = yield* fileSystem.readFileString(filePath).pipe(Effect.option);
+        if (Option.contains(current, contents)) return;
+        yield* writeFileStringAtomically({ filePath, contents }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
@@ -305,7 +307,17 @@ export const makeCommitHook = Effect.gen(function* () {
     });
   });
 
+  const settled = Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    const offered = yield* Queue.offer(queue, {
+      records: [],
+      releaseQueued: () => Deferred.doneUnsafe(reached, Effect.void),
+    });
+    if (offered) yield* Deferred.await(reached);
+  });
+
   return {
+    settled,
     handles: isHandledEvent,
     prepare,
   } satisfies StoredEventsCommitHook;
