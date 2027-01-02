@@ -801,7 +801,10 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
   const initialize = yield* client.request("initialize", buildCodexInitializeParams());
   yield* client.notify("initialized", undefined);
-  const skillRoot = resolveCodexSkillRoot(input.environment);
+  const hostEnvironment = yield* HostProcess.Environment;
+  const skillRoot = resolveCodexSkillRoot(
+    extendEnv ? { ...hostEnvironment, ...environment } : environment,
+  );
   if (skillRoot) {
     yield* client.request("skills/extraRoots/set", { extraRoots: [skillRoot] });
   }
