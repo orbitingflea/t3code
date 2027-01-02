@@ -20,6 +20,12 @@ interface SafeAreaInsets {
   readonly left: number;
 }
 
+interface MeasuredMessageTextSegment {
+  readonly textTop: number;
+  readonly textBottom: number;
+  readonly readMarkdown: () => string;
+}
+
 export function resolveMessageTextBounds(
   rowFrame: VerticalFrame,
   textFrame: VerticalFrame | undefined,
@@ -32,6 +38,19 @@ export function resolveMessageTextBounds(
   return valid
     ? { textTop: textFrame.y, textBottom: textFrame.y + textFrame.height }
     : { textTop: 0, textBottom: 0 };
+}
+
+export function resolveMessageTextSegments(
+  rowFrame: VerticalFrame,
+  segments: ReadonlyArray<{
+    readonly frame: VerticalFrame | undefined;
+    readonly readMarkdown: () => string;
+  }>,
+): ReadonlyArray<MeasuredMessageTextSegment> {
+  return segments.flatMap(({ frame, readMarkdown }) => {
+    const { textTop, textBottom } = resolveMessageTextBounds(rowFrame, frame);
+    return textBottom > textTop ? [{ textTop, textBottom, readMarkdown }] : [];
+  });
 }
 
 function hasSafeAreaInset(insets: SafeAreaInsets): boolean {
@@ -61,6 +80,8 @@ interface MeasuredMessage {
   /** Vertical bounds of the message's text when the row also shows images or controls. */
   readonly textTop?: number;
   readonly textBottom?: number;
+  /** Measured text segments when a row interleaves text with non-text controls. */
+  readonly textSegments?: ReadonlyArray<MeasuredMessageTextSegment>;
   readonly readMarkdown: () => string;
 }
 
@@ -77,17 +98,23 @@ export function describeChatScreen(input: {
   const { top, bottom, lastKey, rows } = input;
   if (lastKey === undefined) return { shows: "nothing" };
   const visibleText = rows
-    .map((row) => ({
-      row,
-      textTop: row.textTop ?? row.top,
-      textBottom: row.textBottom ?? row.bottom,
-    }))
+    .flatMap((row) =>
+      row.textSegments !== undefined
+        ? row.textSegments
+        : [
+            {
+              textTop: row.textTop ?? row.top,
+              textBottom: row.textBottom ?? row.bottom,
+              readMarkdown: row.readMarkdown,
+            },
+          ],
+    )
     .filter(
       ({ textTop, textBottom }) => textBottom > top && textTop < bottom && textBottom > textTop,
     )
     .sort((a, b) => a.textTop - b.textTop)
-    .map(({ row, textTop, textBottom }) => {
-      const text = markdownVisibleText(row.readMarkdown());
+    .map(({ textTop, textBottom, readMarkdown }) => {
+      const text = markdownVisibleText(readMarkdown());
       const at = (y: number) =>
         Math.round(Math.min(1, Math.max(0, (y - textTop) / (textBottom - textTop))) * text.length);
       return text.slice(at(top), at(bottom));

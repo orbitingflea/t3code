@@ -12,7 +12,7 @@ import { environmentThreadShells } from "../../state/threads.ts";
 import {
   describeChatScreen,
   isRowAttachedToWindow,
-  resolveMessageTextBounds,
+  resolveMessageTextSegments,
 } from "./chatScreen.logic.ts";
 
 interface Chat {
@@ -27,9 +27,13 @@ interface ShownMessage {
   readonly readMarkdown: () => string;
 }
 
+interface ShownMessageText {
+  readonly readMarkdown?: (() => string) | undefined;
+}
+
 const focusedChats = new Set<Chat>();
 const messages = new Map<View, ShownMessage>();
-const textViews = new Map<string, View>();
+const textViews = new Map<string, Map<View, ShownMessageText>>();
 const composers = new Map<string, View>();
 
 const messageTextKey = (threadKey: string, key: string) => `${threadKey}\0${key}`;
@@ -54,11 +58,25 @@ export function registerShownMessage(view: View, message: ShownMessage): () => v
   return () => void messages.delete(view);
 }
 
-export function registerShownMessageText(view: View, threadKey: string, key: string): () => void {
+export function registerShownMessageText(
+  view: View,
+  threadKey: string,
+  key: string,
+  readMarkdown?: () => string,
+): () => void {
   const mapKey = messageTextKey(threadKey, key);
-  textViews.set(mapKey, view);
+  let views = textViews.get(mapKey);
+  if (views === undefined) {
+    views = new Map();
+    textViews.set(mapKey, views);
+  }
+  const entry: ShownMessageText = { readMarkdown };
+  views.set(view, entry);
   return () => {
-    if (textViews.get(mapKey) === view) textViews.delete(mapKey);
+    const current = textViews.get(mapKey);
+    if (current?.get(view) !== entry) return;
+    current.delete(view);
+    if (current.size === 0) textViews.delete(mapKey);
   };
 }
 
@@ -88,15 +106,23 @@ function readChat({ ref, root, readLastMessageKey }: Chat): LiveVoiceScreen {
     ) {
       return [];
     }
-    const textFrame = textViews.get(messageTextKey(threadKey, message.key))?.getFrameInWindow();
-    const { textTop, textBottom } = resolveMessageTextBounds(rowFrame, textFrame);
+    const registeredTexts = textViews.get(messageTextKey(threadKey, message.key));
+    const textSegments =
+      registeredTexts === undefined
+        ? []
+        : resolveMessageTextSegments(
+            rowFrame,
+            [...registeredTexts].map(([textView, entry]) => ({
+              frame: textView.getFrameInWindow(),
+              readMarkdown: entry.readMarkdown ?? message.readMarkdown,
+            })),
+          );
     return [
       {
         ...message,
         top: rowFrame.y,
         bottom: rowFrame.y + rowFrame.height,
-        textTop,
-        textBottom,
+        textSegments,
       },
     ];
   });
