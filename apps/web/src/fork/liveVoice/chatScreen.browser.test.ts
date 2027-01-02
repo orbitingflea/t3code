@@ -84,10 +84,13 @@ it("excludes text covered by a floating preview or clipped horizontally in a cod
   const scroll = page.querySelector<HTMLElement>("#scroll")!;
   const code = page.querySelector<HTMLElement>("#code")!;
   const unregister = registerChatTimeline(scroll, () => scopedThreadKey(target));
+  const host = document.createElement("div");
+  host.style.display = "contents";
   const preview = document.createElement("div");
   preview.style.cssText =
     "position:fixed;left:0;top:100px;width:400px;height:100px;background:white";
-  page.append(preview);
+  host.append(preview);
+  document.body.append(host);
   try {
     const first = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
     expect(first).toContain("top visible text");
@@ -101,8 +104,16 @@ it("excludes text covered by a floating preview or clipped horizontally in a cod
     expect(scrolled).toContain("HIDDEN");
     expect(scrolled).toContain("SECRET");
     expect(scrolled).not.toContain("012345");
+    expect(scrolled).not.toContain("lower hidden behind preview");
+
+    host.style.display = "block";
+    host.style.height = "0px";
+    const portaled = readChatScreen(target).visibleText?.replace(/\s+/gu, " ") ?? "";
+    expect(portaled).toContain("top visible text");
+    expect(portaled).not.toContain("lower hidden behind preview");
   } finally {
     unregister();
+    host.remove();
     page.remove();
   }
 });

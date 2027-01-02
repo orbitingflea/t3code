@@ -54,16 +54,31 @@ function coveringElement(
   scrollNode: HTMLElement,
   doc: Document,
   view: Window,
+  x: number,
+  y: number,
 ): Element {
   let cover = hit;
   while (
     cover.parentElement !== null &&
     cover.parentElement !== doc.body &&
     cover.parentElement !== doc.documentElement &&
-    !cover.parentElement.contains(scrollNode) &&
-    view.getComputedStyle(cover.parentElement).pointerEvents !== "none"
+    !cover.parentElement.contains(scrollNode)
   ) {
-    cover = cover.parentElement;
+    const parent = cover.parentElement;
+    const style = view.getComputedStyle(parent);
+    if (style.pointerEvents === "none" || style.display === "contents") break;
+    const rect = parent.getBoundingClientRect();
+    if (
+      rect.width <= 0 ||
+      rect.height <= 0 ||
+      x < rect.left ||
+      x > rect.right ||
+      y < rect.top ||
+      y > rect.bottom
+    ) {
+      break;
+    }
+    cover = parent;
   }
   return cover;
 }
@@ -94,7 +109,7 @@ function displayedRegion(scrollNode: HTMLElement): DisplayedRegion | null {
       if (scrollNode.contains(hit)) {
         uncoveredCount += 1;
       } else if (hit !== null) {
-        covers.add(coveringElement(hit, scrollNode, doc, view));
+        covers.add(coveringElement(hit, scrollNode, doc, view, x, y));
       }
     }
   }
