@@ -27,7 +27,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
-import { TimelineRowCtx } from "../../components/chat/timelineRowContext";
+import {
+  TimelineRowCtx,
+  type TimelineRowSharedState,
+} from "../../components/chat/timelineRowContext";
 import { SpokenMessageTimelineRow } from "./SpokenMessageTimelineRow";
 import { SpokenCallSettingsPopover } from "./SpokenCallSettingsPopover";
 import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
@@ -1154,19 +1157,65 @@ describe("Live voice UI", () => {
   });
 
   it("renders spoken calls as Markdown with the cutoff marker in place", async () => {
+    const environmentId = EnvironmentId.make("env-spoken");
+    const threadId = ThreadId.make("thread-spoken");
+    const timelineRowContext: TimelineRowSharedState = {
+      stale: false,
+      pendingApprovals: new Map(),
+      respondingRequestIds: [],
+      canOperateThread: false,
+      onRespondToApproval: undefined,
+      onCiteAssistantText: undefined,
+      onAskAssistantTextInSideChat: undefined,
+      citationRequest: null,
+      onReplyToResponse: undefined,
+      listRef: { current: null },
+      timestampFormat: "locale",
+      routeThreadKey: `${environmentId}:${threadId}`,
+      threadRef: { environmentId, threadId },
+      readAloudEnabled: false,
+      markdownCwd: undefined,
+      resolvedTheme: "light",
+      workspaceRoot: undefined,
+      skills: [],
+      runs: [],
+      activeThreadEnvironmentId: environmentId,
+      onRevertToTurnCount: () => {},
+      onUseArtifactTemplate: () => {},
+      onSendAppMessage: undefined,
+      onAppFullscreenChange: () => {},
+      onRunShellCommand: undefined,
+      findActive: false,
+      onImageExpand: () => {},
+      onOpenToolDiff: undefined,
+      renderHtmlRender: undefined,
+      turnItemSource: undefined,
+      onOpenThread: () => {},
+      workflowOpening: null,
+      onForkFromRun: undefined,
+      onToggleTurnFold: () => {},
+      onToggleAttemptFold: () => {},
+      onFileOpen: () => {},
+      onFileDownload: () => {},
+      openPullRequest: () => {},
+      onToggleWorkGroup: () => {},
+      onToggleWorkEntry: () => {},
+      onCancelWorktreeSetup: null,
+      retryableWorkspacePreparationRunIds: new Set(),
+      onRetryWorkspacePreparation: null,
+      onWorktreeSetupWorkLocally: null,
+      onOpenWorktreeSetupTerminal: null,
+      workGroupViewState: {
+        scrollPositions: new Map(),
+        expandedEntries: new Set(),
+      },
+    };
+    const threadLinkText = "[First. Second](t3-thread://v2/env-spoken/thread-other) Third.";
+    const fencedCodeText = "```ts\nconst value = 1;\n```\nAfter code.";
+    const tableText = "| Name | Value |\n| --- | --- |\n| Alpha | One |\n| Beta | Two |";
+
     await using screen = await render(
-      <TimelineRowCtx
-        value={
-          {
-            threadRef: {
-              environmentId: EnvironmentId.make("env-spoken"),
-              threadId: ThreadId.make("thread-spoken"),
-            },
-            markdownCwd: undefined,
-            skills: [],
-          } as never
-        }
-      >
+      <TimelineRowCtx value={timelineRowContext}>
         <SpokenMessageTimelineRow
           row={{
             kind: "spoken-message",
@@ -1211,13 +1260,57 @@ describe("Live voice UI", () => {
             },
           }}
         />
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-4",
+            createdAt: "2026-12-24T00:00:03.000Z",
+            spokenMessage: {
+              status: "interrupted",
+              text: threadLinkText,
+              heardCount: 1,
+              totalSentences: 3,
+              cutoffCharIndex: "[First.".length,
+              interruptReason: "barge_in",
+            },
+          }}
+        />
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-5",
+            createdAt: "2026-12-24T00:00:04.000Z",
+            spokenMessage: {
+              status: "interrupted",
+              text: fencedCodeText,
+              heardCount: 3,
+              totalSentences: 4,
+              cutoffCharIndex: "```ts\nconst value = 1;\n```".length,
+              interruptReason: "barge_in",
+            },
+          }}
+        />
+        <SpokenMessageTimelineRow
+          row={{
+            kind: "spoken-message",
+            id: "spoken-6",
+            createdAt: "2026-12-24T00:00:05.000Z",
+            spokenMessage: {
+              status: "interrupted",
+              text: tableText,
+              heardCount: 3,
+              totalSentences: 4,
+              cutoffCharIndex: "| Name | Value |\n| --- | --- |\n| Alpha | One |".length,
+              interruptReason: "barge_in",
+            },
+          }}
+        />
       </TimelineRowCtx>,
     );
 
     await expect.element(screen.getByText("All done.")).toBeVisible();
-    const [completed, interrupted, unheard] = document.querySelectorAll(
-      '[data-testid="spoken-call-message"]',
-    );
+    const [completed, interrupted, unheard, threadLink, fencedCode, table] =
+      document.querySelectorAll('[data-testid="spoken-call-message"]');
     expect(completed?.querySelector("strong")?.textContent).toBe("All done.");
     expect(completed?.textContent).not.toContain("[Stopped here]");
     expect(interrupted?.querySelectorAll("li")).toHaveLength(2);
@@ -1225,6 +1318,19 @@ describe("Live voice UI", () => {
     expect(interrupted?.querySelectorAll("li")[1]?.textContent).toBe("Third title");
     expect(unheard?.querySelector("p")?.textContent).toBe("[Stopped here]");
     expect(unheard?.querySelector("ol > li")?.textContent).toBe("Never heard");
+    expect(threadLink?.querySelector('[data-slot="context-chip-label"]')?.textContent).toBe(
+      "First. Second",
+    );
+    expect(threadLink?.querySelector("p")?.textContent).toBe("First. Second [Stopped here] Third.");
+    expect(fencedCode?.querySelector("pre code")?.textContent?.trim()).toBe("const value = 1;");
+    expect(Array.from(fencedCode?.querySelectorAll("p") ?? [], (p) => p.textContent)).toEqual([
+      "[Stopped here]",
+      "After code.",
+    ]);
+    expect(table?.querySelectorAll("tbody tr")).toHaveLength(2);
+    expect(table?.querySelectorAll("tbody tr")[0]?.querySelectorAll("td")[1]?.textContent).toBe(
+      "One [Stopped here]",
+    );
   });
 
   it("persists the 3-in-1 voice mode choice via chevron and right-click, and handles temporary fallbacks", async () => {
