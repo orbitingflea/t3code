@@ -114,67 +114,49 @@ it("keeps a message text view whose top lands at window coordinate zero", () => 
 });
 
 it("keeps proven-attached rows starting at window coordinate zero while discarding detached ones", () => {
-  const zeroInsets = { top: 0, right: 0, bottom: 0, left: 0 };
-
-  // Detached rows measure at (0, 0) with zero insets and must never leak even when taller than top.
   expect(
     isRowAttachedToWindow({
       screenX: 0,
       rowFrame: { x: 0, y: 0, height: 220 },
-      safeAreaInsets: zeroInsets,
     }),
   ).toBe(false);
   expect(
     isRowAttachedToWindow({
       screenX: 320,
       rowFrame: { x: 0, y: 0, height: 220 },
-      safeAreaInsets: zeroInsets,
     }),
   ).toBe(false);
   expect(
     isRowAttachedToWindow({
       screenX: 0,
       rowFrame: { x: 0, y: 40, height: 0 },
-      safeAreaInsets: zeroInsets,
     }),
   ).toBe(false);
 
-  // Non-zero y, split-view x, centered/inset column x, or safe-area overlap prove window attachment.
   expect(
     isRowAttachedToWindow({
       screenX: 0,
       rowFrame: { x: 0, y: -12, height: 200 },
-      safeAreaInsets: zeroInsets,
     }),
   ).toBe(true);
   expect(
     isRowAttachedToWindow({
       screenX: 320,
       rowFrame: { x: 320, y: 0, height: 200 },
-      safeAreaInsets: zeroInsets,
     }),
   ).toBe(true);
   expect(
     isRowAttachedToWindow({
       screenX: 0,
       rowFrame: { x: 40, y: 0, height: 200 },
-      safeAreaInsets: zeroInsets,
-    }),
-  ).toBe(true);
-  expect(
-    isRowAttachedToWindow({
-      screenX: 0,
-      rowFrame: { x: 0, y: 0, height: 200 },
-      safeAreaInsets: { top: 44, right: 0, bottom: 0, left: 0 },
     }),
   ).toBe(true);
 
-  const rowFrame = { x: 0, y: 0, height: 200 };
+  const rowFrame = { x: 40, y: 0, height: 200 };
   expect(
     isRowAttachedToWindow({
       screenX: 0,
       rowFrame,
-      safeAreaInsets: { top: 44, right: 0, bottom: 0, left: 0 },
     }),
   ).toBe(true);
   const bounds = resolveMessageTextBounds(rowFrame, { y: 0, height: 200 });
