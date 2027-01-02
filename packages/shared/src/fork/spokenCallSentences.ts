@@ -1,6 +1,8 @@
 import { GFM, parser as markdownParser } from "@lezer/markdown";
 
+import { decodeMarkdownString } from "../markdownLinks.ts";
 import { parseThreadLinkHref } from "../threadLinks.ts";
+import { parseUrl } from "../url.ts";
 
 export interface SpokenCallSentenceSpan {
   readonly text: string;
@@ -29,7 +31,7 @@ type MarkdownNode = ReturnType<MarkdownTree["resolveInner"]>;
 const INLINE_LINK_NODE_NAMES = new Set(["Link", "Image", "Autolink", "URL"]);
 const TABLE_ROW_NODE_NAMES = new Set(["TableHeader", "TableRow"]);
 const LIST_MARKER_RE = /(?:[-*+]|\d+[.)])(?=\s|$)/g;
-const CONTAINER_PREFIX_RE = /^(?:[ \t]*>(?=[ \t]|$)|[ \t]*(?:[-*+]|\d+[.)])(?=[ \t]|$)|[ \t]+)*/;
+const CONTAINER_PREFIX_RE = /^(?:[ \t]*>|[ \t]*(?:[-*+]|\d+[.)])(?=[ \t]|$)|[ \t]+)*/;
 
 function findAncestor(
   node: MarkdownNode,
@@ -232,6 +234,12 @@ function insertCutoffAroundFencedCode(
   return null;
 }
 
+function isThreadLinkHref(rawHref: string): boolean {
+  const href = decodeMarkdownString(rawHref);
+  const origin = parseUrl(href)?.origin;
+  return parseThreadLinkHref(href, origin && origin !== "null" ? [origin] : []) !== null;
+}
+
 function adjustCutoffOutOfInlineLinks(
   text: string,
   tree: MarkdownTree,
@@ -258,7 +266,7 @@ function adjustCutoffOutOfInlineLinks(
       if (
         !inLabel ||
         resolved.labelIsReferenceKey ||
-        parseThreadLinkHref(resolved.href) !== null ||
+        isThreadLinkHref(resolved.href) ||
         getDefinedDestinations().has(CUTOFF_MARKER_LABEL)
       ) {
         adjusted = cur.to;

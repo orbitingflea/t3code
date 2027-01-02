@@ -115,6 +115,18 @@ describe("spokenCallMessageMarkdown", () => {
     expect(interruptedAfterSentences(collidingRefDef, 1)).toBe(
       "See [First. Second](https://example.com) [Stopped here] next.\n\n[stopped here]: https://other.example",
     );
+
+    const selfHostedThreadLink =
+      "See [First. Second](https://selfhosted.example/threads/env-1/thread-1) next.";
+    expect(interruptedAfterSentences(selfHostedThreadLink, 1)).toBe(
+      "See [First. Second](https://selfhosted.example/threads/env-1/thread-1) [Stopped here] next.",
+    );
+
+    const entityEncodedHostedLink =
+      "See [First. Second](https://app.t3.codes/threads/env-1/thread&#45;1) next.";
+    expect(interruptedAfterSentences(entityEncodedHostedLink, 1)).toBe(
+      "See [First. Second](https://app.t3.codes/threads/env-1/thread&#45;1) [Stopped here] next.",
+    );
   });
 
   it("preserves opening code fences in ordered and nested lists", () => {
@@ -175,6 +187,15 @@ describe("spokenCallMessageMarkdown", () => {
         ]);
       }
     }
+
+    const tightBlockquoteFence = "1. >~~~ts\n   >const a = 1;\n   >~~~\n   >After code.";
+    const tightResult = interruptedAfterSentences(tightBlockquoteFence, 1);
+    expect(tightResult).toBe(
+      "1. >[Stopped here]\n   >\n   >~~~ts\n   >const a = 1;\n   >~~~\n   >After code.",
+    );
+    const tightAst = parseMdast(tightResult);
+    expect(tightAst.children).toHaveLength(1);
+    expect(tightAst.children[0]?.type).toBe("list");
   });
 
   it("keeps closing and opening code fences valid when playback stops on a fence line", () => {
