@@ -3961,6 +3961,66 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const isAnyAwaitedOutlivingTool = (tool: AcpToolCallState): boolean =>
           !isAnyDaemonTool(tool) && flavor.toolOutlivesPrompt?.(tool) === true;
 
+        const isLiveDaemonTool = (
+          owner: ActiveAcpTurn | null | undefined,
+          tool: AcpToolCallState,
+        ): boolean => {
+          if (owner == null || !isTurnDaemonTool(owner, tool)) return false;
+          const status = toolStatus(tool.status);
+          if (status !== "pending" && status !== "running") return false;
+          if (
+            idlePinTracker.isTrackedOrEndedDaemon(owner.nativeThreadId, tool.toolCallId) &&
+            !idlePinTracker.isTracked(owner.nativeThreadId, tool.toolCallId)
+          ) {
+            return false;
+          }
+          return true;
+        };
+
+        const hasRunningDaemonTools = Effect.fnUntraced(function* (
+          sessionId: string,
+          context?: ActiveAcpTurn | null,
+        ) {
+          if (idlePinTracker.readState(sessionId).active) return true;
+          if (
+            context != null &&
+            context.nativeThreadId === sessionId &&
+            context.tools.values().some((tool) => isLiveDaemonTool(context, tool))
+          ) {
+            return true;
+          }
+          const detached = yield* Ref.get(detachedUnawaitedTools);
+          for (const [toolCallId, owner] of detached) {
+            if (owner.nativeThreadId !== sessionId) continue;
+            const tool = owner.tools.get(toolCallId);
+            if (tool !== undefined && isLiveDaemonTool(owner, tool)) return true;
+          }
+          return false;
+        });
+
+        const isDaemonProgressUpdate = (
+          context: ActiveAcpTurn,
+          update: EffectAcpSchema.SessionUpdate,
+        ): boolean => {
+          if (update.sessionUpdate !== "tool_call_update") return false;
+          const activeTool = context.tools.get(update.toolCallId);
+          if (activeTool !== undefined) {
+            return (
+              (update.status === undefined || update.status === "in_progress") &&
+              isLiveDaemonTool(context, activeTool)
+            );
+          }
+          const detachedOwner = Ref.getUnsafe(detachedUnawaitedTools).get(update.toolCallId);
+          if (
+            detachedOwner === undefined ||
+            detachedOwner.nativeThreadId !== context.nativeThreadId
+          ) {
+            return false;
+          }
+          const detachedTool = detachedOwner.tools.get(update.toolCallId);
+          return detachedTool !== undefined && isTurnDaemonTool(detachedOwner, detachedTool);
+        };
+
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
           !isAnyDaemonTool(tool) &&
@@ -3973,13 +4033,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (
             context.replyOpen ||
             flavor.steersWithPrompt === undefined ||
-            update.sessionUpdate !== "tool_call_update" ||
-            (update.status !== undefined && update.status !== "in_progress")
+            update.sessionUpdate !== "tool_call_update"
           ) {
             return false;
           }
+          if (isDaemonProgressUpdate(context, update)) return true;
+          if (update.status !== undefined && update.status !== "in_progress") {
+            return false;
+          }
           const tool = context.tools.get(update.toolCallId);
-          return tool !== undefined && isDetachableOpenPromptCommand(tool);
+          if (tool !== undefined) return isDetachableOpenPromptCommand(tool);
+          const detachedOwner = Ref.getUnsafe(detachedUnawaitedTools).get(update.toolCallId);
+          if (
+            detachedOwner === undefined ||
+            detachedOwner.nativeThreadId !== context.nativeThreadId
+          ) {
+            return false;
+          }
+          const detachedTool = detachedOwner.tools.get(update.toolCallId);
+          return detachedTool !== undefined && isDetachableOpenPromptCommand(detachedTool);
         };
 
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
@@ -4416,6 +4488,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ) {
               return;
             }
+            if (
+              notification !== undefined &&
+              notification.sessionId === context.nativeThreadId &&
+              isDaemonProgressUpdate(context, notification.update)
+            ) {
+              return;
+            }
             context.lastProgressAt = yield* Clock.currentTimeMillis;
           });
         const closeAgentRequest = (agentRequests: Set<string>, requestId: string) =>
@@ -4435,6 +4514,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           holdExpiredCommandIds.clear();
           if (active !== null) {
             for (const toolCallId of active.unawaitedToolCallIds) owners.set(toolCallId, active);
+            for (const tool of active.tools.values()) {
+              if (isTurnDaemonTool(active, tool)) owners.set(tool.toolCallId, active);
+            }
           }
           for (const [toolCallId, owner] of owners) {
             const tool = owner.tools.get(toolCallId);
@@ -12468,10 +12550,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (
                   canDetachOpenPromptCommands &&
                   (context.tools.values().some(isDetachableOpenPromptCommand) ||
-                    (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId)))
+                    (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId)) ||
+                    (yield* hasRunningDaemonTools(context.nativeThreadId, context)))
                 ) {
                   context.unsettledReplyVerifyFiber = undefined;
                   yield* keepAwaitingTools(context, isDetachableOpenPromptCommand);
+                  if (recorded !== "completed") {
+                    yield* detachUnawaitedTools(context);
+                  }
                   // Keep agy and its running commands alive; releasing foregroundIdle lets
                   // queued turns send a new prompt without cancelling background work.
                   yield* Deferred.succeed(context.foregroundIdle, undefined);
@@ -12692,7 +12778,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           for (const tool of context.tools.values()) {
             if (ignoreTool?.(tool) === true) continue;
             const status = toolStatus(tool.status);
-            if (status === "pending" || status === "running" || status === "waiting") return true;
+            if (status === "waiting") return true;
+            if (isTurnDaemonTool(context, tool)) continue;
+            if (status === "pending" || status === "running") return true;
           }
           for (const subagent of context.subagents.values()) {
             if (acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) return true;
@@ -13448,6 +13536,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const hasLiveWork = Effect.gen(function* () {
                     return (
                       (yield* hasRunningCommands) ||
+                      (yield* hasRunningDaemonTools(context.nativeThreadId, context)) ||
                       (yield* pendingBackgroundWork({ forNewSession: true }))
                     );
                   });
@@ -13547,9 +13636,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     context.promptSettledStatus = status;
                   }
                   if (failure !== undefined) {
+                    const keepsDaemonTools =
+                      !(yield* Ref.get(runtimeRestartRequired)) &&
+                      (yield* hasRunningDaemonTools(context.nativeThreadId, context));
                     if (keepsRunningCommands) {
                       // The run decides whether to keep reading as soon as it sees the failure.
                       yield* keepAwaitingTools(context, isDetachableOpenPromptCommand);
+                      yield* detachUnawaitedTools(context);
+                    } else if (keepsDaemonTools) {
                       yield* detachUnawaitedTools(context);
                     }
                     yield* terminalizeOpenForegroundTools(context, "failed", {
