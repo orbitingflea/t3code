@@ -96,6 +96,13 @@ function mergeHistoryPayloads(responses: ReadonlyArray<HistoryPayload>): History
   };
 }
 
+const UNREACHABLE_TRANSPORT_CODES = new Set([
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+]);
 const RESET_TRANSPORT_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
 const TIMEOUT_TRANSPORT_CODES = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT"]);
 
@@ -115,9 +122,13 @@ function describeFailure(error: unknown, timeout: string): string {
     if (code !== undefined && RESET_TRANSPORT_CODES.has(code)) {
       return "The connection to the quota pool closed unexpectedly.";
     }
-    if (error.reason._tag === "TransportError" || code !== undefined) {
+    if (
+      (code !== undefined && UNREACHABLE_TRANSPORT_CODES.has(code)) ||
+      (code === undefined && error.reason._tag === "TransportError")
+    ) {
       return "Could not reach the quota pool.";
     }
+    if (code !== undefined) return `The quota pool request failed (${code}).`;
   }
   return "The quota pool request failed.";
 }

@@ -153,11 +153,18 @@ it("retries immediately when pool coverage is lost after a failed full refresh",
 it("classifies empty usage limits by selected environment connection phase", () => {
   const a = EnvironmentId.make("env-a");
   const b = EnvironmentId.make("env-b");
-  const env = (label: string, phase: "connected" | "reconnecting" | "offline") => ({
-    entry: { target: { label } },
+  const env = (
+    label: string,
+    phase: "connected" | "reconnecting" | "offline" | "available",
+    enabled = true,
+  ) => ({
+    entry: { enabled, target: { label } },
     connection: { phase },
   });
   expect(usageLimitsEmptyState(new Map())).toEqual({ kind: "no-selection" });
+  expect(usageLimitsEmptyState(new Map([[a, env("Laptop", "available", false)]]))).toEqual({
+    kind: "no-selection",
+  });
   expect(usageLimitsEmptyState(new Map([[a, env("Laptop", "connected")]]))).toEqual({
     kind: "no-limits",
   });
@@ -179,7 +186,7 @@ it("classifies empty usage limits by selected environment connection phase", () 
       ]),
     ),
   ).toEqual({
-    kind: "reconnecting",
+    kind: "disconnected",
     environmentIds: [a, b],
     labels: ["Laptop", "Desktop"],
   });

@@ -120,13 +120,16 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
+  const retryableIds = selected
+    .filter(([, presentation]) => presentation.entry.enabled !== false)
+    .map(([environmentId]) => environmentId);
   const refresh = async () => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
     try {
       if (connectedIds.length === 0) {
-        for (const [environmentId] of selected) {
+        for (const environmentId of retryableIds) {
           reconnectEnvironment(environmentId);
         }
         return;
@@ -303,7 +306,10 @@ export function PoolWindowRow(props: {
                       {displayed > refillPercent ? (
                         <View layout={{ flex: displayed - refillPercent }} />
                       ) : null}
-                      <View layout={{ flex: refillPercent }} style={{ background: bar.refill }} />
+                      <View
+                        layout={{ flex: refillPercent }}
+                        style={{ background: bar.usedRefill }}
+                      />
                       {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
                     </>
                   ) : (

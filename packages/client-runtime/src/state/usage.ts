@@ -97,17 +97,23 @@ export function usageLimitsEmptyState(
     EnvironmentId,
     {
       readonly connection: { readonly phase: EnvironmentPresentation["connection"]["phase"] };
-      readonly entry: { readonly target: { readonly label: string } };
+      readonly entry: {
+        readonly enabled?: boolean;
+        readonly target: { readonly label: string };
+      };
     }
   >,
 ): UsageLimitsEmptyState {
-  if (presentations.size === 0) return { kind: "no-selection" };
+  const active = [...presentations].filter(
+    ([, presentation]) => presentation.entry.enabled !== false,
+  );
+  if (active.length === 0) return { kind: "no-selection" };
   const unreachable: Array<{
     readonly id: EnvironmentId;
     readonly label: string;
     readonly reconnecting: boolean;
   }> = [];
-  for (const [id, presentation] of presentations) {
+  for (const [id, presentation] of active) {
     const phase = presentation.connection.phase;
     if (phase === "connected") continue;
     unreachable.push({
@@ -118,7 +124,7 @@ export function usageLimitsEmptyState(
   }
   if (unreachable.length === 0) return { kind: "no-limits" };
   return {
-    kind: unreachable.some((entry) => entry.reconnecting) ? "reconnecting" : "disconnected",
+    kind: unreachable.every((entry) => entry.reconnecting) ? "reconnecting" : "disconnected",
     environmentIds: unreachable.map((entry) => entry.id),
     labels: unreachable.map((entry) => entry.label),
   };

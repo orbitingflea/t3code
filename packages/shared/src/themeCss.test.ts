@@ -91,7 +91,12 @@ describe("themeCssWithoutDeclarations", () => {
         const colors = usageLimitBarColors({ card, subtle, accent });
         expect(themeColorContrastRatio(colors.track, card)).toBeGreaterThanOrEqual(1.45);
         expect(themeColorContrastRatio(colors.fill, colors.track)).toBeGreaterThanOrEqual(3);
+        expect(themeColorContrastRatio(colors.fill, colors.refill)).toBeGreaterThanOrEqual(3);
         expect(themeColorContrastRatio(colors.fill, card)).toBeGreaterThanOrEqual(3);
+        expect(themeColorContrastRatio(colors.usedRefill, colors.track)).toBeGreaterThanOrEqual(3);
+        expect(themeColorContrastRatio(colors.usedRefill, colors.fill)).toBeGreaterThanOrEqual(
+          1.35,
+        );
         expect(themeColorContrastRatio(colors.badgeForeground, colors.fill)).toBeGreaterThanOrEqual(
           4.5,
         );
