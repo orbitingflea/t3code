@@ -87,12 +87,19 @@ interface RecentRollingQuery {
   readonly lastRequestedAtMs: number;
 }
 
+interface ResolvedPoolSource {
+  readonly id: string;
+  readonly config: UsageLimitSourceConfig;
+  readonly bearerKey: string;
+  readonly keyDigest: string;
+}
+
 function isCacheableHistory(result: GetQuotaForecastHistoryResult): boolean {
   return result.sources.length > 0 && result.sources.every((source) => source.error === undefined);
 }
 
 function rollingHistoryCacheKey(
-  poolSources: ReadonlyArray<readonly [string, UsageLimitSourceConfig, string]>,
+  poolSources: ReadonlyArray<ResolvedPoolSource>,
   input: GetQuotaForecastHistoryInput,
   nowSeconds: number,
 ): string | null {
@@ -102,7 +109,7 @@ function rollingHistoryCacheKey(
   const spanSeconds = Math.round((until - input.since) / 60) * 60;
   if (spanSeconds < MIN_ROLLING_SPAN_SECONDS) return null;
   const sourcesKey = poolSources
-    .map(([id, config, keyDigest]) => [id, config.url, config.label ?? "", keyDigest])
+    .map(({ id, config, keyDigest }) => [id, config.url, config.label ?? "", keyDigest])
     .toSorted(([a], [b]) => (a! < b! ? -1 : a! > b! ? 1 : 0));
   return JSON.stringify([
     sourcesKey,
@@ -160,7 +167,9 @@ const makeInternal = Effect.gen(function* () {
     return settingsSecretLiteral(resolved.managementKey);
   });
 
-  const readEnabledPoolSources = Effect.fnUntraced(function* () {
+  const readEnabledPoolSources = Effect.fnUntraced(function* (): Effect.fn.Return<
+    ReadonlyArray<ResolvedPoolSource>
+  > {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.orElseSucceed((): ServerSettings | null => null),
     );
@@ -168,20 +177,22 @@ const makeInternal = Effect.gen(function* () {
       ([, config]) => config.enabled && config.kind === "pool",
     );
     return yield* Effect.forEach(enabled, ([id, config]) =>
-      digest
-        .digestHex(Digest.sha256, textEncoder.encode(JSON.stringify(config.managementKey ?? "")))
-        .pipe(Effect.map((keyDigest) => [id, config, keyDigest] as const)),
+      Effect.gen(function* () {
+        const bearerKey = yield* readBearerKey(config).pipe(Effect.orElseSucceed(() => ""));
+        const keyDigest = yield* digest.digestHex(Digest.sha256, textEncoder.encode(bearerKey));
+        return { id, config, bearerKey, keyDigest };
+      }),
     );
   });
 
   const fetchSources = Effect.fnUntraced(function* (
-    poolSources: ReadonlyArray<readonly [string, UsageLimitSourceConfig, string]>,
+    poolSources: ReadonlyArray<ResolvedPoolSource>,
     input: GetQuotaForecastHistoryInput,
   ): Effect.fn.Return<GetQuotaForecastHistoryResult> {
     const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
     const sources: ReadonlyArray<QuotaForecastHistorySource> = yield* Effect.forEach(
       poolSources,
-      ([rawId, config]) =>
+      ({ id: rawId, config, bearerKey }) =>
         Effect.gen(function* () {
           const sourceId = rawId as UsageLimitSourceId;
           const label = sourceLabel(rawId, config);
@@ -192,7 +203,6 @@ const makeInternal = Effect.gen(function* () {
             points: [],
             error,
           });
-          const bearerKey = yield* readBearerKey(config).pipe(Effect.orElseSucceed(() => ""));
           if (bearerKey.length === 0) {
             return unread(
               typeof config.managementKey === "string"
