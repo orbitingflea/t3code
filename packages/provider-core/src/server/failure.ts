@@ -178,6 +178,7 @@ function curatedCauseMessages(cause: unknown): {
             resetAt: stringField(cause, "resetAt"),
           };
         case "AcpModelSelectionError":
+        case "AcpModelCatalogUnavailableError":
         case "ClaudeAppendSystemPromptFileError":
         case "ClaudeAppendSystemPromptMissingValueError":
         case "ClaudeSettingsLaunchArgError":

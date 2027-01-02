@@ -280,3 +280,46 @@ it.effect("deferred recovery across native sessions", () => {
     Story.emit(Provider.turnCompleted(thread)),
   );
 });
+
+it.effect(
+  "keeps the native session intact when resumeThread fails without an available model list",
+  () => {
+    const story = Story.make({
+      providers: {
+        codex: {
+          scriptResumeThread: true,
+          nativeThreadId: replacement,
+        },
+      },
+    });
+    const catalogError = Object.assign(
+      new Error(
+        'The agent started without an available model list, so it could not select "gemini-4-neon". Check the provider connection and retry.',
+      ),
+      { _tag: "AcpModelCatalogUnavailableError" },
+    );
+    return story(
+      Story.runningTurn(thread, "FIRST"),
+      Story.emit(Provider.assistantMessage(thread, "REPLY")),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.emit(Provider.streamEnded(thread)),
+      Story.advance("8 days"),
+      Story.when(Thread.send(thread, "RETRY_AFTER_OUTAGE")),
+      Story.call(Provider.resumeThread, { nativeThreadId: previousNativeThreadId }),
+      resumeFailure(catalogError),
+      Story.advance("5 seconds"),
+      Story.call(Provider.resumeThread, { nativeThreadId: previousNativeThreadId }),
+      Story.succeed(Provider.resumeThread),
+      Story.turnStarts(thread, "RETRY_AFTER_OUTAGE"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "completed"]),
+      Story.projection(thread, (projection) => {
+        assert.isEmpty(projection.contextHandoffs);
+        assert.equal(
+          projection.providerThreads[0]?.nativeThreadRef?.nativeId,
+          previousNativeThreadId,
+        );
+      }),
+    );
+  },
+);

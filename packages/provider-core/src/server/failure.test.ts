@@ -156,6 +156,24 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
     makeProviderFailure({ cause: Cause.fail(sessionOpenFailure(-32000)) }).message,
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        new ProviderAdapter.ProviderAdapterTurnStartError({
+          driver: ProviderDriverKind.make("antigravity"),
+          threadId: ThreadId.make("thread:empty-catalog"),
+          providerThreadId: ProviderThreadId.make("provider-thread:empty-catalog"),
+          runId: RunId.make("run:empty-catalog"),
+          cause: {
+            _tag: "AcpModelCatalogUnavailableError",
+            message:
+              'The agent started without an available model list, so it could not select "gemini-4-neon". Check the provider connection and retry.',
+          },
+        }),
+      ),
+    }).message,
+    'The agent started without an available model list, so it could not select "gemini-4-neon". Check the provider connection and retry.',
+  );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603, "fetch failed")));
   const details = "MCP private-name initialize failed: HTTP 401: private details";
