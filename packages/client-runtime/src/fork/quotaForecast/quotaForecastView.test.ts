@@ -855,6 +855,72 @@ describe("quotaForecastView", () => {
     }
     expect(skipped).toEqual([true, false]);
 
+    // Losing coverage after a failed full refresh must retry immediately instead of waiting out the cooldown.
+    const retryEnv = EnvironmentId.make("env-retry-after-coverage-loss");
+    const retryCovered = new Map([
+      [retryEnv, makePresentation("Retry", [], {}, [source("shared", { error: "down" })])],
+      [hub, makePresentation("Hub", [], {}, [source("shared", full)])],
+    ]);
+    const retryAlone = new Map([...retryCovered].filter(([id]) => id === retryEnv));
+    const retryCalls: boolean[] = [];
+    await refreshUsageLimits(
+      retryAlone,
+      retryEnv,
+      async (input) => {
+        retryCalls.push(input.skipLimitSources);
+        throw new Error("initial failure");
+      },
+      true,
+    ).catch(() => undefined);
+    await refreshUsageLimits(
+      retryCovered,
+      retryEnv,
+      async (input) => retryCalls.push(input.skipLimitSources),
+      true,
+    );
+    await refreshUsageLimits(
+      retryAlone,
+      retryEnv,
+      async (input) => retryCalls.push(input.skipLimitSources),
+      true,
+    );
+    expect(retryCalls).toEqual([false, false]);
+
+    // A machine with both a covered pool and another source skips only the covered source.
+    const mixedEnv = EnvironmentId.make("env-mixed-sources");
+    const coveredSourceId = UsageLimitSourceId.make("pool-shared");
+    const localSourceId = UsageLimitSourceId.make("pool-local");
+    const mixedPresentations = (hubReading: Partial<UsageLimitSourceSnapshots[number]>) =>
+      new Map([
+        [
+          mixedEnv,
+          makePresentation("Mixed", [], {}, [
+            source("shared", { id: coveredSourceId, error: "shared refused" }),
+            source("local", { id: localSourceId, accounts: [account] }),
+          ]),
+        ],
+        [hub, makePresentation("Hub", [], {}, [source("shared", hubReading)])],
+      ]);
+    const mixedCovered = mixedPresentations(full);
+    const mixedUncovered = mixedPresentations({ accounts: [account], coversWholePool: false });
+    expect(limitsRefreshInput(mixedCovered, mixedEnv)).toEqual({
+      limitsOnly: true,
+      fresh: true,
+      skipLimitSources: false,
+      skipLimitSourceIds: [coveredSourceId],
+    });
+    expect(limitsRefreshKey(mixedUncovered)).not.toBe(limitsRefreshKey(mixedCovered));
+    const mixedCalls: Array<ReadonlyArray<UsageLimitSourceId> | undefined> = [];
+    for (const selected of [mixedCovered, mixedCovered, mixedUncovered, mixedUncovered]) {
+      await refreshUsageLimits(
+        selected,
+        mixedEnv,
+        async (input) => mixedCalls.push(input.skipLimitSourceIds),
+        true,
+      );
+    }
+    expect(mixedCalls).toEqual([[coveredSourceId], undefined]);
+
     // Hiding every provider of the complete source leaves its pool covered.
     const notices = collectLimitNotices(environments(full), undefined, () => false);
     expect(notices).toEqual([expect.stringContaining("other refused")]);

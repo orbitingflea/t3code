@@ -63,6 +63,7 @@ import {
 } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
+import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
@@ -905,6 +906,8 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
     limitsOnly: Schema.optional(Schema.Boolean),
     /** With `limitsOnly`: leave usage limit sources alone; another environment answers for them. */
     skipLimitSources: Schema.optional(Schema.Boolean),
+    /** With `limitsOnly`: leave these specific usage limit sources alone; another environment answers for them. */
+    skipLimitSourceIds: Schema.optional(Schema.Array(UsageLimitSourceId)),
     /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
     reloadSecrets: Schema.optional(Schema.Boolean),
     /**

@@ -89,10 +89,17 @@ export function limitsRefreshInput(
   automatic = false,
 ) {
   const sources = presentations.get(environmentId)?.serverConfig?.usageLimitSources ?? [];
+  const isSelected = limitSourceFilter(presentations);
+  const skipLimitSourceIds = sources
+    .filter((source) => !isSelected(source))
+    .map((source) => source.id)
+    .sort();
+  const skipLimitSources = sources.length > 0 && skipLimitSourceIds.length === sources.length;
   return {
     limitsOnly: true,
     fresh: !automatic,
-    skipLimitSources: sources.length > 0 && !sources.some(limitSourceFilter(presentations)),
+    skipLimitSources,
+    ...(!skipLimitSources && skipLimitSourceIds.length > 0 ? { skipLimitSourceIds } : {}),
   };
 }
 
@@ -106,16 +113,39 @@ export function limitsRefreshKey(presentations: LimitSourcePresentations): strin
       ([, { connection, serverConfig }]) =>
         connection?.phase === "connected" && serverConfig !== null,
     )
-    .map(([id]) => [id, limitsRefreshInput(presentations, id).skipLimitSources] as const)
+    .map(([id]) => {
+      const { skipLimitSources, skipLimitSourceIds } = limitsRefreshInput(presentations, id);
+      return [id, skipLimitSources, skipLimitSourceIds ?? []] as const;
+    })
     .sort(([a], [b]) => (a < b ? -1 : 1));
   return connected.length === 0 ? "" : JSON.stringify(connected);
 }
 
 export function limitsRefreshKeyIds(key: string): EnvironmentId[] {
-  return (JSON.parse(key) as [EnvironmentId, boolean][]).map(([id]) => id);
+  return (JSON.parse(key) as [EnvironmentId, ...unknown[]][]).map(([id]) => id);
 }
 
 type LimitsRefreshInput = ReturnType<typeof limitsRefreshInput>;
+
+// A refresh covers another only if every source the target wants to read was also read by it.
+function coversLimitsRefresh(target: LimitsRefreshInput, candidate: LimitsRefreshInput): boolean {
+  if (target.skipLimitSources) return true;
+  if (candidate.skipLimitSources) return false;
+  const targetSkipped = new Set(target.skipLimitSourceIds ?? []);
+  return (candidate.skipLimitSourceIds ?? []).every((id) => targetSkipped.has(id));
+}
+
+function mergeSkippedLimitsRefresh(
+  previous: LimitsRefreshInput,
+  next: LimitsRefreshInput,
+): LimitsRefreshInput {
+  if (previous.skipLimitSources) return previous;
+  if (next.skipLimitSources) return next;
+  const skipped = [
+    ...new Set([...(previous.skipLimitSourceIds ?? []), ...(next.skipLimitSourceIds ?? [])]),
+  ].sort();
+  return skipped.length > 0 ? { ...previous, skipLimitSourceIds: skipped } : previous;
+}
 
 const limitsRefreshCooldowns = new Map<
   EnvironmentId,
@@ -123,7 +153,11 @@ const limitsRefreshCooldowns = new Map<
 >();
 const limitsRefreshes = new Map<
   EnvironmentId,
-  { readonly done: Promise<unknown>; readonly input: LimitsRefreshInput }
+  {
+    readonly done: Promise<unknown>;
+    readonly input: LimitsRefreshInput;
+    cooldownInput: LimitsRefreshInput;
+  }
 >();
 
 export async function refreshUsageLimits<A>(
@@ -133,19 +167,32 @@ export async function refreshUsageLimits<A>(
   automatic = false,
 ): Promise<A | undefined> {
   const input = limitsRefreshInput(presentations, environmentId, automatic);
-  // A refresh that left the limit sources out cannot stand in for one that reads them.
-  const covers = (other: LimitsRefreshInput) => input.skipLimitSources || !other.skipLimitSources;
   const pending = limitsRefreshes.get(environmentId);
-  if (pending !== undefined && covers(pending.input) && (automatic || pending.input.fresh)) {
+  if (
+    pending !== undefined &&
+    coversLimitsRefresh(input, pending.input) &&
+    (automatic || pending.input.fresh)
+  ) {
+    if (automatic && !coversLimitsRefresh(pending.cooldownInput, input)) {
+      pending.cooldownInput = mergeSkippedLimitsRefresh(pending.cooldownInput, input);
+    }
     return automatic ? undefined : ((await pending.done) as A);
   }
   const cooldown = limitsRefreshCooldowns.get(environmentId);
   // oxlint-disable-next-line effecttsgo/global-date -- plain async function that throttles automatic refreshes against a wall-clock cooldown
-  if (automatic && cooldown && covers(cooldown.input) && Date.now() < cooldown.until) return;
+  const now = Date.now();
+  if (automatic && cooldown && coversLimitsRefresh(input, cooldown.input) && now < cooldown.until) {
+    // Narrow the cooldown when sources become covered so losing coverage retries immediately.
+    if (!coversLimitsRefresh(cooldown.input, input)) {
+      limitsRefreshCooldowns.set(environmentId, { until: cooldown.until, input });
+    }
+    return;
+  }
   // A manual refresh asks providers to read again, so it runs after an automatic one, not with it.
   const entry = {
     done: (pending?.done.catch(() => undefined) ?? Promise.resolve()).then(() => refresh(input)),
     input,
+    cooldownInput: input,
   };
   limitsRefreshes.set(environmentId, entry);
   try {
@@ -153,7 +200,8 @@ export async function refreshUsageLimits<A>(
   } finally {
     if (limitsRefreshes.get(environmentId) === entry) limitsRefreshes.delete(environmentId);
     // oxlint-disable-next-line effecttsgo/global-date -- plain async function that stamps the next allowed automatic refresh
-    limitsRefreshCooldowns.set(environmentId, { until: Date.now() + 5 * 60_000, input });
+    const until = Date.now() + 5 * 60_000;
+    limitsRefreshCooldowns.set(environmentId, { until, input: entry.cooldownInput });
   }
 }
 

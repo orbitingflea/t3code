@@ -26,6 +26,7 @@ export const makePoolIdentities = Effect.gen(function* () {
 
   return Effect.fn("quotaPool.identify")(function* (
     sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+    preservedIds?: ReadonlySet<string>,
   ) {
     const identified = sources.map((source) => {
       if (source.kind !== "pool" || source.error === undefined) return source;
@@ -34,7 +35,13 @@ export const makePoolIdentities = Effect.gen(function* () {
       );
       return last ? { ...source, poolId: last.poolId } : source;
     });
-    known = identified.filter((source) => source.poolId !== undefined);
+    const identifiedIds = new Set(identified.map((source) => source.id));
+    known = [
+      ...identified.filter((source) => source.poolId !== undefined),
+      ...(preservedIds
+        ? known.filter((entry) => preservedIds.has(entry.id) && !identifiedIds.has(entry.id))
+        : []),
+    ];
     yield* encodeIdentities(known).pipe(
       Effect.flatMap((contents) =>
         contents === saved

@@ -469,6 +469,7 @@ const makeLayerConfigSources = () => {
         current: Effect.succeed([]),
         streamChanges: Stream.make([]),
         refresh: Effect.void,
+        refreshExcept: () => Effect.void,
         consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
       }),
     ),
@@ -2351,6 +2352,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       ],
     });
     let sourceRefreshes = 0;
+    const skippedSourceIds: Array<ReadonlyArray<UsageLimitSourceId>> = [];
     let scansCwd = true;
     let registryProviders: ReadonlyArray<ServerProvider> = [provider];
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
@@ -2387,6 +2389,10 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           current: Effect.succeed([]),
           streamChanges: Stream.make([]),
           refresh: Effect.sync(() => void sourceRefreshes++),
+          refreshExcept: (skipIds) =>
+            Effect.sync(() => {
+              skippedSourceIds.push([...skipIds]);
+            }),
           consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
         }),
       ),
@@ -2623,6 +2629,23 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       assert.equal(sourceRefreshes, skipLimitSources ? 0 : 1);
     }
 
+    skippedSourceIds.length = 0;
+    sourceRefreshes = 0;
+    yield* server.write(0, {
+      _tag: "Request",
+      id: RpcMessage.RequestId("refresh-limits-partial"),
+      tag: WS_METHODS.serverRefreshProviders,
+      payload: {
+        limitsOnly: true,
+        skipLimitSources: false,
+        skipLimitSourceIds: [UsageLimitSourceId.make("covered-pool")],
+      },
+      headers: Headers.empty,
+    });
+    yield* Queue.take(responses);
+    assert.equal(sourceRefreshes, 0);
+    assert.deepEqual(skippedSourceIds, [[UsageLimitSourceId.make("covered-pool")]]);
+
     // The cwd snapshot brings the lists the digest stands for, under the same digest.
     yield* server.write(0, {
       _tag: "Request",
@@ -2812,6 +2835,7 @@ it.effect(
               ),
             ),
             refresh: Effect.void,
+            refreshExcept: () => Effect.void,
             consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
           }),
         ),

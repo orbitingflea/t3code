@@ -506,11 +506,24 @@ describe("quotaPoolApi", () => {
         visibility_scope: "full",
       };
       const settings = yield* ServerSettings.ServerSettingsService;
+      let failSettingsRead = false;
+      const flakySettings = Layer.succeed(
+        ServerSettings.ServerSettingsService,
+        ServerSettings.ServerSettingsService.of({
+          ...settings,
+          getSettings: Effect.suspend(() =>
+            failSettingsRead
+              ? Effect.fail(new Error("temporary settings read failure") as never)
+              : settings.getSettings,
+          ),
+        }),
+      );
       const read = UsageLimitSources.make.pipe(
         Effect.flatMap((sources) => Effect.andThen(sources.refresh, sources.current)),
         Effect.map(([source]) => source),
         Effect.provide(
           Layer.mergeAll(
+            flakySettings,
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make((request) =>
@@ -534,6 +547,11 @@ describe("quotaPoolApi", () => {
 
       usage = { ...SAMPLE_USAGE_PAYLOAD, pool_id: "pool-a", visibility_scope: "scoped" };
       expect(yield* read).toMatchObject({ poolId: "pool-a", coversWholePool: false });
+
+      // A temporary settings read failure must not erase remembered pool IDs from memory or disk.
+      failSettingsRead = true;
+      expect(yield* read).toBeUndefined();
+      failSettingsRead = false;
 
       usage = null;
       const failed = yield* read;
@@ -565,6 +583,69 @@ describe("quotaPoolApi", () => {
         ),
       ),
     ),
+  );
+
+  it.effect("refreshExcept skips covered sources while refreshing other enabled sources", () =>
+    Effect.gen(function* () {
+      const coveredId = UsageLimitSourceId.make("pool-covered");
+      const localId = UsageLimitSourceId.make("pool-local");
+      const requestedUrls: string[] = [];
+
+      const sources = yield* UsageLimitSources.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  requestedUrls.push(request.url);
+                  const poolId = request.url.includes("8731") ? "shared-pool" : "local-pool";
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    Response.json({
+                      ...SAMPLE_USAGE_PAYLOAD,
+                      pool_id: poolId,
+                      visibility_scope: "scoped",
+                    }),
+                  );
+                }),
+              ),
+            ),
+            ServerSettings.layerTest({
+              usageLimitSources: {
+                [coveredId]: {
+                  kind: "pool",
+                  label: "Covered Pool",
+                  url: "http://127.0.0.1:8731",
+                  managementKey: "secret-key",
+                  enabled: true,
+                },
+                [localId]: {
+                  kind: "pool",
+                  label: "Local Pool",
+                  url: "http://127.0.0.1:8732",
+                  managementKey: "secret-key",
+                  enabled: true,
+                },
+              },
+            }),
+            emptySecretResolver,
+            alwaysAllowBackground,
+            serverConfigLayer,
+            Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
+          ),
+        ),
+      );
+
+      yield* sources.refresh;
+      requestedUrls.length = 0;
+
+      yield* sources.refreshExcept(new Set([coveredId]));
+      expect(requestedUrls).toEqual(["http://127.0.0.1:8732/v1/usage"]);
+      const snapshots = yield* sources.current;
+      expect(snapshots.find((s) => s.id === coveredId)?.poolId).toBe("shared-pool");
+      expect(snapshots.find((s) => s.id === localId)?.poolId).toBe("local-pool");
+    }),
   );
 
   it.effect(
