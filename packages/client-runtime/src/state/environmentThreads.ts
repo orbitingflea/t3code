@@ -44,7 +44,7 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import { observeServerTime } from "../clock.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import { connectionProjectionPhase } from "../connection/model.ts";
+import { connectionProjectionPhase, type PreparedConnection } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
@@ -59,7 +59,7 @@ import {
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
-import { awaitEnvironmentViewed } from "../rpc/screenUse.ts";
+import { awaitEnvironmentViewed, isEnvironmentViewed } from "../rpc/screenUse.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
@@ -352,6 +352,8 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 
 // One full connection attempt. A replaced supervisor never gets a session, so the wait must end.
 const BACKGROUND_SAVE_SESSION_WAIT = "90 seconds";
+// Stops a queued save from holding its environment's serial lane and screen listener indefinitely.
+const BACKGROUND_SAVE_VIEW_WAIT = "30 minutes";
 
 /**
  * Fetches the latest page of a thread nobody is reading, saves it, and returns it if it was
@@ -369,23 +371,53 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   },
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  // Rows loaded over HTTP can report a finished thread before the socket is ready.
-  const session = yield* SubscriptionRef.changes(supervisor.session).pipe(
-    Stream.filter(Option.isSome),
-    Stream.runHead,
-    Effect.timeoutOption(BACKGROUND_SAVE_SESSION_WAIT),
-    Effect.map((waited) => Option.flatten(Option.flatten(waited))),
-  );
-  if (Option.isNone(session)) return;
-  const config = yield* Effect.option(session.value.initialConfig);
-  // A server that does not page snapshots would answer with the whole thread.
-  if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
-  // The user can leave the environment during these waits, or while other saves ran first.
-  yield* awaitEnvironmentViewed(supervisor.target.environmentId);
-  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(prepared) || !unread()) return;
+  const raceClosed = <A>(effect: Effect.Effect<A>, fallback: A) =>
+    supervisor.closed === undefined
+      ? effect
+      : Effect.raceFirst(effect, supervisor.closed.pipe(Effect.as(fallback)));
+  const waitForSession = () =>
+    raceClosed(
+      SubscriptionRef.changes(supervisor.session).pipe(
+        Stream.filter(Option.isSome),
+        Stream.runHead,
+        Effect.timeoutOption(BACKGROUND_SAVE_SESSION_WAIT),
+        Effect.map((waited) => Option.flatten(Option.flatten(waited))),
+      ),
+      Option.none(),
+    );
+  const waitUntilViewed = () =>
+    raceClosed(
+      awaitEnvironmentViewed(supervisor.target.environmentId).pipe(
+        Effect.as(true),
+        Effect.timeoutOption(BACKGROUND_SAVE_VIEW_WAIT),
+        Effect.map(Option.getOrElse(() => false)),
+      ),
+      false,
+    );
+
+  let prepared: PreparedConnection | undefined;
+  while (prepared === undefined) {
+    if (!unread()) return;
+    // The user can leave the environment during these waits, or while other saves ran first.
+    if (!(yield* waitUntilViewed())) return;
+    if (!unread()) return;
+    // Rows loaded over HTTP can report a finished thread before the socket is ready.
+    const session = yield* waitForSession();
+    if (Option.isNone(session) || !unread()) return;
+    if (!isEnvironmentViewed(supervisor.target.environmentId)) continue;
+    const config = yield* raceClosed(Effect.option(session.value.initialConfig), Option.none());
+    // A server that does not page snapshots would answer with the whole thread.
+    if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
+    if (!isEnvironmentViewed(supervisor.target.environmentId)) continue;
+    const currentSession = yield* SubscriptionRef.get(supervisor.session);
+    if (!Option.isSome(currentSession) || currentSession.value !== session.value) continue;
+    const currentPrepared = yield* SubscriptionRef.get(supervisor.prepared);
+    if (Option.isNone(currentPrepared) || !unread()) return;
+    prepared = currentPrepared.value;
+  }
+
   const result = yield* services.snapshotLoader.load(
-    prepared.value,
+    prepared,
     threadId,
     services.historyGap ? { historyGap: true } : undefined,
   );
@@ -2274,29 +2306,35 @@ const make = Effect.gen(function* () {
       // A reader that just left may still be saving the unfinished turn.
       yield* Effect.forEach([...(activeSyncs.get(key) ?? [])], Deferred.await);
       if (!unread()) return;
-      yield* registry
-        .run(
+      const environmentRemoved = SubscriptionRef.changes(registry.entries).pipe(
+        Stream.filter((entries) => !entries.has(ref.environmentId)),
+        Stream.runHead,
+        Effect.as(undefined),
+      );
+      yield* Effect.raceFirst(
+        registry.run(
           ref.environmentId,
           saveLatestThreadPage(ref.threadId, unread, { cache, snapshotLoader, historyGap }),
-        )
-        .pipe(
-          Effect.flatMap(
-            Effect.fnUntraced(function* (page) {
-              const held = resume();
-              if (held?.snapshot === undefined || !unread()) return;
-              // The store refuses a page that another tab already saved; read that copy instead.
-              const stored =
-                page ??
-                Option.getOrUndefined(yield* cache.loadThread(ref.environmentId, ref.threadId));
-              if (stored !== undefined && unread()) advanceResume(held, stored);
-            }),
+        ),
+        environmentRemoved,
+      ).pipe(
+        Effect.flatMap(
+          Effect.fnUntraced(function* (page) {
+            const held = resume();
+            if (held?.snapshot === undefined || !unread()) return;
+            // The store refuses a page that another tab already saved; read that copy instead.
+            const stored =
+              page ??
+              Option.getOrUndefined(yield* cache.loadThread(ref.environmentId, ref.threadId));
+            if (stored !== undefined && unread()) advanceResume(held, stored);
+          }),
+        ),
+        Effect.catch((error) =>
+          Effect.logWarning("Could not save the thread's latest page.").pipe(
+            Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
           ),
-          Effect.catch((error) =>
-            Effect.logWarning("Could not save the thread's latest page.").pipe(
-              Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
-            ),
-          ),
-        );
+        ),
+      );
     }, Effect.scoped),
     forget: Effect.fn("EnvironmentThreads.forget")(function* (ref, deletedAt) {
       const key = threadKey(ref);

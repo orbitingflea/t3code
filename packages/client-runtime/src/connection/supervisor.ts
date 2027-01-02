@@ -734,6 +734,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   });
 
   const checkBetterRoutes = Effect.fnUntraced(function* (lease: ConnectedLease) {
+    if (!isEnvironmentInUse(target.environmentId)) return;
+    if (!(yield* isLiveLease(lease))) return;
     const latest = yield* Ref.get(currentEntry);
     const current = yield* routeIndex(lease);
     if (current <= 0) return;

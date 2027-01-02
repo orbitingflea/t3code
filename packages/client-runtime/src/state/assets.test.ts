@@ -7,6 +7,7 @@ import {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -26,11 +27,13 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
+import { registerScreenUse, screenUseChanged } from "../rpc/screenUse.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
   AssetUrlMinter,
+  ProjectFaviconUrls,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
@@ -181,6 +184,121 @@ describe("project favicon URLs", () => {
       ),
     );
   });
+
+  it.effect("waits for environment use before publishing a new HTTP origin on reconnect", () =>
+    Effect.gen(function* () {
+      const envId = EnvironmentId.make("favicon-env");
+      let viewed: string | undefined = envId;
+      registerScreenUse({ viewedEnvironmentId: () => viewed });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+      );
+      let mintCount = 0;
+      const makeSession = () =>
+        ({
+          client: {
+            [WS_METHODS.assetsCreateUrl]: () =>
+              Effect.sync(() => {
+                mintCount += 1;
+                return {
+                  relativeUrl: `/api/assets/tok-${mintCount}/icon.png`,
+                  expiresAt: 4_000_000_000_000,
+                };
+              }),
+          },
+        }) as unknown as RpcSession.RpcSession;
+      const target = new PrimaryConnectionTarget({
+        environmentId: envId,
+        label: "Favicon host",
+        httpBaseUrl: "https://old.example.test",
+        wsBaseUrl: "wss://old.example.test",
+      });
+      const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+        Option.some({
+          environmentId: envId,
+          label: "Favicon host",
+          httpBaseUrl: "https://old.example.test",
+          socketUrl: "wss://old.example.test/ws",
+          httpAuthorization: null,
+          target,
+        }),
+      );
+      const session = yield* SubscriptionRef.make(Option.some(makeSession()));
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target,
+        state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          network: "online",
+          phase: "connected",
+          attempt: 1,
+          generation: 1,
+        }),
+        session,
+        prepared,
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      type Registry = EnvironmentRegistry.EnvironmentRegistry["Service"];
+      const run: Registry["run"] = (_id, effect) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const followStream: Registry["followStream"] = (_id, stream) =>
+        Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+        run,
+        followStream,
+      } as unknown as Registry);
+      const layer = ProjectFaviconUrls.layer.pipe(
+        Layer.provideMerge(AssetUrlMinter.layer),
+        Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
+      );
+      const urls = Context.get(yield* Layer.build(layer), ProjectFaviconUrls.ProjectFaviconUrls);
+      const observed = yield* Queue.unbounded<string | null>();
+      yield* urls.changes({ environmentId: envId, cwd: "/repo" }).pipe(
+        Stream.changes,
+        Stream.runForEach((value) => Queue.offer(observed, value)),
+        Effect.forkScoped,
+      );
+
+      const first = yield* Stream.fromQueue(observed).pipe(
+        Stream.filter((value) => value !== null),
+        Stream.runHead,
+      );
+      expect(Option.getOrThrow(first)).toBe("https://old.example.test/api/assets/tok-1/icon.png");
+      expect(mintCount).toBe(1);
+
+      // Reconnect on a new HTTP address while another environment is on screen.
+      viewed = "other-env";
+      screenUseChanged();
+      yield* SubscriptionRef.set(
+        prepared,
+        Option.some({
+          environmentId: envId,
+          label: "Favicon host",
+          httpBaseUrl: "https://new.example.test",
+          socketUrl: "wss://new.example.test/ws",
+          httpAuthorization: null,
+          target,
+        }),
+      );
+      yield* SubscriptionRef.set(session, Option.some(makeSession()));
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      expect(yield* Queue.clear(observed)).toEqual([]);
+      expect(mintCount).toBe(1);
+
+      // Returning to the environment publishes the new address and re-mints the icon URL.
+      viewed = envId;
+      screenUseChanged();
+      const updated = yield* Stream.fromQueue(observed).pipe(
+        Stream.filter((value) => value === "https://new.example.test/api/assets/tok-2/icon.png"),
+        Stream.runHead,
+      );
+      expect(Option.getOrThrow(updated)).toBe("https://new.example.test/api/assets/tok-2/icon.png");
+      expect(mintCount).toBe(2);
+    }),
+  );
 });
 
 /**
@@ -551,6 +669,39 @@ describe("makeRevisionedAssetUrlFamily", () => {
     settle("file-b");
     expect(url("mutation-4")).toBe("/a/5");
     edited();
+  });
+
+  it("waits for environment use before refreshing a changed revision", () => {
+    let viewed: string | undefined = revisionedEnvironmentId;
+    registerScreenUse({ viewedEnvironmentId: () => viewed });
+    try {
+      const { mount, settle, url, mints } = setup(minted(0, "file-a"));
+
+      const first = mount("mutation-1");
+      expect(mints()).toBe(1);
+      settle("file-a");
+      first();
+
+      viewed = "other-environment";
+      screenUseChanged();
+
+      const hidden = mount("mutation-2");
+      expect(mints()).toBe(1);
+      expect(url("mutation-2")).toBe("/a/0");
+      hidden();
+
+      const newerHidden = mount("mutation-3");
+      expect(mints()).toBe(1);
+
+      viewed = revisionedEnvironmentId;
+      screenUseChanged();
+      expect(mints()).toBe(2);
+      settle("file-b");
+      expect(url("mutation-3")).toBe("/a/3");
+      newerHidden();
+    } finally {
+      registerScreenUse({ viewedEnvironmentId: () => undefined });
+    }
   });
 
   it("hands a path the contract would reject to the server instead of throwing", () => {

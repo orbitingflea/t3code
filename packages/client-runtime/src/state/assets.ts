@@ -29,6 +29,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
+import { runWhenInUse } from "../rpc/screenUse.ts";
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
@@ -242,10 +243,31 @@ export function makeRevisionedAssetUrlFamily(
         const firstRead = !minted.has(resourceKey);
         let pending = minted.get(resourceKey) !== revision;
         const current = get.once(query);
-        if (pending && (firstRead || isSettled(current))) {
+        let cancelRefresh: (() => void) | undefined;
+        get.addFinalizer(() => {
+          cancelRefresh?.();
+          cancelRefresh = undefined;
+        });
+        const refreshWhenInUse = () => {
           pending = false;
-          minted.set(resourceKey, revision);
-          if (isSettled(current)) get.refresh(query);
+          cancelRefresh?.();
+          cancelRefresh = runWhenInUse(() => {
+            cancelRefresh = undefined;
+            if (!isSettled(get.once(query))) {
+              pending = true;
+              return;
+            }
+            minted.set(resourceKey, revision);
+            get.refresh(query);
+          }, environmentId);
+        };
+        if (pending && (firstRead || isSettled(current))) {
+          if (isSettled(current)) {
+            refreshWhenInUse();
+          } else {
+            pending = false;
+            minted.set(resourceKey, revision);
+          }
         }
         let shownByResource = shownUnder.get(get.registry);
         if (shownByResource === undefined) {
@@ -261,9 +283,7 @@ export function makeRevisionedAssetUrlFamily(
         get.subscribe(query, (value) => {
           get.setSelf(show(value));
           if (!pending || !isSettled(value)) return;
-          pending = false;
-          minted.set(resourceKey, revision);
-          get.refresh(query);
+          refreshWhenInUse();
         });
         return show(get.once(query));
       },

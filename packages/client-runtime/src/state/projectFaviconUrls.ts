@@ -76,6 +76,7 @@ const makeProjectFaviconUrlChanges = (
       const httpBaseUrls = SubscriptionRef.changes(supervisor.prepared).pipe(
         Stream.map(Option.map((connection) => connection.httpBaseUrl)),
       );
+      let publishedUrl: string | null = null;
       return minted.pipe(
         Stream.zipLatest(httpBaseUrls),
         Stream.filterMap(([asset, httpBaseUrl]) => {
@@ -84,6 +85,26 @@ const makeProjectFaviconUrlChanges = (
             : null;
           return url === null ? Result.failVoid : Result.succeed(url);
         }),
+        Stream.changes,
+        Stream.switchMap((url) =>
+          publishedUrl === null
+            ? Stream.fromEffect(
+                Effect.sync(() => {
+                  publishedUrl = url;
+                  return url;
+                }),
+              )
+            : url === publishedUrl
+              ? Stream.empty
+              : Stream.fromEffect(
+                  inUse.pipe(
+                    Effect.map(() => {
+                      publishedUrl = url;
+                      return url;
+                    }),
+                  ),
+                ),
+        ),
       );
     }),
   );

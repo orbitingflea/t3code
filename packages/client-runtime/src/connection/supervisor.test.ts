@@ -15,6 +15,7 @@ import {
   setManagedRelaySession,
 } from "../relay/managedRelayState.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
+import { registerScreenUse, screenUseChanged } from "../rpc/screenUse.ts";
 import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -328,5 +329,93 @@ it.effect("signing out ends a direct session that signed in through T3 Connect",
     yield* TestClock.adjust("1 second");
     expect(Option.isNone(yield* SubscriptionRef.get(supervisor.session))).toBe(true);
     expect(dials).toBe(2);
+  }),
+);
+
+it.effect("a queued better-route check skips preflight if the environment stopped being used", () =>
+  Effect.gen(function* () {
+    let viewed: string | undefined = environmentId;
+    registerScreenUse({ viewedEnvironmentId: () => viewed });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+    );
+    const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+    const firstPreflightStarted = yield* Deferred.make<void>();
+    const releaseFirstPreflight = yield* Deferred.make<void>();
+    let preflightCalls = 0;
+
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(
+        Connectivity.Connectivity,
+        Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionWakeups.ConnectionWakeups,
+        ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
+      ),
+      Layer.succeed(
+        ConnectionDriver.ConnectionDriver,
+        ConnectionDriver.ConnectionDriver.of({
+          connect: () =>
+            Effect.succeed({
+              prepared: {
+                environmentId,
+                label: "Host",
+                httpBaseUrl: "https://relay.example.test",
+                socketUrl: "wss://relay.example.test/ws",
+                httpAuthorization: null,
+                target: RELAY,
+              },
+              session: {
+                client: {} as WsRpcProtocolClient,
+                initialConfig: Effect.never,
+                subscribeServerConfig: () => Stream.never,
+                ready: Effect.void,
+                probe: Effect.void,
+                socketOpened: Effect.void,
+                inboundFrames: Effect.succeed(0),
+                awaitingReply: Effect.succeed(false),
+                closed: Effect.never,
+              },
+              refusedRouteIds: [],
+            }),
+          preflight: () =>
+            Effect.gen(function* () {
+              preflightCalls += 1;
+              if (preflightCalls === 1) {
+                yield* Deferred.succeed(firstPreflightStarted, undefined);
+                yield* Deferred.await(releaseFirstPreflight);
+              }
+              return "silent" as const;
+            }),
+          checkHost: () => Effect.succeed("unchecked"),
+        }),
+      ),
+    );
+
+    const supervisor = yield* EnvironmentSupervisor.make(LEARNED_THEN_RELAY_ENTRY, {
+      initiallyDesired: true,
+      initialPreferredRouteId: Option.some(connectionRouteId(RELAY)),
+    }).pipe(Effect.provide(dependencies));
+    yield* SubscriptionRef.changes(supervisor.state).pipe(
+      Stream.filter((state) => state.phase === "connected"),
+      Stream.runHead,
+    );
+
+    // Wait for the initial upgrade check after connecting on the fallback route to start.
+    yield* Deferred.await(firstPreflightStarted);
+    expect(preflightCalls).toBe(1);
+
+    // Queue a second check while the environment is still in use and the first is running.
+    yield* Queue.offer(wakeups, "network-changed");
+    yield* TestClock.adjust("50 millis");
+
+    // Leave the environment before the first check completes and releases the worker.
+    viewed = "other-environment";
+    screenUseChanged();
+    yield* Deferred.succeed(releaseFirstPreflight, undefined);
+    yield* TestClock.adjust("1 second");
+
+    expect(preflightCalls).toBe(1);
   }),
 );

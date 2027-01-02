@@ -10,6 +10,10 @@ import {
   newTaskFlowStateAtom,
   readNewTaskFlowState,
 } from "../features/threads/new-task-flow-state";
+import {
+  type ViewedThreadRoute,
+  viewedThreadRouteEnvironmentId,
+} from "../features/threads/thread-route-state";
 import { appAtomRegistry } from "../state/atom-registry";
 import { isAppForeground, subscribeAppState } from "./appState";
 import { getComposerDraftSnapshot, newTaskComposerDraftsAtom } from "../state/use-composer-drafts";
@@ -26,32 +30,26 @@ function firstParam(value: unknown): string | undefined {
   return typeof first === "string" && first.length > 0 ? first : undefined;
 }
 
-type ViewedRoute = {
-  readonly key: string;
-  readonly params?: {
-    readonly environmentId?: unknown;
-    readonly draft?: { readonly environmentId?: unknown; readonly draftId?: unknown };
-  };
-};
-
-function readRouteEnvironmentId(route: ViewedRoute | undefined): string | undefined {
-  const params = route?.params;
-  const direct = firstParam(params?.environmentId);
-  if (direct !== undefined) return direct;
-  if (route === undefined || params?.draft === undefined) return undefined;
+function readDraftRouteEnvironmentId(route: ViewedThreadRoute): string | undefined {
+  const draft = route.params?.draft;
+  if (draft === undefined) return undefined;
   const flowKey = newTaskFlowKey(route);
   const flow = flowKey === undefined ? undefined : readNewTaskFlowState(flowKey);
   if (flow?.environmentId != null) return flow.environmentId;
-  const draftId = flow?.draftKey ?? firstParam(params.draft.draftId);
+  const draftId = flow?.draftKey ?? firstParam(draft.draftId);
   const stamped = draftId === undefined ? undefined : getComposerDraftSnapshot(draftId).project;
-  return stamped?.environmentId ?? firstParam(params.draft.environmentId);
+  return stamped?.environmentId ?? firstParam(draft.environmentId);
+}
+
+function readRouteEnvironmentId(route: ViewedThreadRoute | undefined): string | undefined {
+  return viewedThreadRouteEnvironmentId(route, readDraftRouteEnvironmentId);
 }
 
 let watchedFlowKey: string | undefined;
 let stopWatchingDraft: (() => void) | undefined;
 let lastViewedEnvironmentId: string | undefined;
 
-function syncDraftEnvironmentWatch(route: ViewedRoute | undefined): void {
+function syncDraftEnvironmentWatch(route: ViewedThreadRoute | undefined): void {
   const nextFlowKey = route?.params?.draft === undefined ? undefined : newTaskFlowKey(route);
   if (nextFlowKey === watchedFlowKey) return;
   stopWatchingDraft?.();
@@ -60,7 +58,7 @@ function syncDraftEnvironmentWatch(route: ViewedRoute | undefined): void {
   if (nextFlowKey === undefined) return;
   const notifyIfChanged = () => {
     const next = readRouteEnvironmentId(
-      rootNavigationRef.getCurrentRoute() as ViewedRoute | undefined,
+      rootNavigationRef.getCurrentRoute() as ViewedThreadRoute | undefined,
     );
     if (next === lastViewedEnvironmentId) return;
     lastViewedEnvironmentId = next;
@@ -79,7 +77,7 @@ function syncDraftEnvironmentWatch(route: ViewedRoute | undefined): void {
 
 registerScreenUse({
   viewedEnvironmentId: () => {
-    const route = rootNavigationRef.getCurrentRoute() as ViewedRoute | undefined;
+    const route = rootNavigationRef.getCurrentRoute() as ViewedThreadRoute | undefined;
     syncDraftEnvironmentWatch(route);
     const environmentId = readRouteEnvironmentId(route);
     lastViewedEnvironmentId = environmentId;

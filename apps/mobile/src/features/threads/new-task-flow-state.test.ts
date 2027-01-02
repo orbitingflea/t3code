@@ -12,6 +12,7 @@ import {
   stampedEnvironmentProjectsLoading,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
+import { viewedThreadRouteEnvironmentId } from "./thread-route-state";
 import {
   workspaceSelectionsIn,
   workspaceTabNavigationState,
@@ -159,5 +160,73 @@ describe("stampedEnvironmentProjectsLoading", () => {
       }),
     ).toBe(false);
     expect(stampedEnvironmentProjectsLoading({ ...settled, shellHasError: true })).toBe(false);
+  });
+});
+
+describe("viewedThreadRouteEnvironmentId", () => {
+  const readDraft = (route: {
+    readonly params?: { readonly draft?: { readonly environmentId?: unknown } };
+  }) =>
+    typeof route.params?.draft?.environmentId === "string"
+      ? route.params.draft.environmentId
+      : undefined;
+
+  it("ignores non-thread routes that carry an environmentId, including environment settings", () => {
+    for (const name of [
+      "SettingsEnvironmentDetail",
+      "SettingsEnvironmentRoute",
+      "SettingsProvider",
+      "PullRequest",
+      "Issue",
+      "WorkflowRun",
+    ]) {
+      expect(
+        viewedThreadRouteEnvironmentId(
+          { key: `${name}-1`, name, params: { environmentId: "env-1" } },
+          readDraft,
+        ),
+      ).toBeUndefined();
+    }
+  });
+
+  it("reports the environment for thread, linked thread, and draft routes", () => {
+    expect(
+      viewedThreadRouteEnvironmentId(
+        { key: "t-1", name: "Thread", params: { environmentId: "env-1", threadId: "thread-1" } },
+        readDraft,
+      ),
+    ).toBe("env-1");
+    expect(
+      viewedThreadRouteEnvironmentId(
+        {
+          key: "t-2",
+          name: "ThreadTerminal",
+          params: { environmentId: "env-1", threadId: "thread-1" },
+        },
+        readDraft,
+      ),
+    ).toBe("env-1");
+    expect(
+      viewedThreadRouteEnvironmentId(
+        {
+          key: "linked-1",
+          name: "LinkedThread",
+          params: { viaEnvironmentId: "env-via", environmentId: "env-2", threadId: "thread-1" },
+        },
+        readDraft,
+      ),
+    ).toBe("env-via");
+    expect(
+      viewedThreadRouteEnvironmentId(
+        { key: "draft-1", name: "Thread", params: { draft: { environmentId: "env-draft" } } },
+        readDraft,
+      ),
+    ).toBe("env-draft");
+    expect(
+      viewedThreadRouteEnvironmentId(
+        { key: "files-1", name: "NewTaskFiles", params: { environmentId: "env-1" } },
+        readDraft,
+      ),
+    ).toBe("env-1");
   });
 });
