@@ -170,11 +170,15 @@ function makeJsonlFramer() {
   };
 }
 
-// Pi serializes responses as `{ id, type: "response", ... }`, so the id survives in a dropped record's head.
-const DROPPED_RESPONSE_ID = /^\{"id":"([^"\\]*)","type":"response"/;
+const DROPPED_RESPONSE_ID_FIRST = /^\{"id":"([^"\\]*)","type":"response"/;
+const DROPPED_RESPONSE_TYPE_FIRST =
+  /^\{"type":"response",(?:"command":"[^"\\]*",)?(?:"id":"([^"\\]*)")/;
 
 function droppedResponseId(record: DroppedPiRecord): string | undefined {
-  return DROPPED_RESPONSE_ID.exec(record.head)?.[1];
+  return (
+    DROPPED_RESPONSE_ID_FIRST.exec(record.head)?.[1] ??
+    DROPPED_RESPONSE_TYPE_FIRST.exec(record.head)?.[1]
+  );
 }
 
 const UnknownFromJsonString = Schema.fromJsonString(Schema.Unknown);
@@ -390,16 +394,25 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         maxRecordLength: MAX_PI_RECORD_CHARS,
       });
       const id = droppedResponseId(record);
-      const pending = id === undefined ? undefined : pendingRequests.get(id);
-      if (id === undefined || pending === undefined) continue;
-      pendingRequests.delete(id);
-      yield* Deferred.fail(
-        pending.deferred,
-        new PiRpcError({
-          operation: pending.operation,
-          detail: `response is larger than the ${MAX_PI_RECORD_CHARS}-character limit`,
-        }),
-      );
+      if (id === undefined) continue;
+      const detail = `response is larger than the ${MAX_PI_RECORD_CHARS}-character limit`;
+      const pending = pendingRequests.get(id);
+      if (pending !== undefined) {
+        pendingRequests.delete(id);
+        yield* Deferred.fail(
+          pending.deferred,
+          new PiRpcError({
+            operation: pending.operation,
+            detail,
+          }),
+        );
+        continue;
+      }
+      yield* Queue.offer(events, {
+        type: "t3.dropped_response",
+        id,
+        error: detail,
+      });
     }
   });
 
