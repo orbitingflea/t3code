@@ -271,7 +271,7 @@ describe("globalResetsSource", () => {
     }),
   );
 
-  it.effect("serves stale predictions while revalidating and coalesces forced refreshes", () =>
+  it.effect("serves stale predictions while revalidating and warms only while active", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const gate = yield* Deferred.make<void>();
@@ -307,6 +307,7 @@ describe("globalResetsSource", () => {
       const source = yield* makeGlobalResetsSource.pipe(
         Effect.provideService(HttpClient.HttpClient, mockClient),
       );
+      yield* source.warmIfActive;
       expect(calls).toBe(0);
 
       const first = yield* source.getGlobalResets({});
@@ -323,6 +324,10 @@ describe("globalResetsSource", () => {
       yield* Effect.yieldNow;
       const updated = yield* source.getGlobalResets({});
       expect(updated.predictions[0]?.summary).toBe("Updated reset");
+      expect(calls).toBe(6);
+
+      yield* TestClock.adjust("13 minutes");
+      yield* source.warmIfActive;
       expect(calls).toBe(6);
 
       const forceGate = yield* Deferred.make<void>();

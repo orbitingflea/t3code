@@ -40,7 +40,7 @@ const QuotaForecastHistoryPoint = Schema.Struct({
 });
 export type QuotaForecastHistoryPoint = typeof QuotaForecastHistoryPoint.Type;
 
-const QuotaForecastHistorySource = Schema.Struct({
+export const QuotaForecastHistorySource = Schema.Struct({
   sourceId: UsageLimitSourceId,
   label: TrimmedNonEmptyString,
   intervalSeconds: Schema.optional(Schema.Number),

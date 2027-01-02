@@ -6,6 +6,7 @@ import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -1172,7 +1173,7 @@ describe("quotaPoolApi", () => {
   );
 
   it.effect(
-    "caps short-window staleness, preserves negative end offsets, skips covered pools, and does not background-poll global resets",
+    "caps short-window staleness, preserves negative end offsets, skips covered pools, and only warms global resets while active",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_S * 1000);
@@ -1181,7 +1182,17 @@ describe("quotaPoolApi", () => {
         let separateCalls = 0;
         let coveredCalls = 0;
         let trackerCalls = 0;
+        let scopeAllowed = true;
         const separateSpans: number[] = [];
+
+        const dynamicPolicy = Layer.succeed(BackgroundPolicy.BackgroundPolicy, {
+          shouldRunHostWork: Effect.succeed(true),
+          shouldRunScopeWork: () => Effect.sync(() => scopeAllowed),
+          shouldRunOpportunisticWork: Effect.sync(() => scopeAllowed),
+          snapshot: Effect.die("unused"),
+          reportClientActivity: () => Effect.void,
+          removeRpcClient: () => Effect.void,
+        });
 
         const literalSettingsLayer = ServerSettings.layerTest({
           usageLimitSources: {
@@ -1238,7 +1249,7 @@ describe("quotaPoolApi", () => {
           httpLayer,
           literalSettingsLayer,
           emptySecretResolver,
-          alwaysAllowBackground,
+          dynamicPolicy,
           serverConfigLayer,
           Layer.succeed(HostProcess.Environment, {}),
         );
@@ -1287,14 +1298,23 @@ describe("quotaPoolApi", () => {
           yield* forecast.getGlobalResets({});
           expect(trackerCalls).toBe(3);
 
-          yield* TestClock.adjust("6 minutes");
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          const callsAfterExpiry = separateCalls;
+          scopeAllowed = false;
           yield* TestClock.adjust("6 minutes");
           yield* Effect.yieldNow;
           yield* Effect.yieldNow;
           expect(trackerCalls).toBe(3);
+
+          const callsAfterExpiry = separateCalls;
+          scopeAllowed = true;
+          yield* TestClock.adjust("4 minutes");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(trackerCalls).toBe(6);
+
+          yield* TestClock.adjust("10 minutes");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(trackerCalls).toBe(6);
           expect(coveredCalls).toBe(1);
           expect(separateCalls).toBe(callsAfterExpiry);
         }).pipe(Effect.provide(layer));
@@ -1309,25 +1329,37 @@ describe("quotaPoolApi", () => {
         );
         yield* Effect.gen(function* () {
           const standaloneForecast = yield* QuotaForecastService.make;
-          const baseNow = NOW_S + 16 * 60;
+          const baseNow = Math.floor((yield* Clock.currentTimeMillis) / 1000);
           const tenMinStart = yield* standaloneForecast.getHistory({
             since: baseNow - 600,
             until: baseNow,
             stepSeconds: 60,
             skipSourceIds: [coveredId],
           });
-          const beforeFourteenMin = separateCalls;
-          yield* TestClock.adjust("14 minutes");
-          const tenMinAfterFourteenMin = yield* standaloneForecast.getHistory({
-            since: baseNow + 14 * 60 - 600,
-            until: baseNow + 14 * 60,
+          const afterStartCalls = separateCalls;
+          yield* TestClock.adjust("30 seconds");
+          const tenMinCached = yield* standaloneForecast.getHistory({
+            since: baseNow + 30 - 600,
+            until: baseNow + 30,
             stepSeconds: 60,
             skipSourceIds: [coveredId],
           });
-          expect(tenMinAfterFourteenMin.sources[0]?.retentionDays).not.toBe(
+          expect(tenMinCached.sources[0]?.retentionDays).toBe(
             tenMinStart.sources[0]?.retentionDays,
           );
-          expect(separateCalls).toBe(beforeFourteenMin + 1);
+          expect(separateCalls).toBe(afterStartCalls);
+
+          yield* TestClock.adjust("6 minutes");
+          const tenMinExpired = yield* standaloneForecast.getHistory({
+            since: baseNow + 390 - 600,
+            until: baseNow + 390,
+            stepSeconds: 60,
+            skipSourceIds: [coveredId],
+          });
+          expect(tenMinExpired.sources[0]?.retentionDays).not.toBe(
+            tenMinStart.sources[0]?.retentionDays,
+          );
+          expect(separateCalls).toBe(afterStartCalls + 1);
         }).pipe(Effect.scoped, Effect.provide(standaloneEnv));
       }).pipe(Effect.scoped),
   );

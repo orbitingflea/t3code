@@ -344,10 +344,15 @@ const makeInternal = Effect.gen(function* () {
     );
   });
 
-  const warmOnce = Effect.all(
-    [budgetSource.warm.pipe(Effect.ignoreCause), warmHistory.pipe(Effect.ignoreCause)],
-    { concurrency: "unbounded" },
-  ).pipe(Effect.asVoid);
+  const warmOnce = (hasActiveClient: boolean) =>
+    Effect.all(
+      [
+        budgetSource.warm.pipe(Effect.ignoreCause),
+        warmHistory.pipe(Effect.ignoreCause),
+        ...(hasActiveClient ? [globalResetsSource.warmIfActive.pipe(Effect.ignoreCause)] : []),
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.asVoid);
 
   return {
     service: QuotaForecastService.of({
@@ -364,8 +369,13 @@ export const make = Effect.map(makeInternal, ({ service }) => service);
 const makeWithBackgroundWarm = Effect.gen(function* () {
   const { service, warmOnce } = yield* makeInternal;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
-  yield* backgroundPolicy.shouldRunHostWork.pipe(
-    Effect.flatMap((allowed) => (allowed ? warmOnce : Effect.void)),
+  yield* Effect.all([
+    backgroundPolicy.shouldRunHostWork,
+    backgroundPolicy.shouldRunScopeWork({ type: "provider-status" }),
+  ]).pipe(
+    Effect.flatMap(([hostAllowed, scopeAllowed]) =>
+      hostAllowed ? warmOnce(scopeAllowed) : Effect.void,
+    ),
     Effect.catchCause((cause) => Effect.logDebug("Quota forecast warm failed", { cause })),
     Effect.andThen(Effect.sleep(BACKGROUND_WARM_INTERVAL_MS)),
     Effect.forever,

@@ -865,21 +865,32 @@ describe("quotaForecastQueries", () => {
         const records = new Map<string, string>();
         const online = yield* makeHarness(
           (input) =>
-            Effect.sync(() => {
-              seenInputs.push(
-                (input ?? {}) as {
-                  readonly skipSourceIds?: ReadonlyArray<string>;
-                  readonly force?: boolean;
-                },
-              );
+            Effect.gen(function* () {
+              const parsed = (input ?? {}) as {
+                readonly skipSourceIds?: ReadonlyArray<string>;
+                readonly force?: boolean;
+              };
+              seenInputs.push(parsed);
+              const skipped = new Set(parsed.skipSourceIds ?? []);
+              const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
               return {
-                now: NOW_SECONDS,
+                now: nowSeconds,
                 sources: [
+                  ...(skipped.has("pool-covered")
+                    ? []
+                    : [
+                        {
+                          sourceId: UsageLimitSourceId.make("pool-covered"),
+                          label: "Covered",
+                          truncated: false,
+                          points: [{ ts: nowSeconds - 60, accounts: [] }],
+                        },
+                      ]),
                   {
                     sourceId: UsageLimitSourceId.make("pool-separate"),
                     label: "Separate",
                     truncated: false,
-                    points: [{ ts: NOW_SECONDS - 60, accounts: [] }],
+                    points: [{ ts: nowSeconds - 60, accounts: [] }],
                   },
                 ],
               };
@@ -980,6 +991,14 @@ describe("quotaForecastQueries", () => {
 
         const registry = AtomRegistry.make();
         try {
+          yield* awaitAtomResult(
+            registry,
+            online.queries.historyAtom(withoutHub, ENV_ID, QUERY_INPUT),
+          );
+          yield* Queue.take(online.saved);
+          expect(seenInputs.at(-1)?.skipSourceIds).toBeUndefined();
+
+          yield* TestClock.adjust("2 hours");
           registry.set(online.presentationsAtom, withHub);
           const resultsAtom = online.queries.historyResultsAtom(
             [ENV_ID],
@@ -1004,13 +1023,6 @@ describe("quotaForecastQueries", () => {
             unmount();
           }
 
-          yield* awaitAtomResult(
-            registry,
-            online.queries.historyAtom(withoutHub, ENV_ID, QUERY_INPUT),
-          );
-          yield* Queue.take(online.saved);
-          expect(seenInputs.at(-1)?.skipSourceIds).toBeUndefined();
-
           const sameEnvDual = {
             ...mixed,
             serverConfig: {
@@ -1030,7 +1042,8 @@ describe("quotaForecastQueries", () => {
               ],
             },
           } as unknown as EnvironmentPresentationWithProviders;
-          registry.set(online.presentationsAtom, new Map([[ENV_ID, sameEnvDual]]));
+          const dualPresentations = new Map([[ENV_ID, sameEnvDual]]);
+          registry.set(online.presentationsAtom, dualPresentations);
           const unscopedAtom = online.queries.historyResultsAtom([ENV_ID], {
             lookbackSeconds: 18_000,
             stepSeconds: 60,
@@ -1039,6 +1052,12 @@ describe("quotaForecastQueries", () => {
           try {
             yield* Queue.take(online.saved);
             expect(seenInputs.at(-1)?.skipSourceIds).toBeUndefined();
+            expect(seenInputs.at(-1)?.force).not.toBe(true);
+
+            online.queries.refreshHistory(registry, dualPresentations, ENV_ID);
+            yield* Queue.take(online.saved);
+            expect(seenInputs.at(-1)?.skipSourceIds).toBeUndefined();
+            expect(seenInputs.at(-1)?.force).toBe(true);
           } finally {
             unmountUnscoped();
           }
@@ -1049,13 +1068,33 @@ describe("quotaForecastQueries", () => {
         const offline = yield* makeHarness(() => Effect.die("unexpected RPC"), records, "offline");
         const offlineRegistry = AtomRegistry.make();
         try {
-          const restoredWithCoverage = yield* awaitAtomResult(
+          const restoredUncovered = yield* awaitAtomResult(
             offlineRegistry,
-            offline.queries.historyAtom(withHub, ENV_ID, QUERY_INPUT),
+            offline.queries.historyAtom(withoutHub, ENV_ID, QUERY_INPUT),
           );
-          expect(restoredWithCoverage.sources.map((source) => source.sourceId)).toContain(
+          expect(restoredUncovered.sources.map((source) => source.sourceId).sort()).toEqual([
+            "pool-covered",
             "pool-separate",
+          ]);
+
+          yield* TestClock.adjust("23 hours");
+          const offlineAfterCoveredExpiry = yield* makeHarness(
+            () => Effect.die("unexpected RPC"),
+            records,
+            "offline",
           );
+          const expiryRegistry = AtomRegistry.make();
+          try {
+            const restoredAfterExpiry = yield* awaitAtomResult(
+              expiryRegistry,
+              offlineAfterCoveredExpiry.queries.historyAtom(withoutHub, ENV_ID, QUERY_INPUT),
+            );
+            expect(restoredAfterExpiry.sources.map((source) => source.sourceId)).toEqual([
+              "pool-separate",
+            ]);
+          } finally {
+            expiryRegistry.dispose();
+          }
         } finally {
           offlineRegistry.dispose();
         }
