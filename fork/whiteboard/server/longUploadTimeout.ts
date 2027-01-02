@@ -7,7 +7,7 @@ export function isAttachmentUploadRequest(
   method: string | undefined,
   url: string | undefined,
 ): boolean {
-  if (method !== "PUT" || !url) return false;
+  if (method !== "POST" || !url) return false;
   const pathname = url.split("?", 1)[0] ?? "";
   return UPLOAD_PATH_PREFIXES.some(
     (prefix) => pathname.startsWith(prefix) && pathname.length > prefix.length,
