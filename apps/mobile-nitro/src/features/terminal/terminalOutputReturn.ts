@@ -25,14 +25,12 @@ const READ_ONLY_THREAD_ROUTES = new Set<string>([
   "ThreadAttachment",
   "ZipEntry",
   "HtmlRender",
-  "McpApp",
   "ThreadBrowserPreview",
   "ThreadDevicePreview",
   "ThreadLocalPreview",
   "VideoPreview",
   "ImagePreview",
   "GitOverview",
-  "GitBranches",
   "ThreadPullRequests",
 ]);
 
