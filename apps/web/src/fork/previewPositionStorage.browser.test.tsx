@@ -94,6 +94,7 @@ import FilePreviewPanel from "~/components/files/FilePreviewPanel";
 import { previewPositionKey } from "~/components/files/previewPosition";
 import {
   flushAllPersistedPreviewPositions,
+  restoreCodeScroll,
   saveCodeScrollBeforeClose,
 } from "./previewPositionStorage";
 
@@ -163,11 +164,12 @@ async function prepareCodeFile(relativePath: string, prefix: string) {
 
 function renderPanel(
   relativePath: string,
-  reveal: { line: number; requestId: number } | null,
+  reveal: { line: number | null; requestId: number } | null,
   savePosition?: RefObject<(() => void) | null>,
+  height = 400,
 ) {
   return (
-    <div style={{ height: 400, width: 600, display: "flex", flexDirection: "column" }}>
+    <div style={{ height, width: 600, display: "flex", flexDirection: "column" }}>
       <FilePreviewPanel
         environmentId={environmentId}
         cwd="/workspace"
@@ -497,8 +499,16 @@ describe("code preview persisted line-link reveal behavior", () => {
     });
 
     const savePosition: RefObject<(() => void) | null> = { current: null };
+    const positionKey = previewPositionKey(
+      environmentId,
+      threadRef.threadId,
+      "/workspace",
+      relativePath,
+    );
     {
-      await using _screen = await render(renderPanel(relativePath, null, savePosition));
+      await using _screen = await render(
+        renderPanel(relativePath, { line: null, requestId: 5 }, savePosition),
+      );
       await vi.waitFor(() => {
         expect(savePosition.current).not.toBeNull();
         expect(scroller()?.scrollTop).toBeGreaterThan(0);
@@ -506,10 +516,86 @@ describe("code preview persisted line-link reveal behavior", () => {
         expect(revealedRow(savedLine)).not.toBeNull();
       });
       savePosition.current?.();
+      expect(restoreCodeScroll(positionKey, null, 5)).toEqual({
+        handledRequestId: 5,
+        latestRequestId: 5,
+        position: { line: savedLine, offset: 17 },
+      });
       scroller()!.scrollTop = 0;
     }
 
     flushAllPersistedPreviewPositions();
     expect(readSavedCodeEntry(relativePath).position).toEqual({ line: savedLine, offset: 17 });
+  });
+
+  it("keeps and completes a deferred streamed restore after increasing preview height clamps scrollTop", async () => {
+    using _env = setup();
+    const relativePath = "logs/streamed-height-grow.log";
+    const lines = Array.from({ length: 500 }, (_, i) => `log line ${i + 1}`);
+    const fullText = lines.join("\n");
+    const encoder = new TextEncoder();
+    const savedLine = 210;
+    const partialLineCount = savedLine + 2;
+    const prefix = `${lines.slice(0, partialLineCount).join("\n")}\n`;
+
+    saveCodeScrollBeforeClose(
+      previewPositionKey(environmentId, threadRef.threadId, "/workspace", relativePath),
+      { line: savedLine, offset: 4 },
+      null,
+      0,
+    );
+
+    const streamUrl = "http://stream.test/streamed-height-grow.log";
+    state.file = { relativePath, contents: prefix, byteLength: fullText.length, truncated: true };
+    state.assetUrl = {
+      _tag: "Success",
+      url: streamUrl,
+      expiresAt: 1_800_000_000_000,
+      waiting: false,
+    };
+
+    let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const origFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!url.startsWith(streamUrl)) return origFetch(input, init);
+      const stream = new ReadableStream<Uint8Array>({
+        start: (c) => ((controller = c), c.enqueue(encoder.encode(prefix))),
+      });
+      return Promise.resolve(new Response(stream, { status: 200 }));
+    });
+
+    await using screen = await render(renderPanel(relativePath, null, undefined, 400));
+    await vi.waitFor(() => {
+      expect(controller).not.toBeNull();
+      expect(scroller()?.scrollTop).toBeGreaterThan(0);
+      expect(scroller()?.style.opacity).toBe("");
+      expect(revealedRow(savedLine)).not.toBeNull();
+    });
+    let previousTop = scroller()!.scrollTop;
+    for (const height of [480, 540, 600]) {
+      await screen.rerender(renderPanel(relativePath, null, undefined, height));
+      await vi.waitFor(() => {
+        expect(scroller()!.scrollTop).toBeLessThan(previousTop);
+      });
+      previousTop = scroller()!.scrollTop;
+      expect(scroller()!.style.opacity).toBe("");
+      flushAllPersistedPreviewPositions();
+      expect(readSavedCodeEntry(relativePath).position).toEqual({ line: savedLine, offset: 4 });
+    }
+
+    controller!.enqueue(encoder.encode(lines.slice(partialLineCount).join("\n")));
+    controller!.close();
+    await vi.waitFor(
+      () => {
+        const row = revealedRow(savedLine);
+        expect(row).not.toBeNull();
+        const distance = row!.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
+        expect(Math.abs(distance + 4)).toBeLessThanOrEqual(24);
+      },
+      {
+        timeout: 5000,
+      },
+    );
   });
 });
