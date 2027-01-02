@@ -4634,6 +4634,338 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect(
+    "does not treat /compact or automatic notifications as replies on a late transcription failure",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("runtime-layer-voice-title-non-reply");
+        const recording = {
+          type: "file" as const,
+          id: createAttachmentId(threadId)!,
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-voice-non-reply-create"),
+          threadId,
+          projectId: ProjectId.make("runtime-layer-voice-non-reply-project"),
+          title: "New thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/tmp/runtime-layer-voice-non-reply",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-voice-non-reply-open"),
+          threadId,
+          messageId: MessageId.make("runtime-layer-voice-non-reply-open"),
+          titleSeed: "Voice",
+          text: "",
+          attachments: [recording],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const opening = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const requestId = CommandId.make(`command:voice-thread-title:${opening.id}`);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("runtime-layer-voice-non-reply-interrupted"),
+              type: "run.updated",
+              threadId,
+              runId: opening.id,
+              occurredAt: now,
+              payload: { ...opening, status: "interrupted", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+
+        for (const [label, extra] of [
+          [
+            "compact",
+            {
+              text: "/compact",
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              dispatchMode: { type: "start_immediately" as const },
+            },
+          ],
+          [
+            "notice",
+            {
+              text: "Monitor update",
+              createdBy: "agent" as const,
+              creationSource: "server" as const,
+              dispatchMode: { type: "queue_after_active" as const },
+              notification: {
+                source: { kind: "system" as const },
+                outcome: "updated" as const,
+                summary: "Monitor update",
+              },
+            },
+          ],
+        ] as const) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`runtime-layer-voice-non-reply-${label}`),
+            messageId: MessageId.make(`runtime-layer-voice-non-reply-${label}`),
+            threadId,
+            attachments: [],
+            ...extra,
+          });
+          const nonReplyRun = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`runtime-layer-voice-non-reply-${label}-done`),
+                type: "run.updated",
+                threadId,
+                runId: nonReplyRun.id,
+                occurredAt: now,
+                payload: {
+                  ...nonReplyRun,
+                  status: "completed",
+                  startedAt: now,
+                  completedAt: now,
+                },
+              },
+            ],
+          });
+        }
+
+        const stored = (yield* orchestrator.getMessagesById(threadId, [opening.userMessageId])).get(
+          opening.userMessageId,
+        )!;
+        yield* orchestrator.dispatch({
+          type: "thread.voice-transcript.apply",
+          commandId: CommandId.make("runtime-layer-voice-non-reply-fail-transcript"),
+          threadId,
+          messageId: opening.userMessageId,
+          attachmentId: recording.id,
+          attempt: stored.voiceTranscripts![recording.id]!.updatedAt,
+          outcome: { status: "failed", error: "No words." },
+        });
+        assert.isNotOk(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.titleRegeneration,
+        );
+        assert.isTrue(
+          Option.isNone(yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`)),
+        );
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("runtime-layer-voice-non-reply-real-reply"),
+          messageId: MessageId.make("runtime-layer-voice-non-reply-real-reply"),
+          threadId,
+          text: "continue",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const replyRun = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        const retitled = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(
+            Stream.filter(
+              (storedEvent) =>
+                storedEvent.event.type === "thread.metadata-updated" &&
+                storedEvent.event.payload.titleRegeneration?.requestId === requestId,
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("runtime-layer-voice-non-reply-real-reply-done"),
+              type: "run.updated",
+              threadId,
+              runId: replyRun.id,
+              occurredAt: now,
+              payload: { ...replyRun, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        yield* Fiber.join(retitled);
+        const effect = yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`);
+        assert.deepEqual(Option.getOrUndefined(effect)?.request, {
+          type: "thread-title.generate",
+          kind: { type: "regenerate" },
+        });
+      }),
+  );
+
+  it.effect(
+    "does not re-queue a completed initial voice title after outbox retention prunes it",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("runtime-layer-voice-title-pruned");
+        const recording = {
+          type: "file" as const,
+          id: createAttachmentId(threadId)!,
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-voice-pruned-create"),
+          threadId,
+          projectId: ProjectId.make("runtime-layer-voice-pruned-project"),
+          title: "New thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/tmp/runtime-layer-voice-pruned",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-voice-pruned-open"),
+          threadId,
+          messageId: MessageId.make("runtime-layer-voice-pruned-open"),
+          titleSeed: "Voice",
+          text: "",
+          attachments: [recording],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const opening = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const requestId = CommandId.make(`command:voice-thread-title:${opening.id}`);
+        const effectId = `effect:${requestId}:thread-title.generate`;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("runtime-layer-voice-pruned-interrupted"),
+              type: "run.updated",
+              threadId,
+              runId: opening.id,
+              occurredAt: now,
+              payload: { ...opening, status: "interrupted", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        const stored = (yield* orchestrator.getMessagesById(threadId, [opening.userMessageId])).get(
+          opening.userMessageId,
+        )!;
+        yield* orchestrator.dispatch({
+          type: "thread.voice-transcript.apply",
+          commandId: CommandId.make("runtime-layer-voice-pruned-transcript"),
+          threadId,
+          messageId: opening.userMessageId,
+          attachmentId: recording.id,
+          attempt: stored.voiceTranscripts![recording.id]!.updatedAt,
+          outcome: { status: "completed", transcript: "Fix the flaky login test" },
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.title.regeneration.complete",
+          commandId: Orchestrator.threadTitleCompleteCommandId(requestId),
+          threadId,
+          requestId,
+          title: "Flaky login test",
+        });
+        const sql = yield* SqlClient.SqlClient;
+        const completedAt = DateTime.formatIso(DateTime.subtract(now, { days: 8 }));
+        yield* sql`
+          UPDATE orchestration_v2_effect_outbox
+          SET status = 'succeeded', completed_at = ${completedAt}, updated_at = ${completedAt}
+          WHERE effect_id = ${effectId}
+        `;
+        yield* effectOutbox.pruneSettled;
+        assert.isTrue(Option.isNone(yield* effectOutbox.get(effectId)));
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("runtime-layer-voice-pruned-later"),
+          messageId: MessageId.make("runtime-layer-voice-pruned-later"),
+          threadId,
+          text: "follow up a week later",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("runtime-layer-voice-pruned-sentinel"),
+          messageId: MessageId.make("runtime-layer-voice-pruned-sentinel"),
+          threadId,
+          text: "sentinel",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        const laterRun = runs[1]!;
+        const sentinelRun = runs[2]!;
+        const sentinelStarted = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "run.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (storedEvent) =>
+                storedEvent.event.type === "run.updated" &&
+                storedEvent.event.payload.id === sentinelRun.id &&
+                storedEvent.event.payload.status !== "queued",
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        const laterNow = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("runtime-layer-voice-pruned-later-done"),
+              type: "run.updated",
+              threadId,
+              runId: laterRun.id,
+              occurredAt: laterNow,
+              payload: {
+                ...laterRun,
+                status: "completed",
+                startedAt: laterNow,
+                completedAt: laterNow,
+              },
+            },
+          ],
+        });
+        yield* Fiber.join(sentinelStarted);
+
+        const settled = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNotOk(settled.thread.titleRegeneration);
+        assert.isTrue(Option.isNone(yield* effectOutbox.get(effectId)));
+      }),
+  );
+
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
   it.effect("archive keeps preparing and queued runs cancelled through disposal and replay", () =>
     Effect.gen(function* () {
