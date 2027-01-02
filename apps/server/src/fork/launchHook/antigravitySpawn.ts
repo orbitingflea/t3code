@@ -82,6 +82,7 @@ export const makeAntigravitySpawnPreparer = Effect.fn("makeAntigravitySpawnPrepa
         enabled: input.threadSession && !launchHookEnabled && launchHookSession === undefined,
         spawnState: state,
         authMethod: options.authMethod,
+        environment: spawn.env ?? input.baseEnv,
         digest,
         fileSystem,
         path,

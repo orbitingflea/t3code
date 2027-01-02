@@ -29,7 +29,11 @@ import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderHostLive from "../../provider/ProviderHostLive.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravityCliRuntime.ts";
+import {
+  ANTIGRAVITY_CLI_TOKEN_FILE,
+  ANTIGRAVITY_CLI_UNIFIED_SESSION_MARKER,
+  ANTIGRAVITY_CLI_UNIFIED_TOKEN_FILE,
+} from "./antigravityCliRuntime.ts";
 
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
@@ -485,21 +489,23 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-shared-home-" });
-        const tokenPath = path.join(
-          fakeHome,
-          ".gemini",
-          "antigravity-cli",
-          ANTIGRAVITY_CLI_TOKEN_FILE,
-        );
-        yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
-        const writeCliToken = (refreshToken: string, email?: string) =>
+        const appDirectory = path.join(fakeHome, ".gemini", "antigravity-cli");
+        const tokenPath = path.join(appDirectory, ANTIGRAVITY_CLI_TOKEN_FILE);
+        const unifiedTokenPath = path.join(appDirectory, ANTIGRAVITY_CLI_UNIFIED_TOKEN_FILE);
+        const unifiedMarkerPath = path.join(appDirectory, ANTIGRAVITY_CLI_UNIFIED_SESSION_MARKER);
+        yield* fs.makeDirectory(appDirectory, { recursive: true });
+        const writeTokenFile = (filePath: string, refreshToken: string, email?: string) =>
           fs.writeFileString(
-            tokenPath,
+            filePath,
             JSON.stringify({
               token: { refresh_token: refreshToken, access_token: "access-1" },
               ...(email === undefined ? {} : { id_token_email: email }),
             }),
           );
+        const writeCliToken = (refreshToken: string, email?: string) =>
+          writeTokenFile(tokenPath, refreshToken, email);
+        const writeUnifiedToken = (refreshToken: string, email?: string) =>
+          writeTokenFile(unifiedTokenPath, refreshToken, email);
 
         const h = yield* makeHarness({
           environment: [
@@ -565,6 +571,23 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
         const sessionFlat2 = yield* open("flat2");
         expect(agentLaunchCount()).toBe(5);
         expect(yield* sessionFlat2.accountChanged!).toBe(false);
+
+        yield* fs.writeFileString(unifiedMarkerPath, "");
+        yield* writeUnifiedToken("refresh-unified-1", "u1@example.com");
+        expect(yield* sessionFlat2.accountChanged!).toBe(true);
+        const sessionUnified1 = yield* open("unified1");
+        expect(agentLaunchCount()).toBe(6);
+        expect(yield* sessionUnified1.accountChanged!).toBe(false);
+
+        yield* writeUnifiedToken("refresh-unified-2", "u2@example.com");
+        expect(yield* sessionUnified1.accountChanged!).toBe(true);
+        const sessionUnified2 = yield* open("unified2");
+        expect(agentLaunchCount()).toBe(7);
+        expect(yield* sessionUnified2.accountChanged!).toBe(false);
+
+        const sessionUnified2Peer = yield* open("unified2-peer");
+        expect(agentLaunchCount()).toBe(7);
+        expect(yield* sessionUnified2Peer.accountChanged!).toBe(false);
       }).pipe(Effect.scoped),
   );
 });
