@@ -80,6 +80,12 @@ describe("T3 device instructions", () => {
     assert.equal(providerRun(true), "Check the login screen.");
   });
 
+  it("scopes deliver_secret file-writing guidance to local full-access, non-plan mode", () => {
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "in local full-access, non-plan mode only");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "deliver_secret");
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "never paste in chat");
+  });
+
   it("reach ACP agents again when device access changes mid-thread", () => {
     const state = {
       interactionMode: "default",
