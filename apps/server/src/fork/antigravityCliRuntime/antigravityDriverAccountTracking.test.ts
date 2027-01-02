@@ -477,4 +477,94 @@ it.layer(layerTest)("AntigravityDriver CLI account tracking", (it) => {
       ]);
     }).pipe(Effect.scoped),
   );
+
+  it.effect.skipIf(windowsHost)(
+    "keys shared CLI processes by signed-in account so account rollover spawns a fresh process",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-shared-home-" });
+        const tokenPath = path.join(
+          fakeHome,
+          ".gemini",
+          "antigravity-cli",
+          ANTIGRAVITY_CLI_TOKEN_FILE,
+        );
+        yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
+        const writeCliToken = (refreshToken: string, email?: string) =>
+          fs.writeFileString(
+            tokenPath,
+            JSON.stringify({
+              token: { refresh_token: refreshToken, access_token: "access-1" },
+              ...(email === undefined ? {} : { id_token_email: email }),
+            }),
+          );
+
+        const h = yield* makeHarness({
+          environment: [
+            { name: "HOME", value: fakeHome },
+            { name: "T3CODE_ANTIGRAVITY_SHARED_PROCESS", value: "1" },
+          ],
+        });
+        h.controls.selected = {
+          ...h.first,
+          source: "path",
+          version: "1.6.1",
+          managedVersionDirectory: null,
+        };
+        const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-shared-ws-" });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const agentLaunchCount = () => h.launches.filter((launch) => launch.agent).length;
+        const open = (suffix: string) =>
+          h.instance.orchestrationAdapter.openSession({
+            threadId: ThreadId.make(`thread-shared-${suffix}`),
+            providerSessionId: ProviderSessionId.make(`provider-session-shared-${suffix}`),
+            modelSelection,
+            runtimePolicy,
+          });
+
+        yield* writeCliToken("refresh-a", "a@example.com");
+        const sessionA1 = yield* open("a1");
+        expect(agentLaunchCount()).toBe(1);
+        const sessionA2 = yield* open("a2");
+        expect(agentLaunchCount()).toBe(1);
+        expect(yield* sessionA1.accountChanged!).toBe(false);
+        expect(yield* sessionA2.accountChanged!).toBe(false);
+
+        yield* writeCliToken("refresh-b", "b@example.com");
+        expect(yield* sessionA1.accountChanged!).toBe(true);
+
+        const sessionB1 = yield* open("b1");
+        expect(agentLaunchCount()).toBe(2);
+        expect(yield* sessionB1.accountChanged!).toBe(false);
+        expect(yield* sessionA1.accountChanged!).toBe(true);
+
+        const sessionB2 = yield* open("b2");
+        expect(agentLaunchCount()).toBe(2);
+        expect(yield* sessionB2.accountChanged!).toBe(false);
+
+        yield* fs.remove(tokenPath, { force: true });
+        const sessionNone = yield* open("none");
+        expect(agentLaunchCount()).toBe(3);
+        expect(yield* sessionNone.accountChanged!).toBe(false);
+
+        yield* writeCliToken("refresh-flat-1");
+        expect(yield* sessionNone.accountChanged!).toBe(true);
+        const sessionFlat1 = yield* open("flat1");
+        expect(agentLaunchCount()).toBe(4);
+        expect(yield* sessionFlat1.accountChanged!).toBe(false);
+
+        yield* writeCliToken("refresh-flat-2");
+        expect(yield* sessionFlat1.accountChanged!).toBe(true);
+        const sessionFlat2 = yield* open("flat2");
+        expect(agentLaunchCount()).toBe(5);
+        expect(yield* sessionFlat2.accountChanged!).toBe(false);
+      }).pipe(Effect.scoped),
+  );
 });
